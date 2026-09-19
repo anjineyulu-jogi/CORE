@@ -1,0 +1,69 @@
+﻿package com.core.viewer.ui.nodes
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.core.model.DocumentNode
+import com.core.viewer.ui.util.buildStyledDocumentText
+
+/**
+ * Renders a bulleted or numbered list item with dynamic font zoom and TalkBack list semantics.
+ */
+@Composable
+fun ListNodeItem(
+    node: DocumentNode.ListItem,
+    fontScale: Float = 1.0f,
+    searchQuery: String = "",
+    modifier: Modifier = Modifier
+) {
+    val scaledSize = (15f * fontScale).sp
+    val scaledLineHeight = (22f * fontScale).sp
+    val indentDp = (16 + node.level * 16).dp
+
+    val prefix = if (node.isOrdered) "${node.readingOrder}. " else "• "
+    val annotatedText = buildStyledDocumentText(
+        text = node.text,
+        spans = node.spans,
+        query = searchQuery
+    )
+
+    val accessibilityDesc = "${if (node.isOrdered) "List item" else "Bullet item"}: ${node.text}"
+
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = indentDp, end = 16.dp, top = (4f * fontScale).dp, bottom = (4f * fontScale).dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = accessibilityDesc
+            }
+    ) {
+        Text(
+            text = prefix,
+            fontSize = scaledSize,
+            lineHeight = scaledLineHeight,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = annotatedText,
+            fontSize = scaledSize,
+            lineHeight = scaledLineHeight,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}

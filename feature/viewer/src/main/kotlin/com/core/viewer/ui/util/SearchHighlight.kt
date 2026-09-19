@@ -54,3 +54,42 @@ fun buildHighlightedText(
         }
     }
 }
+
+/**
+ * Builds an [AnnotatedString] that merges [InlineSpan] document styles (bold, italic, underline, strike)
+ * with [query] search highlights.
+ */
+@Composable
+fun buildStyledDocumentText(
+    text: String,
+    spans: List<com.core.model.InlineSpan> = emptyList(),
+    query: String = "",
+    highlightColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    highlightTextColor: Color = MaterialTheme.colorScheme.onPrimaryContainer
+): AnnotatedString {
+    val baseAnnotated = buildHighlightedText(
+        text = text,
+        query = query,
+        highlightColor = highlightColor,
+        highlightTextColor = highlightTextColor
+    )
+
+    if (spans.isEmpty()) return baseAnnotated
+
+    return buildAnnotatedString {
+        append(baseAnnotated)
+        for (span in spans) {
+            val safeStart = span.start.coerceIn(0, length)
+            val safeEnd = span.end.coerceIn(0, length)
+            if (safeEnd > safeStart) {
+                val style = when (span.type) {
+                    com.core.model.SpanType.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
+                    com.core.model.SpanType.ITALIC -> SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                    com.core.model.SpanType.UNDERLINE -> SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                    com.core.model.SpanType.STRIKETHROUGH -> SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                }
+                addStyle(style, safeStart, safeEnd)
+            }
+        }
+    }
+}

@@ -1,0 +1,264 @@
+package com.core.app.ui.navigation
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.core.app.ui.bookmarks.BookmarksScreen
+import com.core.app.ui.home.HomeScreen
+import com.core.app.ui.settings.SettingsScreen
+import com.core.viewer.DocumentUiState
+import com.core.viewer.DocumentViewerViewModel
+import com.core.viewer.ui.DocumentViewerScreen
+import kotlinx.coroutines.launch
+
+enum class AppTab(val title: String, val icon: ImageVector) {
+    HOME("Home", Icons.Default.Home),
+    READER("Reader", Icons.AutoMirrored.Filled.MenuBook),
+    BOOKMARKS("Bookmarks", Icons.Default.Bookmark),
+    SETTINGS("Settings", Icons.Default.Settings)
+}
+
+/**
+ * Top-Level Application Shell orchestrating Navigation Drawer, Bottom Tabs,
+ * Home/Library, Document Reader, Bookmarks, and Settings.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppNavigationShell(
+    viewModel: DocumentViewerViewModel,
+    onSelectDocumentClick: () -> Unit,
+    onLoadDemoDocxClick: () -> Unit,
+    onLoadDemoPdfClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+
+    var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var targetScrollNodeIndex by remember { mutableStateOf<Int?>(null) }
+    var hapticsEnabled by remember { mutableStateOf(true) }
+    var ttsSpeed by remember { mutableFloatStateOf(1.0f) }
+    var ttsPitch by remember { mutableFloatStateOf(1.0f) }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Description,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "CORE",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Render Engine v1.1",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "TalkBack 1:1 Semantic Architecture",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(12.dp))
+
+                AppTab.entries.forEach { tab ->
+                    NavigationDrawerItem(
+                        icon = { Icon(tab.icon, contentDescription = null) },
+                        label = { Text(tab.title) },
+                        selected = currentTab == tab,
+                        onClick = {
+                            currentTab = tab
+                            coroutineScope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                // When in READER tab, DocumentViewerScreen manages its own full-featured TopAppBar (Search + ToC)
+                if (currentTab != AppTab.READER) {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(onClick = { coroutineScope.launch { drawerState.open() } }) {
+                                Icon(Icons.Default.Menu, contentDescription = "Open Navigation Menu")
+                            }
+                        },
+                        title = {
+                            Text(
+                                text = when (currentTab) {
+                                    AppTab.HOME -> "CORE Library"
+                                    AppTab.BOOKMARKS -> "Saved Bookmarks"
+                                    AppTab.SETTINGS -> "Preferences & Settings"
+                                    AppTab.READER -> "Document Reader"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            },
+            bottomBar = {
+                NavigationBar {
+                    AppTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { Text(tab.title) },
+                            selected = currentTab == tab,
+                            onClick = { currentTab = tab }
+                        )
+                    }
+                }
+            },
+            modifier = modifier
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when (currentTab) {
+                    AppTab.HOME -> {
+                        HomeScreen(
+                            uiState = uiState,
+                            onSelectDocumentClick = onSelectDocumentClick,
+                            onLoadDemoDocxClick = {
+                                onLoadDemoDocxClick()
+                                currentTab = AppTab.READER
+                            },
+                            onLoadDemoPdfClick = {
+                                onLoadDemoPdfClick()
+                                currentTab = AppTab.READER
+                            },
+                            onResumeReadingClick = {
+                                currentTab = AppTab.READER
+                            }
+                        )
+                    }
+
+                    AppTab.READER -> {
+                        DocumentViewerScreen(
+                            viewModel = viewModel,
+                            onSelectDocumentClick = onSelectDocumentClick,
+                            onLoadDemoDocxClick = onLoadDemoDocxClick,
+                            onLoadDemoPdfClick = onLoadDemoPdfClick,
+                            scrollToIndex = targetScrollNodeIndex,
+                            onBookmarkAdded = { msg ->
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(msg)
+                                }
+                            }
+                        )
+                    }
+
+                    AppTab.BOOKMARKS -> {
+                        BookmarksScreen(
+                            bookmarks = bookmarks,
+                            onBookmarkClick = { targetNodeIndex ->
+                                targetScrollNodeIndex = targetNodeIndex
+                                currentTab = AppTab.READER
+                            },
+                            onDeleteBookmark = { bookmarkId ->
+                                viewModel.removeBookmark(bookmarkId)
+                            },
+                            onOpenReaderClick = {
+                                currentTab = AppTab.READER
+                            }
+                        )
+                    }
+
+                    AppTab.SETTINGS -> {
+                        SettingsScreen(
+                            fontScale = fontScale,
+                            onFontScaleChange = { viewModel.updateFontScale(it) },
+                            hapticsEnabled = hapticsEnabled,
+                            onHapticsToggle = { hapticsEnabled = it },
+                            ttsSpeed = ttsSpeed,
+                            onTtsSpeedChange = { ttsSpeed = it },
+                            ttsPitch = ttsPitch,
+                            onTtsPitchChange = { ttsPitch = it }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

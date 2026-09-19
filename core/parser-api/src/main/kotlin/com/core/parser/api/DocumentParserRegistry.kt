@@ -1,5 +1,6 @@
 package com.core.parser.api
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -7,10 +8,11 @@ import com.core.model.DocumentNode
 
 /**
  * Registry and dispatcher for resolving and executing document parsers based on MIME types.
- * Strictly guarantees that parsing execution occurs on [Dispatchers.IO].
+ * Strictly guarantees that parsing execution occurs on [ioDispatcher].
  */
 class DocumentParserRegistry(
-    private val parsers: List<DocumentParser>
+    private val parsers: List<DocumentParser>,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     /**
      * Resolves the appropriate parser for the provided MIME type or throws [ParserException].
@@ -21,11 +23,11 @@ class DocumentParserRegistry(
     }
 
     /**
-     * Convenience method to dispatch document extraction with guaranteed [Dispatchers.IO] execution.
+     * Convenience method to dispatch document extraction with guaranteed [ioDispatcher] execution.
      */
     suspend fun parseDocument(mimeType: String, inputStream: InputStream): List<DocumentNode> {
         val parser = getParser(mimeType)
-        return withContext(Dispatchers.IO) {
+        return withContext(ioDispatcher) {
             parser.parse(inputStream)
         }
     }

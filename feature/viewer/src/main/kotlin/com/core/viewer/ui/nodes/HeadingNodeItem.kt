@@ -11,20 +11,32 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.runtime.LaunchedEffect
 import com.core.model.DocumentNode
-import com.core.viewer.ui.util.buildHighlightedText
+import com.core.viewer.ui.util.buildStyledDocumentText
 
 /**
- * Renders a document heading with dynamic font scaling and in-document search highlight.
- * Strictly enforces [Modifier.semantics { heading() }] for TalkBack landmark navigation.
+ * Renders a document heading with dynamic font scaling, styled spans, and in-document search highlight.
+ * Strictly enforces [Modifier.semantics { heading() }] for TalkBack landmark navigation and provides
+ * boundary haptic cues on H1 landmarks.
  */
 @Composable
 fun HeadingNodeItem(
     node: DocumentNode.Heading,
     fontScale: Float = 1.0f,
     searchQuery: String = "",
+    enableHaptics: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
+    if (enableHaptics && node.level == 1) {
+        LaunchedEffect(node.readingOrder) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
     val (baseSize, fontWeight, topPadding, bottomPadding) = when (node.level) {
         1 -> Quadruple(24.sp, FontWeight.Bold, 18.dp, 8.dp)
         2 -> Quadruple(20.sp, FontWeight.SemiBold, 14.dp, 6.dp)
@@ -35,7 +47,11 @@ fun HeadingNodeItem(
     val scaledSize = (baseSize.value * fontScale).sp
     val scaledLineHeight = (baseSize.value * fontScale * 1.3f).sp
 
-    val annotatedText = buildHighlightedText(text = node.text, query = searchQuery)
+    val annotatedText = buildStyledDocumentText(
+        text = node.text,
+        spans = node.spans,
+        query = searchQuery
+    )
 
     Text(
         text = annotatedText,

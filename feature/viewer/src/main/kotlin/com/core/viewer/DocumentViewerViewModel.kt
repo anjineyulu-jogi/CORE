@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.core.model.DocumentMeta
 import com.core.model.DocumentNode
 import com.core.parser.api.DocumentParserRegistry
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,11 +16,12 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 
 /**
- * ViewModel managing document ingestion, asynchronous parsing on [Dispatchers.IO],
+ * ViewModel managing document ingestion, asynchronous parsing on [ioDispatcher],
  * dynamic font scaling, in-document search state, and emission of [DocumentUiState].
  */
 class DocumentViewerViewModel(
-    private val parserRegistry: DocumentParserRegistry
+    private val parserRegistry: DocumentParserRegistry,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<DocumentUiState>(DocumentUiState.Idle)
@@ -58,6 +60,9 @@ class DocumentViewerViewModel(
             val matchesNode = when (node) {
                 is DocumentNode.Heading -> node.text.contains(trimmed, ignoreCase = true)
                 is DocumentNode.Paragraph -> node.text.contains(trimmed, ignoreCase = true)
+                is DocumentNode.ListItem -> node.text.contains(trimmed, ignoreCase = true)
+                is DocumentNode.Link -> node.text.contains(trimmed, ignoreCase = true) || node.url.contains(trimmed, ignoreCase = true)
+                is DocumentNode.Image -> node.contentDescription.contains(trimmed, ignoreCase = true) || (node.caption?.contains(trimmed, ignoreCase = true) == true)
                 is DocumentNode.Table -> node.rows.any { row ->
                     row.cells.any { cell -> cell.text.contains(trimmed, ignoreCase = true) }
                 }
@@ -69,6 +74,24 @@ class DocumentViewerViewModel(
 
         _searchMatches.value = matches
         _currentMatchIndex.value = if (matches.isNotEmpty()) 0 else -1
+    }
+
+    // Feature 4: Bookmarks
+    private val _bookmarks = MutableStateFlow<List<BookmarkItem>>(emptyList())
+    val bookmarks: StateFlow<List<BookmarkItem>> = _bookmarks.asStateFlow()
+
+    fun addBookmark(nodeIndex: Int, snippet: String) {
+        val docName = (_uiState.value as? DocumentUiState.Success)?.meta?.name ?: "Document"
+        val item = BookmarkItem(
+            documentName = docName,
+            nodeIndex = nodeIndex,
+            snippet = snippet
+        )
+        _bookmarks.value = _bookmarks.value + item
+    }
+
+    fun removeBookmark(id: String) {
+        _bookmarks.value = _bookmarks.value.filter { it.id != id }
     }
 
     /**
@@ -111,7 +134,7 @@ class DocumentViewerViewModel(
             _uiState.value = DocumentUiState.Loading(documentName = meta.name)
             clearSearch()
             try {
-                val nodes = withContext(Dispatchers.IO) {
+                val nodes = withContext(ioDispatcher) {
                     val stream = openInputStream()
                         ?: throw IllegalArgumentException("Could not open input stream for ${meta.name}")
                     stream.use { s ->
@@ -151,3 +174,14 @@ class DocumentViewerViewModel(
         }
     }
 }
+
+/**
+ * Represents a saved document bookmark with target node index.
+ */
+data class BookmarkItem(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val documentName: String,
+    val nodeIndex: Int,
+    val snippet: String,
+    val timestamp: Long = System.currentTimeMillis()
+)

@@ -80,4 +80,74 @@ class DocxDocumentParserTest {
         assertEquals("Column A", table.rows[0].cells[0].text)
         assertEquals("Val 1", table.rows[1].cells[0].text)
     }
+
+    @Test
+    fun `parses list items and inline styled spans from docx`() = runBlocking {
+        val sampleXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:p>
+                        <w:pPr>
+                            <w:numPr>
+                                <w:ilvl w:val="0"/>
+                                <w:numId w:val="1"/>
+                            </w:numPr>
+                        </w:pPr>
+                        <w:r><w:t>First bullet point</w:t></w:r>
+                    </w:p>
+                    <w:p>
+                        <w:r>
+                            <w:rPr><w:b/></w:rPr>
+                            <w:t>Bold Text </w:t>
+                        </w:r>
+                        <w:r>
+                            <w:rPr><w:i/></w:rPr>
+                            <w:t>Italic Text</w:t>
+                        </w:r>
+                    </w:p>
+                    <w:tbl>
+                        <w:tr>
+                            <w:tc>
+                                <w:tcPr>
+                                    <w:gridSpan w:val="2"/>
+                                </w:tcPr>
+                                <w:p><w:r><w:t>Merged Span Cell</w:t></w:r></w:p>
+                            </w:tc>
+                        </w:tr>
+                    </w:tbl>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val zipBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("word/document.xml"))
+                zos.write(sampleXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+
+        val nodes = parser.parse(ByteArrayInputStream(zipBytes))
+        assertEquals(3, nodes.size)
+
+        // Verify List item
+        assertTrue(nodes[0] is DocumentNode.ListItem)
+        val listItem = nodes[0] as DocumentNode.ListItem
+        assertEquals("First bullet point", listItem.text)
+
+        // Verify Paragraph with spans
+        assertTrue(nodes[1] is DocumentNode.Paragraph)
+        val paragraph = nodes[1] as DocumentNode.Paragraph
+        assertEquals("Bold Text Italic Text", paragraph.text)
+        assertEquals(2, paragraph.spans.size)
+        assertEquals(com.core.model.SpanType.BOLD, paragraph.spans[0].type)
+        assertEquals(com.core.model.SpanType.ITALIC, paragraph.spans[1].type)
+
+        // Verify Merged Table Cell
+        assertTrue(nodes[2] is DocumentNode.Table)
+        val table = nodes[2] as DocumentNode.Table
+        assertEquals(2, table.rows[0].cells[0].colSpan)
+        assertEquals("Merged Span Cell", table.rows[0].cells[0].text)
+    }
 }

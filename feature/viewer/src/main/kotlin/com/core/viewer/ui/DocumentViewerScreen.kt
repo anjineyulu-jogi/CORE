@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileOpen
@@ -38,6 +39,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +58,9 @@ import com.core.viewer.ui.font.FontScaleBottomSheet
 import com.core.viewer.ui.nodes.HeadingNodeItem
 import com.core.viewer.ui.nodes.ParagraphNodeItem
 import com.core.viewer.ui.nodes.TableNodeItem
+import com.core.viewer.ui.nodes.ListNodeItem
+import com.core.viewer.ui.nodes.LinkNodeItem
+import com.core.viewer.ui.nodes.ImageNodeItem
 import com.core.viewer.ui.search.SearchTopBar
 import com.core.viewer.ui.toc.TableOfContentsDrawer
 import com.core.viewer.ui.toc.TocItem
@@ -76,6 +81,8 @@ fun DocumentViewerScreen(
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit = {},
     onLoadDemoPdfClick: () -> Unit = {},
+    scrollToIndex: Int? = null,
+    onBookmarkAdded: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -90,6 +97,12 @@ fun DocumentViewerScreen(
 
     var isSearchActive by remember { mutableStateOf(false) }
     var showFontScaleSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scrollToIndex) {
+        if (scrollToIndex != null && scrollToIndex >= 0) {
+            listState.animateScrollToItem(scrollToIndex)
+        }
+    }
 
     // Extract headings for Table of Contents
     val tocItems = remember(uiState) {
@@ -187,6 +200,27 @@ fun DocumentViewerScreen(
                                     Icon(
                                         imageVector = Icons.Default.FormatSize,
                                         contentDescription = "Adjust Text Size and Zoom"
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    val firstVisible = listState.firstVisibleItemIndex
+                                    val nodes = (uiState as? DocumentUiState.Success)?.nodes
+                                    val snippet = nodes?.getOrNull(firstVisible)?.let { node ->
+                                        when (node) {
+                                            is DocumentNode.Heading -> node.text
+                                            is DocumentNode.Paragraph -> node.text.take(60)
+                                            is DocumentNode.ListItem -> node.text.take(60)
+                                            is DocumentNode.Link -> node.text
+                                            is DocumentNode.Image -> node.contentDescription
+                                            is DocumentNode.Table -> "Table (${node.rows.size} rows)"
+                                        }
+                                    } ?: "Section #$firstVisible"
+                                    viewModel.addBookmark(firstVisible, snippet)
+                                    onBookmarkAdded?.invoke("Saved bookmark at Section #$firstVisible")
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.BookmarkAdd,
+                                        contentDescription = "Bookmark Current Section"
                                     )
                                 }
                             }
@@ -290,6 +324,29 @@ private fun DocumentNodesList(
                         node = node,
                         fontScale = fontScale,
                         searchQuery = searchQuery
+                    )
+                }
+
+                is DocumentNode.ListItem -> {
+                    ListNodeItem(
+                        node = node,
+                        fontScale = fontScale,
+                        searchQuery = searchQuery
+                    )
+                }
+
+                is DocumentNode.Link -> {
+                    LinkNodeItem(
+                        node = node,
+                        fontScale = fontScale,
+                        searchQuery = searchQuery
+                    )
+                }
+
+                is DocumentNode.Image -> {
+                    ImageNodeItem(
+                        node = node,
+                        fontScale = fontScale
                     )
                 }
 

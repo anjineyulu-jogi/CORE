@@ -9,10 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.model.DocumentNode
-import com.core.viewer.ui.util.buildHighlightedText
+import com.core.viewer.ui.util.buildStyledDocumentText
 
 /**
- * Renders a document paragraph with dynamic font scaling and in-document search highlight.
+ * Renders a document paragraph with dynamic font scaling, styled spans, and in-document search highlight.
  */
 @Composable
 fun ParagraphNodeItem(
@@ -24,7 +24,11 @@ fun ParagraphNodeItem(
     val scaledSize = (15f * fontScale).sp
     val scaledLineHeight = (22f * fontScale).sp
 
-    val annotatedText = buildHighlightedText(text = node.text, query = searchQuery)
+    val annotatedText = buildStyledDocumentText(
+        text = node.text,
+        spans = node.spans,
+        query = searchQuery
+    )
 
     Text(
         text = annotatedText,

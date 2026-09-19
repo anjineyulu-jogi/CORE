@@ -15,7 +15,7 @@ import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
 import com.core.parser.pdf.PdfDocumentParser
 import com.core.viewer.DocumentViewerViewModel
-import com.core.viewer.ui.DocumentViewerScreen
+import com.core.app.ui.navigation.AppNavigationShell
 
 /**
  * Main Activity orchestrating the CORE engine.
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
                     uri?.let { loadDocumentFromUri(it) }
                 }
 
-                DocumentViewerScreen(
+                AppNavigationShell(
                     viewModel = viewModel,
                     onSelectDocumentClick = {
                         documentPickerLauncher.launch(

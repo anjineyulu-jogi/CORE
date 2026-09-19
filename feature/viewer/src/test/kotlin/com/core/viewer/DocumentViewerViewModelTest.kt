@@ -1,0 +1,118 @@
+package com.core.viewer
+
+import com.core.model.DocumentMeta
+import com.core.model.DocumentNode
+import com.core.model.TableCell
+import com.core.model.TableRow
+import com.core.parser.api.DocumentParser
+import com.core.parser.api.DocumentParserRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.InputStream
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DocumentViewerViewModelTest {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private val fakeParser = object : DocumentParser {
+        override val engineName: String = "FAKE"
+        override val supportedMimeTypes: Set<String> = setOf("test/mime")
+        override fun canParse(mimeType: String): Boolean = true
+        override suspend fun parse(inputStream: InputStream): List<DocumentNode> = listOf(
+            DocumentNode.Heading(1, "Introduction to CORE", 1),
+            DocumentNode.Paragraph(2, "This is a body paragraph about rendering."),
+            DocumentNode.ListItem(3, "Item in bullet list", isOrdered = false, level = 0),
+            DocumentNode.Link(4, "Documentation Link", "https://core.engine"),
+            DocumentNode.Image(5, "Architecture Flowchart"),
+            DocumentNode.Table(
+                readingOrder = 6,
+                rows = listOf(
+                    TableRow(listOf(TableCell("Header A", isHeader = true), TableCell("Header B", isHeader = true))),
+                    TableRow(listOf(TableCell("Cell Data 1"), TableCell("Cell Data 2")))
+                )
+            )
+        )
+    }
+
+    private lateinit var viewModel: DocumentViewerViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        val registry = DocumentParserRegistry(listOf(fakeParser), testDispatcher)
+        viewModel = DocumentViewerViewModel(registry, testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `font scale clamp limits between 0_8 and 1_8`() {
+        viewModel.updateFontScale(0.5f)
+        assertEquals(0.8f, viewModel.fontScale.value, 0.01f)
+
+        viewModel.updateFontScale(2.5f)
+        assertEquals(1.8f, viewModel.fontScale.value, 0.01f)
+
+        viewModel.updateFontScale(1.25f)
+        assertEquals(1.25f, viewModel.fontScale.value, 0.01f)
+    }
+
+    @Test
+    fun `search matches find query across diverse document node types`() = runTest(testDispatcher) {
+        viewModel.loadDocument(DocumentMeta("test.doc", "test/mime")) {
+            "dummy".byteInputStream()
+        }
+
+        // Match in Heading
+        viewModel.updateSearchQuery("Introduction")
+        assertEquals(listOf(0), viewModel.searchMatches.value)
+
+        // Match in Paragraph
+        viewModel.updateSearchQuery("rendering")
+        assertEquals(listOf(1), viewModel.searchMatches.value)
+
+        // Match in ListItem
+        viewModel.updateSearchQuery("bullet")
+        assertEquals(listOf(2), viewModel.searchMatches.value)
+
+        // Match in Link
+        viewModel.updateSearchQuery("Documentation")
+        assertEquals(listOf(3), viewModel.searchMatches.value)
+
+        // Match in Image alt-text
+        viewModel.updateSearchQuery("Flowchart")
+        assertEquals(listOf(4), viewModel.searchMatches.value)
+
+        // Match in Table Cell
+        viewModel.updateSearchQuery("Cell Data")
+        assertEquals(listOf(5), viewModel.searchMatches.value)
+    }
+
+    @Test
+    fun `bookmark adding and removing updates state flow`() = runTest(testDispatcher) {
+        viewModel.loadDocument(DocumentMeta("Report.docx", "test/mime")) {
+            "dummy".byteInputStream()
+        }
+
+        viewModel.addBookmark(nodeIndex = 2, snippet = "Item in bullet list")
+        assertEquals(1, viewModel.bookmarks.value.size)
+        assertEquals("Report.docx", viewModel.bookmarks.value[0].documentName)
+        assertEquals(2, viewModel.bookmarks.value[0].nodeIndex)
+
+        val bookmarkId = viewModel.bookmarks.value[0].id
+        viewModel.removeBookmark(bookmarkId)
+        assertTrue(viewModel.bookmarks.value.isEmpty())
+    }
+}
