@@ -123,4 +123,5 @@ Run all tests:
 ---
 
 ## 📄 License
-This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+**Proprietary and Confidential.** Copyright © 2026 Contextual Object Render Engine (CORE). All Rights Reserved.
+Unauthorized copying, distribution, or commercial use is strictly prohibited. See the [LICENSE](LICENSE) file for details.
