@@ -1,0 +1,61 @@
+package com.core.viewer.ui.nodes
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.core.model.DocumentNode
+import com.core.viewer.ui.util.buildHighlightedText
+
+/**
+ * Renders a document heading with dynamic font scaling and in-document search highlight.
+ * Strictly enforces [Modifier.semantics { heading() }] for TalkBack landmark navigation.
+ */
+@Composable
+fun HeadingNodeItem(
+    node: DocumentNode.Heading,
+    fontScale: Float = 1.0f,
+    searchQuery: String = "",
+    modifier: Modifier = Modifier
+) {
+    val (baseSize, fontWeight, topPadding, bottomPadding) = when (node.level) {
+        1 -> Quadruple(24.sp, FontWeight.Bold, 18.dp, 8.dp)
+        2 -> Quadruple(20.sp, FontWeight.SemiBold, 14.dp, 6.dp)
+        3 -> Quadruple(17.sp, FontWeight.Medium, 10.dp, 4.dp)
+        else -> Quadruple(15.sp, FontWeight.Medium, 8.dp, 4.dp)
+    }
+
+    val scaledSize = (baseSize.value * fontScale).sp
+    val scaledLineHeight = (baseSize.value * fontScale * 1.3f).sp
+
+    val annotatedText = buildHighlightedText(text = node.text, query = searchQuery)
+
+    Text(
+        text = annotatedText,
+        fontSize = scaledSize,
+        lineHeight = scaledLineHeight,
+        fontWeight = fontWeight,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(top = topPadding * fontScale, bottom = bottomPadding * fontScale)
+            .semantics {
+                heading()
+            }
+    )
+}
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)

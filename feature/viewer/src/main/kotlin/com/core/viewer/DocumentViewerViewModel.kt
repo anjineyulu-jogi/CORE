@@ -1,0 +1,153 @@
+package com.core.viewer
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.core.model.DocumentMeta
+import com.core.model.DocumentNode
+import com.core.parser.api.DocumentParserRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.InputStream
+
+/**
+ * ViewModel managing document ingestion, asynchronous parsing on [Dispatchers.IO],
+ * dynamic font scaling, in-document search state, and emission of [DocumentUiState].
+ */
+class DocumentViewerViewModel(
+    private val parserRegistry: DocumentParserRegistry
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow<DocumentUiState>(DocumentUiState.Idle)
+    val uiState: StateFlow<DocumentUiState> = _uiState.asStateFlow()
+
+    // Feature 2: Font Zoom / Size Scaling (0.8f to 1.6f)
+    private val _fontScale = MutableStateFlow(1.0f)
+    val fontScale: StateFlow<Float> = _fontScale.asStateFlow()
+
+    // Feature 3: In-Document Search
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchMatches = MutableStateFlow<List<Int>>(emptyList())
+    val searchMatches: StateFlow<List<Int>> = _searchMatches.asStateFlow()
+
+    private val _currentMatchIndex = MutableStateFlow(-1)
+    val currentMatchIndex: StateFlow<Int> = _currentMatchIndex.asStateFlow()
+
+    fun updateFontScale(scale: Float) {
+        _fontScale.value = scale.coerceIn(0.8f, 1.8f)
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        val currentState = _uiState.value
+        if (query.isBlank() || currentState !is DocumentUiState.Success) {
+            _searchMatches.value = emptyList()
+            _currentMatchIndex.value = -1
+            return
+        }
+
+        val trimmed = query.trim()
+        val matches = mutableListOf<Int>()
+        currentState.nodes.forEachIndexed { index, node ->
+            val matchesNode = when (node) {
+                is DocumentNode.Heading -> node.text.contains(trimmed, ignoreCase = true)
+                is DocumentNode.Paragraph -> node.text.contains(trimmed, ignoreCase = true)
+                is DocumentNode.Table -> node.rows.any { row ->
+                    row.cells.any { cell -> cell.text.contains(trimmed, ignoreCase = true) }
+                }
+            }
+            if (matchesNode) {
+                matches.add(index)
+            }
+        }
+
+        _searchMatches.value = matches
+        _currentMatchIndex.value = if (matches.isNotEmpty()) 0 else -1
+    }
+
+    /**
+     * Advances to the next search match and returns the target node index for scrolling.
+     */
+    fun nextSearchMatch(): Int? {
+        val matches = _searchMatches.value
+        if (matches.isEmpty()) return null
+        val nextIndex = (_currentMatchIndex.value + 1) % matches.size
+        _currentMatchIndex.value = nextIndex
+        return matches[nextIndex]
+    }
+
+    /**
+     * Steps back to the previous search match and returns the target node index for scrolling.
+     */
+    fun previousSearchMatch(): Int? {
+        val matches = _searchMatches.value
+        if (matches.isEmpty()) return null
+        val prevIndex = if (_currentMatchIndex.value <= 0) matches.size - 1 else _currentMatchIndex.value - 1
+        _currentMatchIndex.value = prevIndex
+        return matches[prevIndex]
+    }
+
+    fun clearSearch() {
+        _searchQuery.value = ""
+        _searchMatches.value = emptyList()
+        _currentMatchIndex.value = -1
+    }
+
+    /**
+     * Loads and parses a document from an input stream.
+     * Enforces non-blocking execution by reading the stream and parsing on Dispatchers.IO.
+     */
+    fun loadDocument(
+        meta: DocumentMeta,
+        openInputStream: () -> InputStream?
+    ) {
+        viewModelScope.launch {
+            _uiState.value = DocumentUiState.Loading(documentName = meta.name)
+            clearSearch()
+            try {
+                val nodes = withContext(Dispatchers.IO) {
+                    val stream = openInputStream()
+                        ?: throw IllegalArgumentException("Could not open input stream for ${meta.name}")
+                    stream.use { s ->
+                        parserRegistry.parseDocument(meta.mimeType, s)
+                    }
+                }
+                _uiState.value = DocumentUiState.Success(
+                    meta = meta,
+                    nodes = nodes
+                )
+            } catch (e: Throwable) {
+                _uiState.value = DocumentUiState.Error(
+                    message = e.localizedMessage ?: "Failed to extract document contents",
+                    cause = e
+                )
+            }
+        }
+    }
+
+    /**
+     * Resets the viewer to the idle state.
+     */
+    fun reset() {
+        clearSearch()
+        _uiState.value = DocumentUiState.Idle
+    }
+
+    class Factory(
+        private val parserRegistry: DocumentParserRegistry
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            if (modelClass.isAssignableFrom(DocumentViewerViewModel::class.java)) {
+                return DocumentViewerViewModel(parserRegistry) as T
+            }
+            throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+        }
+    }
+}
