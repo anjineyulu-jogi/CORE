@@ -1,5 +1,6 @@
 package com.core.viewer.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,12 +18,14 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,7 +57,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.core.model.DocumentNode
 import com.core.viewer.DocumentUiState
 import com.core.viewer.DocumentViewerViewModel
-import com.core.viewer.ui.font.FontScaleBottomSheet
 import com.core.viewer.ui.nodes.HeadingNodeItem
 import com.core.viewer.ui.nodes.ParagraphNodeItem
 import com.core.viewer.ui.nodes.TableNodeItem
@@ -80,7 +82,7 @@ fun DocumentViewerScreen(
     viewModel: DocumentViewerViewModel,
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit = {},
-    onLoadDemoPdfClick: () -> Unit = {},
+    onNavigateUp: () -> Unit = {},
     scrollToIndex: Int? = null,
     onBookmarkAdded: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -96,7 +98,11 @@ fun DocumentViewerScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var isSearchActive by remember { mutableStateOf(false) }
-    var showFontScaleSheet by remember { mutableStateOf(false) }
+
+    // Intercept back gesture if Table of Contents drawer is open
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
 
     LaunchedEffect(scrollToIndex) {
         if (scrollToIndex != null && scrollToIndex >= 0) {
@@ -159,17 +165,11 @@ fun DocumentViewerScreen(
                 } else {
                     TopAppBar(
                         navigationIcon = {
-                            if (uiState is DocumentUiState.Success && tocItems.isNotEmpty()) {
-                                IconButton(
-                                    onClick = {
-                                        coroutineScope.launch { drawerState.open() }
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Menu,
-                                        contentDescription = "Table of Contents"
-                                    )
-                                }
+                            IconButton(onClick = onNavigateUp) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Navigate Up to Home"
+                                )
                             }
                         },
                         title = {
@@ -190,16 +190,22 @@ fun DocumentViewerScreen(
                         ),
                         actions = {
                             if (uiState is DocumentUiState.Success) {
+                                if (tocItems.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            coroutineScope.launch { drawerState.open() }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MenuBook,
+                                            contentDescription = "Table of Contents"
+                                        )
+                                    }
+                                }
                                 IconButton(onClick = { isSearchActive = true }) {
                                     Icon(
                                         imageVector = Icons.Default.Search,
                                         contentDescription = "Search In Document"
-                                    )
-                                }
-                                IconButton(onClick = { showFontScaleSheet = true }) {
-                                    Icon(
-                                        imageVector = Icons.Default.FormatSize,
-                                        contentDescription = "Adjust Text Size and Zoom"
                                     )
                                 }
                                 IconButton(onClick = {
@@ -227,7 +233,7 @@ fun DocumentViewerScreen(
                             IconButton(onClick = onSelectDocumentClick) {
                                 Icon(
                                     imageVector = Icons.Default.FileOpen,
-                                    contentDescription = "Open Document (PDF or DOCX)"
+                                    contentDescription = "Open Document (.docx)"
                                 )
                             }
                         }
@@ -247,7 +253,6 @@ fun DocumentViewerScreen(
                         IdleView(
                             onSelectDocumentClick = onSelectDocumentClick,
                             onLoadDemoDocxClick = onLoadDemoDocxClick,
-                            onLoadDemoPdfClick = onLoadDemoPdfClick,
                             modifier = Modifier.align(Alignment.Center)
                         )
                     }
@@ -278,14 +283,6 @@ fun DocumentViewerScreen(
                     }
                 }
             }
-        }
-
-        if (showFontScaleSheet) {
-            FontScaleBottomSheet(
-                currentScale = fontScale,
-                onScaleChange = { viewModel.updateFontScale(it) },
-                onDismissRequest = { showFontScaleSheet = false }
-            )
         }
     }
 }
@@ -366,7 +363,6 @@ private fun DocumentNodesList(
 private fun IdleView(
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit,
-    onLoadDemoPdfClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -408,13 +404,6 @@ private fun IdleView(
             modifier = Modifier.fillMaxWidth(0.85f)
         ) {
             Text("Load Demo DOCX (with Table)")
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = onLoadDemoPdfClick,
-            modifier = Modifier.fillMaxWidth(0.85f)
-        ) {
-            Text("Load Demo PDF (Native Stream)")
         }
     }
 }

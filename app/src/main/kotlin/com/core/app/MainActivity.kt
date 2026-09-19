@@ -13,7 +13,6 @@ import com.core.app.ui.theme.CORETheme
 import com.core.model.DocumentMeta
 import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
-import com.core.parser.pdf.PdfDocumentParser
 import com.core.viewer.DocumentViewerViewModel
 import com.core.app.ui.navigation.AppNavigationShell
 
@@ -26,7 +25,6 @@ class MainActivity : ComponentActivity() {
     private val parserRegistry by lazy {
         DocumentParserRegistry(
             listOf(
-                PdfDocumentParser(),
                 DocxDocumentParser()
             )
         )
@@ -58,7 +56,6 @@ class MainActivity : ComponentActivity() {
                     onSelectDocumentClick = {
                         documentPickerLauncher.launch(
                             arrayOf(
-                                "application/pdf",
                                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                 "application/msword"
                             )
@@ -68,12 +65,6 @@ class MainActivity : ComponentActivity() {
                         loadDocumentFromAsset(
                             assetName = "sample_document.docx",
                             mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        )
-                    },
-                    onLoadDemoPdfClick = {
-                        loadDocumentFromAsset(
-                            assetName = "sample_document.pdf",
-                            mimeType = "application/pdf"
                         )
                     }
                 )
@@ -128,7 +119,6 @@ class MainActivity : ComponentActivity() {
 
     private fun inferMimeTypeFromName(name: String): String {
         return when {
-            name.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
             name.endsWith(".docx", ignoreCase = true) ->
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             name.endsWith(".doc", ignoreCase = true) -> "application/msword"

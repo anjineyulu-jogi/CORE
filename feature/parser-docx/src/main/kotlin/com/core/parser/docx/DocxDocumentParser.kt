@@ -21,7 +21,7 @@ import javax.xml.parsers.DocumentBuilderFactory
  * Strictly guarantees:
  * - 1:1 mapping of paragraphs, headings, and tables.
  * - Non-blocking execution wrapped in Dispatchers.IO.
- * - Lightweight, zero C++ overhead, fast compilation.
+ * - Lightweight, memory-safe, fast compilation.
  */
 class DocxDocumentParser : DocumentParser {
 

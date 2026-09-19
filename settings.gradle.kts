@@ -26,6 +26,5 @@ rootProject.name = "CORE"
 include(":app")
 include(":core:model")
 include(":core:parser-api")
-include(":feature:parser-pdf")
 include(":feature:parser-docx")
 include(":feature:viewer")

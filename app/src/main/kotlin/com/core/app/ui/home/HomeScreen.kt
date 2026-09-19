@@ -1,4 +1,4 @@
-﻿package com.core.app.ui.home
+package com.core.app.ui.home
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Button
@@ -52,7 +51,6 @@ fun HomeScreen(
     uiState: DocumentUiState,
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit,
-    onLoadDemoPdfClick: () -> Unit,
     onResumeReadingClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -90,7 +88,7 @@ fun HomeScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Contextual Object Render Engine delivering guaranteed 1:1 visual-to-TalkBack semantic audio layouts without third-party C++ libraries.",
+                    text = "Contextual Object Render Engine delivering guaranteed 1:1 visual-to-TalkBack semantic audio layouts for documents.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                 )
@@ -101,7 +99,7 @@ fun HomeScreen(
                 ) {
                     Icon(Icons.Default.FileOpen, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open Document (PDF / DOCX)", fontWeight = FontWeight.SemiBold)
+                    Text("Open Document (.docx)", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -170,22 +168,11 @@ fun HomeScreen(
 
         // DOCX Card
         BenchmarkCard(
-            title = "OpenXML Word Benchmark (DOCX)",
+            title = "OpenXML Word Benchmark (.docx)",
             badge = "DOCX",
             description = "Multi-level lists, bold/italic text runs, hyperlinks, and complex tables with merged cell spanning.",
             icon = Icons.Default.TableChart,
             onLoadClick = onLoadDemoDocxClick
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // PDF Card
-        BenchmarkCard(
-            title = "Android Jetpack PDF Stream (PDF)",
-            badge = "PDF",
-            description = "Zero C++ or PDFium. Clean stream text extraction with native FlateDecode zlib decompression and raw syntax omission.",
-            icon = Icons.Default.PictureAsPdf,
-            onLoadClick = onLoadDemoPdfClick
         )
 
         // Engine Capabilities

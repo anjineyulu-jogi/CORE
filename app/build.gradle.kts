@@ -39,7 +39,6 @@ android {
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:parser-api"))
-    implementation(project(":feature:parser-pdf"))
     implementation(project(":feature:parser-docx"))
     implementation(project(":feature:viewer"))
 

@@ -21,7 +21,6 @@ CORE/
 │   ├── model/                  # Pure domain model (DocumentNode, TableRow, TableCell)
 │   └── parser-api/             # DocumentParser contract & DocumentParserRegistry
 └── feature/
-    ├── parser-pdf/             # Native PDF stream extraction (Zero third-party C++/PDFium)
     ├── parser-docx/            # OpenXML WordprocessingML extraction (w:p, w:tbl)
     └── viewer/                 # Jetpack Compose UI (LazyColumn & TalkBack Semantics)
 ```
@@ -29,14 +28,10 @@ CORE/
 ```mermaid
 graph TD
     App[":app"] --> Viewer[":feature:viewer"]
-    App --> ParserPdf[":feature:parser-pdf"]
     App --> ParserDocx[":feature:parser-docx"]
     
     Viewer --> CoreModel[":core:model"]
     Viewer --> ParserApi[":core:parser-api"]
-    
-    ParserPdf --> ParserApi
-    ParserPdf --> CoreModel
     
     ParserDocx --> ParserApi
     ParserDocx --> CoreModel
@@ -45,10 +40,9 @@ graph TD
 ```
 
 ### Module Responsibilities
-- **`:core:model`**: Houses the unified sealed class hierarchy (`DocumentNode.Heading`, `DocumentNode.Paragraph`, `DocumentNode.Table`) and document metadata. Has zero external dependencies.
+- **`:core:model`**: Houses the unified sealed class hierarchy (`DocumentNode.Heading`, `DocumentNode.Paragraph`, `DocumentNode.Table`, `DocumentNode.ListItem`, `DocumentNode.Link`, `DocumentNode.Image`) and document metadata. Has zero external dependencies.
 - **`:core:parser-api`**: Defines the `DocumentParser` interface and `DocumentParserRegistry` for MIME-based parser resolution with mandatory background execution.
-- **`:feature:parser-pdf`**: Native Android text stream and token decoder. Does **not** include any heavyweight C++ rendering engines or PDFium binaries.
-- **`:feature:parser-docx`**: Native OpenXML XML parser extracting styles, runs, headings, and table structures directly from `word/document.xml`.
+- **`:feature:parser-docx`**: Native OpenXML XML parser extracting styles, runs, multi-level lists, headings, and table structures directly from `word/document.xml`.
 - **`:feature:viewer`**: Complete Jetpack Compose viewer featuring the `LazyColumn` memory guardrail, TalkBack semantic landmarks, interactive outline drawer, font zoom, and keyword search.
 - **`:app`**: Assembles the parser registry, provides the Material 3 theme, handles `ActivityResultContracts.OpenDocument`, and processes system-wide `VIEW` intents.
 
@@ -76,7 +70,7 @@ graph TD
 - Highlighted text occurrences across all document nodes.
 
 ### 5. Engineering Guardrails
-- **No Secondary Rendering Engines**: Zero custom C++ / PDFium binaries.
+- **Native Android Processing**: Powered by pure Kotlin and Jetpack Compose without native binary overhead.
 - **Zero Main Thread Blocking**: All extraction is strictly wrapped in `withContext(Dispatchers.IO)`.
 - **Lazy Loading Enforcement**: Documents are rendered exclusively through `LazyColumn` with stable item keys.
 
@@ -112,8 +106,7 @@ adb shell am start -n com.core.app/.MainActivity
 
 Unit tests are included in each module:
 - `:core:parser-api`: Verifies dynamic parser routing and MIME resolution.
-- `:feature:parser-pdf`: Tests stream token decoding and heading/paragraph mapping.
-- `:feature:parser-docx`: Tests OpenXML extraction of headings, paragraphs, and tables with header flags.
+- `:feature:parser-docx`: Tests OpenXML extraction of headings, paragraphs, lists, links, images, and tables with header flags and merged cells.
 
 Run all tests:
 ```bash

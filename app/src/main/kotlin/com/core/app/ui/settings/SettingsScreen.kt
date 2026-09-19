@@ -1,4 +1,4 @@
-﻿package com.core.app.ui.settings
+package com.core.app.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -282,7 +282,7 @@ fun SettingsScreen(
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Zero C++ / Zero PDFium Dependencies. Native Kotlin & Jetpack stream processing.",
+                    text = "Engineered with native Kotlin and Jetpack Compose for Android accessibility.",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary

@@ -1,5 +1,7 @@
 package com.core.app.ui.navigation
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
@@ -77,7 +81,6 @@ fun AppNavigationShell(
     viewModel: DocumentViewerViewModel,
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit,
-    onLoadDemoPdfClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -94,29 +97,56 @@ fun AppNavigationShell(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    // Intercept back gesture: close navigation drawer if open
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
+
+    // Intercept back gesture: return to Home tab if currently on Reader, Bookmarks, or Settings
+    BackHandler(enabled = !drawerState.isOpen && currentTab != AppTab.HOME) {
+        currentTab = AppTab.HOME
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Description,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "CORE",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(36.dp)
                             )
-                            Text(
-                                text = "Render Engine v1.1",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "CORE",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Render Engine v1.1",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { coroutineScope.launch { drawerState.close() } }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close navigation menu"
                             )
                         }
                     }
@@ -149,12 +179,21 @@ fun AppNavigationShell(
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                // When in READER tab, DocumentViewerScreen manages its own full-featured TopAppBar (Search + ToC)
+                // When in READER tab, DocumentViewerScreen manages its own full-featured TopAppBar (Search + ToC + Up)
                 if (currentTab != AppTab.READER) {
                     TopAppBar(
                         navigationIcon = {
-                            IconButton(onClick = { coroutineScope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Open Navigation Menu")
+                            if (currentTab == AppTab.HOME) {
+                                IconButton(onClick = { coroutineScope.launch { drawerState.open() } }) {
+                                    Icon(Icons.Default.Menu, contentDescription = "Open Navigation Menu")
+                                }
+                            } else {
+                                IconButton(onClick = { currentTab = AppTab.HOME }) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Navigate Up to Home"
+                                    )
+                                }
                             }
                         },
                         title = {
@@ -204,10 +243,6 @@ fun AppNavigationShell(
                                 onLoadDemoDocxClick()
                                 currentTab = AppTab.READER
                             },
-                            onLoadDemoPdfClick = {
-                                onLoadDemoPdfClick()
-                                currentTab = AppTab.READER
-                            },
                             onResumeReadingClick = {
                                 currentTab = AppTab.READER
                             }
@@ -219,7 +254,7 @@ fun AppNavigationShell(
                             viewModel = viewModel,
                             onSelectDocumentClick = onSelectDocumentClick,
                             onLoadDemoDocxClick = onLoadDemoDocxClick,
-                            onLoadDemoPdfClick = onLoadDemoPdfClick,
+                            onNavigateUp = { currentTab = AppTab.HOME },
                             scrollToIndex = targetScrollNodeIndex,
                             onBookmarkAdded = { msg ->
                                 coroutineScope.launch {
