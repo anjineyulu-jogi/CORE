@@ -32,3 +32,9 @@ Thumbs.db
 captures/
 .externalNativeBuild
 .cxx/
+
+# Keystores and Signing Credentials
+*.jks
+*.keystore
+keystore.properties
+/keystore.properties
