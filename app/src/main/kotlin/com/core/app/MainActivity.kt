@@ -101,6 +101,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { uri ->
+            loadDocumentFromUri(uri)
+        }
+    }
+
     private fun loadDocumentFromAsset(assetName: String, mimeType: String) {
         val meta = DocumentMeta(
             name = assetName,

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy Policy - CORE Document Reader</title>
+    <style>
+        :root {
+            --primary: #2563EB;
+            --primary-light: #EFF6FF;
+            --text-main: #0F172A;
+            --text-muted: #64748B;
+            --bg: #F8FAFC;
+            --card-bg: #FFFFFF;
+            --border: #E2E8F0;
+            --success: #10B981;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg);
+            color: var(--text-main);
+            line-height: 1.6;
+            padding: 24px 16px;
+        }
+
+        .container {
+            max-width: 760px;
+            margin: 0 auto;
+            background: var(--card-bg);
+            border-radius: 16px;
+            border: 1px solid var(--border);
+            padding: 40px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+        }
+
+        .header {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 24px;
+            padding-bottom: 24px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .logo {
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #10B981, #06B6D4, #2563EB);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: 800;
+            font-size: 24px;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
+        }
+
+        .header-title h1 {
+            font-size: 24px;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .header-title p {
+            font-size: 14px;
+            color: var(--text-muted);
+        }
+
+        .badge-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 32px;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 6px 12px;
+            border-radius: 9999px;
+            font-size: 13px;
+            font-weight: 600;
+            background-color: var(--primary-light);
+            color: var(--primary);
+        }
+
+        .badge-success {
+            background-color: #ECFDF5;
+            color: #059669;
+        }
+
+        h2 {
+            font-size: 18px;
+            font-weight: 600;
+            margin-top: 28px;
+            margin-bottom: 10px;
+            color: var(--text-main);
+        }
+
+        p, li {
+            font-size: 15px;
+            color: #334155;
+            margin-bottom: 12px;
+        }
+
+        ul {
+            padding-left: 20px;
+            margin-bottom: 16px;
+        }
+
+        li {
+            margin-bottom: 6px;
+        }
+
+        .highlight-box {
+            background-color: #F1F5F9;
+            border-left: 4px solid var(--primary);
+            padding: 16px;
+            border-radius: 6px;
+            margin: 20px 0;
+            font-size: 14px;
+        }
+
+        .footer {
+            margin-top: 40px;
+            padding-top: 20px;
+            border-top: 1px solid var(--border);
+            font-size: 13px;
+            color: var(--text-muted);
+            text-align: center;
+        }
+
+        .footer a {
+            color: var(--primary);
+            text-decoration: none;
+        }
+
+        .footer a:hover {
+            text-decoration: underline;
+        }
+
+        @media (max-width: 640px) {
+            .container {
+                padding: 24px 20px;
+            }
+            .header-title h1 {
+                font-size: 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="logo">C</div>
+            <div class="header-title">
+                <h1>CORE Document Reader</h1>
+                <p>Privacy Policy • Last Updated: September 2026</p>
+            </div>
+        </div>
+
+        <div class="badge-bar">
+            <span class="badge badge-success">✓ 100% Offline</span>
+            <span class="badge badge-success">✓ Zero Tracking & Telemetry</span>
+            <span class="badge badge-success">✓ No Network Permissions</span>
+            <span class="badge">Accessibility First</span>
+        </div>
+
+        <p><strong>CORE</strong> ("Contextual Object Render Engine") is an accessibility-first Android document reader developed to provide a seamless, 1:1 visual-to-TalkBack reading experience. We believe privacy is a fundamental human right: your documents and reading activities belong solely to you.</p>
+
+        <div class="highlight-box">
+            <strong>Key Summary:</strong> CORE does not collect, track, transmit, or store any personal data. It operates completely offline on your device without requesting internet access or using third-party analytics.
+        </div>
+
+        <h2>1. Zero Data Collection</h2>
+        <p>The Application does not collect, harvest, log, or transmit:</p>
+        <ul>
+            <li>No Personally Identifiable Information (name, email, phone number).</li>
+            <li>No device identifiers, advertising IDs, or IP addresses.</li>
+            <li>No usage telemetry, analytics, or behavioral event logs.</li>
+            <li>No crash logs sent to external servers.</li>
+        </ul>
+
+        <h2>2. Local On-Device Processing</h2>
+        <ul>
+            <li><strong>Document Parsing:</strong> All document decoding, XML parsing, table layout calculations, and image extraction occur 100% locally within your device's memory.</li>
+            <li><strong>File Access:</strong> Files opened via the Android Storage Access Framework are accessed strictly within the temporary read permissions granted by you.</li>
+            <li><strong>Library & Bookmarks:</strong> Your reading history and bookmarks are stored exclusively within the application's isolated private internal storage (<code>context.filesDir</code>) on your device. This data is never synchronized, backed up, or shared to any remote server.</li>
+        </ul>
+
+        <h2>3. Network Permissions & External Services</h2>
+        <ul>
+            <li>The Application does <strong>not</strong> request or declare internet permissions (<code>android.permission.INTERNET</code>).</li>
+            <li>The Application contains <strong>no third-party SDKs</strong>, advertising networks, or remote tracking scripts.</li>
+        </ul>
+
+        <h2>4. User Control & Data Deletion</h2>
+        <p>You maintain complete control over your local data at all times:</p>
+        <ul>
+            <li>You can clear individual document entries from the Library tab at any time using the trash action button.</li>
+            <li>Uninstalling the Application immediately and permanently removes all stored history, bookmarks, and cached files from your device.</li>
+        </ul>
+
+        <h2>5. Children's Privacy</h2>
+        <p>Because the Application does not collect, store, or share any personal information from any user, it fully complies with the Children's Online Privacy Protection Act (COPPA), GDPR, and Google Play Families policy requirements.</p>
+
+        <h2>6. Contact & Open Source</h2>
+        <p>If you have any questions or feedback regarding this Privacy Policy or the CORE application, please visit our repository or contact the developer:</p>
+        <p>GitHub: <a href="https://github.com/anjineyulu-jogi/CORE" target="_blank" rel="noopener noreferrer">https://github.com/anjineyulu-jogi/CORE</a></p>
+
+        <div class="footer">
+            <p>&copy; 2026 CORE Project. All rights reserved.</p>
+        </div>
+    </div>
+</body>
+</html>
