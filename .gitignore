@@ -36,5 +36,7 @@ captures/
 # Keystores and Signing Credentials
 *.jks
 *.keystore
+*.pem
+*.der
 keystore.properties
 /keystore.properties
