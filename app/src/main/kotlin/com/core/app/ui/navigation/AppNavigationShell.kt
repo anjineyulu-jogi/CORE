@@ -1,6 +1,7 @@
 package com.core.app.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
@@ -51,21 +51,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.core.app.data.DocumentHistoryRepository
+import com.core.app.data.DocumentRecord
 import com.core.app.ui.bookmarks.BookmarksScreen
 import com.core.app.ui.home.HomeScreen
+import com.core.app.ui.library.LibraryScreen
 import com.core.app.ui.settings.SettingsScreen
-import com.core.viewer.DocumentUiState
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.ui.DocumentViewerScreen
 import kotlinx.coroutines.launch
 
 enum class AppTab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
+    LIBRARY("Library", Icons.Default.FolderOpen),
     READER("Reader", Icons.AutoMirrored.Filled.MenuBook),
     BOOKMARKS("Bookmarks", Icons.Default.Bookmark),
     SETTINGS("Settings", Icons.Default.Settings)
@@ -73,19 +76,22 @@ enum class AppTab(val title: String, val icon: ImageVector) {
 
 /**
  * Top-Level Application Shell orchestrating Navigation Drawer, Bottom Tabs,
- * Home/Library, Document Reader, Bookmarks, and Settings.
+ * Home, Library, Document Reader, Bookmarks, and Settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppNavigationShell(
     viewModel: DocumentViewerViewModel,
+    historyRepository: DocumentHistoryRepository,
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit,
+    onOpenLibraryRecord: (DocumentRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val libraryRecords by historyRepository.records.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var targetScrollNodeIndex by remember { mutableStateOf<Int?>(null) }
@@ -102,7 +108,7 @@ fun AppNavigationShell(
         coroutineScope.launch { drawerState.close() }
     }
 
-    // Intercept back gesture: return to Home tab if currently on Reader, Bookmarks, or Settings
+    // Intercept back gesture: return to Home tab if currently on any child tab
     BackHandler(enabled = !drawerState.isOpen && currentTab != AppTab.HOME) {
         currentTab = AppTab.HOME
     }
@@ -121,11 +127,10 @@ fun AppNavigationShell(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Description,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
+                            Image(
+                                painter = painterResource(id = com.core.app.R.drawable.core_logo),
+                                contentDescription = "CORE Logo",
+                                modifier = Modifier.size(38.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
@@ -135,7 +140,7 @@ fun AppNavigationShell(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Render Engine v1.1",
+                                    text = "Document Engine v1.2",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -199,7 +204,8 @@ fun AppNavigationShell(
                         title = {
                             Text(
                                 text = when (currentTab) {
-                                    AppTab.HOME -> "CORE Library"
+                                    AppTab.HOME -> "CORE"
+                                    AppTab.LIBRARY -> "Document Library"
                                     AppTab.BOOKMARKS -> "Saved Bookmarks"
                                     AppTab.SETTINGS -> "Preferences & Settings"
                                     AppTab.READER -> "Document Reader"
@@ -244,6 +250,27 @@ fun AppNavigationShell(
                                 currentTab = AppTab.READER
                             },
                             onResumeReadingClick = {
+                                currentTab = AppTab.READER
+                            },
+                            onOpenLibraryClick = {
+                                currentTab = AppTab.LIBRARY
+                            }
+                        )
+                    }
+
+                    AppTab.LIBRARY -> {
+                        LibraryScreen(
+                            records = libraryRecords,
+                            onOpenRecord = { record ->
+                                onOpenLibraryRecord(record)
+                                currentTab = AppTab.READER
+                            },
+                            onDeleteRecord = { id ->
+                                coroutineScope.launch { historyRepository.removeRecord(id) }
+                            },
+                            onSelectDocumentClick = onSelectDocumentClick,
+                            onLoadDemoDocxClick = {
+                                onLoadDemoDocxClick()
                                 currentTab = AppTab.READER
                             }
                         )

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Radiant Crown Facets radiating around top curve of the C -->
+    <!-- Facet 1: Far Left - Lime / Emerald -->
+    <path
+        android:pathData="M39,37 L44,27 L49,35 Z"
+        android:fillColor="#00E676" />
+
+    <!-- Facet 2: Mid Left - Cyan / Teal -->
+    <path
+        android:pathData="M48,32 L54,20 L58,32 Z"
+        android:fillColor="#00E5FF" />
+
+    <!-- Facet 3: Center Peak - Amber / Gold -->
+    <path
+        android:pathData="M56,28 L62,16 L68,28 Z"
+        android:fillColor="#FFD600" />
+
+    <!-- Facet 4: Mid Right - Azure / Cobalt -->
+    <path
+        android:pathData="M66,32 L74,22 L76,34 Z"
+        android:fillColor="#2979FF" />
+
+    <!-- Facet 5: Far Right - Electric Purple -->
+    <path
+        android:pathData="M73,38 L83,30 L80,42 Z"
+        android:fillColor="#7C4DFF" />
+
+    <!-- Outer Geometric 'C' Stroke -->
+    <path
+        android:pathData="M73,47 C69,40 61,37 53,37 C40,37 31,46 31,58 C31,70 40,79 53,79 C62,79 70,75 74,68"
+        android:strokeWidth="6"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Inner Concentric Geometric 'C' Stroke -->
+    <path
+        android:pathData="M66,51 C63,47 58,45 53,45 C45,45 39,51 39,58 C39,65 45,71 53,71 C59,71 64,68 67,64"
+        android:strokeWidth="3.5"
+        android:strokeColor="#00E676"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Core Focal Sparkle -->
+    <path
+        android:pathData="M53,58 m-2.5,0 a2.5,2.5 0 1,1 5,0 a2.5,2.5 0 1,1 -5,0"
+        android:fillColor="#FFD600" />
+</vector>

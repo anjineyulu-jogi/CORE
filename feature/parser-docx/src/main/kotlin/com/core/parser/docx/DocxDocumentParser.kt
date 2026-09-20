@@ -37,43 +37,106 @@ class DocxDocumentParser : DocumentParser {
     }
 
     override suspend fun parse(inputStream: InputStream): List<DocumentNode> = withContext(Dispatchers.IO) {
-        val xmlBytes = extractDocumentXml(inputStream)
+        val archive = extractArchiveContents(inputStream)
             ?: throw ParserException("Invalid DOCX: 'word/document.xml' not found in archive")
 
-        java.io.ByteArrayInputStream(xmlBytes).use { xmlStream ->
-            parseDocumentXml(xmlStream)
+        val relsMap = archive.relsXml?.let { parseRelationships(it) } ?: emptyMap()
+
+        java.io.ByteArrayInputStream(archive.documentXml).use { xmlStream ->
+            parseDocumentXml(xmlStream, relsMap, archive.mediaMap)
         }
     }
 
+    private data class DocxArchiveContents(
+        val documentXml: ByteArray,
+        val relsXml: ByteArray?,
+        val mediaMap: Map<String, ByteArray>
+    )
+
     /**
-     * Extracts 'word/document.xml' from the DOCX zip archive.
-     * Supports both forward slash and backslash entry name separators.
+     * Extracts 'word/document.xml', 'word/_rels/document.xml.rels', and media files from the DOCX zip archive.
      */
-    private fun extractDocumentXml(inputStream: InputStream): ByteArray? {
+    private fun extractArchiveContents(inputStream: InputStream): DocxArchiveContents? {
+        var docXmlBytes: ByteArray? = null
+        var relsXmlBytes: ByteArray? = null
+        val mediaMap = mutableMapOf<String, ByteArray>()
+
         ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 val normalizedName = entry.name.replace('\\', '/')
                 if (normalizedName == "word/document.xml" || normalizedName.endsWith("/document.xml") || normalizedName == "document.xml") {
-                    val buffer = java.io.ByteArrayOutputStream()
-                    val data = ByteArray(8192)
-                    var count: Int
-                    while (zip.read(data, 0, data.size).also { count = it } != -1) {
-                        buffer.write(data, 0, count)
-                    }
-                    return buffer.toByteArray()
+                    docXmlBytes = readZipEntryBytes(zip)
+                } else if (normalizedName == "word/_rels/document.xml.rels" || normalizedName.endsWith("/document.xml.rels")) {
+                    relsXmlBytes = readZipEntryBytes(zip)
+                } else if (normalizedName.contains("/media/") || normalizedName.startsWith("media/")) {
+                    val mediaBytes = readZipEntryBytes(zip)
+                    val fullKey = normalizedName.substringAfter("word/")
+                    val filenameKey = normalizedName.substringAfterLast("/")
+                    mediaMap[fullKey] = mediaBytes
+                    mediaMap[filenameKey] = mediaBytes
+                    mediaMap[normalizedName] = mediaBytes
                 }
                 zip.closeEntry()
                 entry = zip.nextEntry
             }
         }
-        return null
+
+        return docXmlBytes?.let {
+            DocxArchiveContents(
+                documentXml = it,
+                relsXml = relsXmlBytes,
+                mediaMap = mediaMap
+            )
+        }
+    }
+
+    private fun readZipEntryBytes(zip: ZipInputStream): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream()
+        val data = ByteArray(8192)
+        var count: Int
+        while (zip.read(data, 0, data.size).also { count = it } != -1) {
+            buffer.write(data, 0, count)
+        }
+        return buffer.toByteArray()
+    }
+
+    private data class RelationshipInfo(
+        val id: String,
+        val target: String,
+        val type: String
+    )
+
+    private fun parseRelationships(relsBytes: ByteArray): Map<String, RelationshipInfo> {
+        val map = mutableMapOf<String, RelationshipInfo>()
+        try {
+            val dbFactory = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+            }
+            val dBuilder = dbFactory.newDocumentBuilder()
+            val doc = dBuilder.parse(java.io.ByteArrayInputStream(relsBytes))
+            val relNodes = doc.getElementsByTagNameNS("*", "Relationship")
+            for (i in 0 until relNodes.length) {
+                val elem = relNodes.item(i) as Element
+                val id = elem.getAttribute("Id")
+                val target = elem.getAttribute("Target")
+                val type = elem.getAttribute("Type")
+                if (id.isNotBlank() && target.isNotBlank()) {
+                    map[id] = RelationshipInfo(id, target, type)
+                }
+            }
+        } catch (_: Exception) {}
+        return map
     }
 
     /**
      * Parses the OpenXML structure into unified DocumentNodes using DOM.
      */
-    private fun parseDocumentXml(xmlStream: InputStream): List<DocumentNode> {
+    private fun parseDocumentXml(
+        xmlStream: InputStream,
+        relsMap: Map<String, RelationshipInfo>,
+        mediaMap: Map<String, ByteArray>
+    ): List<DocumentNode> {
         val dbFactory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
         }
@@ -87,6 +150,7 @@ class DocxDocumentParser : DocumentParser {
 
         val nodes = mutableListOf<DocumentNode>()
         var readingOrder = 1
+        val listCounters = mutableMapOf<String, Int>()
 
         val children = bodyNode.childNodes
         for (i in 0 until children.length) {
@@ -97,7 +161,7 @@ class DocxDocumentParser : DocumentParser {
 
             when (localName) {
                 "p" -> {
-                    val node = parseParagraphOrHeading(elem, readingOrder)
+                    val node = parseParagraphOrHeading(elem, readingOrder, relsMap, mediaMap, listCounters)
                     if (node != null) {
                         nodes.add(node)
                         readingOrder++
@@ -125,43 +189,66 @@ class DocxDocumentParser : DocumentParser {
         return nodes
     }
 
-    private fun parseParagraphOrHeading(pElem: Element, readingOrder: Int): DocumentNode? {
+    private fun parseParagraphOrHeading(
+        pElem: Element,
+        readingOrder: Int,
+        relsMap: Map<String, RelationshipInfo>,
+        mediaMap: Map<String, ByteArray>,
+        listCounters: MutableMap<String, Int>
+    ): DocumentNode? {
         val styleVal = extractParagraphStyle(pElem)
         val headingLevel = extractHeadingLevel(styleVal)
 
         val (fullText, spans) = extractTextAndSpans(pElem)
 
-        // Check for embedded drawing / image
-        val drawingList = pElem.getElementsByTagNameNS("*", "drawing")
-        if (drawingList.length > 0) {
-            val docPrList = (drawingList.item(0) as Element).getElementsByTagNameNS("*", "docPr")
-            if (docPrList.length > 0) {
-                val docPr = docPrList.item(0) as Element
-                val descr = docPr.getAttribute("descr").ifEmpty { docPr.getAttribute("name") }
-                val altText = descr.ifBlank { "Embedded document graphic" }
-                return DocumentNode.Image(
+        // 1. Check for embedded drawing / image
+        val drawingNode = extractImageNode(pElem, readingOrder, fullText, relsMap, mediaMap)
+        if (drawingNode != null) {
+            return drawingNode
+        }
+
+        // 2. Check for explicit <w:hyperlink> element
+        val hyperlinkList = pElem.getElementsByTagNameNS("*", "hyperlink")
+        if (hyperlinkList.length > 0) {
+            val hlElem = hyperlinkList.item(0) as Element
+            val rId = hlElem.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id")
+                .ifEmpty { hlElem.getAttribute("r:id") }
+                .ifEmpty { hlElem.getAttribute("id") }
+            val targetUrl = relsMap[rId]?.target
+            if (!targetUrl.isNullOrBlank()) {
+                val hlText = extractElementText(hlElem).ifBlank { fullText }
+                return DocumentNode.Link(
                     readingOrder = readingOrder,
-                    contentDescription = altText,
-                    caption = fullText.ifBlank { null }
+                    text = hlText,
+                    url = targetUrl
                 )
             }
         }
 
         if (fullText.isEmpty()) return null
 
-        // Check for bulleted or numbered list item
+        // 3. Check for bulleted or numbered list item
         val listInfo = extractListInfo(pElem)
         if (listInfo != null) {
+            val (isOrdered, level, numId) = listInfo
+            val counterKey = "${numId}_$level"
+            val itemIdx = if (isOrdered) {
+                val nextVal = (listCounters[counterKey] ?: 0) + 1
+                listCounters[counterKey] = nextVal
+                nextVal
+            } else 1
+
             return DocumentNode.ListItem(
                 readingOrder = readingOrder,
                 text = fullText,
-                isOrdered = listInfo.first,
-                level = listInfo.second,
+                isOrdered = isOrdered,
+                level = level,
+                itemIndex = itemIdx,
                 spans = spans
             )
         }
 
-        // Check for standalone URL or hyperlink
+        // 4. Check for standalone URL in text
         if (fullText.startsWith("http://") || fullText.startsWith("https://")) {
             return DocumentNode.Link(
                 readingOrder = readingOrder,
@@ -186,7 +273,7 @@ class DocxDocumentParser : DocumentParser {
         }
     }
 
-    private fun extractListInfo(pElem: Element): Pair<Boolean, Int>? {
+    private fun extractListInfo(pElem: Element): Triple<Boolean, Int, String>? {
         val pPrList = pElem.getElementsByTagNameNS("*", "pPr")
         if (pPrList.length == 0) return null
         val pPr = pPrList.item(0) as Element
@@ -202,10 +289,104 @@ class DocxDocumentParser : DocumentParser {
                 .ifEmpty { ilvlElem.getAttribute("val") }).toIntOrNull() ?: 0
         } else 0
 
+        val numIdList = numPr.getElementsByTagNameNS("*", "numId")
+        val numId = if (numIdList.length > 0) {
+            val numIdElem = numIdList.item(0) as Element
+            val nVal = numIdElem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
+                .ifEmpty { numIdElem.getAttribute("w:val") }
+                .ifEmpty { numIdElem.getAttribute("val") }
+            nVal.ifEmpty { "1" }
+        } else "1"
+
         val pStyle = extractParagraphStyle(pElem)?.lowercase().orEmpty()
         val isOrdered = pStyle.contains("number") || pStyle.contains("ordered")
 
-        return Pair(isOrdered, level)
+        return Triple(isOrdered, level, numId)
+    }
+
+    private fun extractElementText(elem: Element): String {
+        val sb = StringBuilder()
+        val tNodes = elem.getElementsByTagNameNS("*", "t")
+        for (i in 0 until tNodes.length) {
+            sb.append(tNodes.item(i).textContent)
+        }
+        if (sb.isEmpty()) {
+            val tNodesLocal = elem.getElementsByTagName("w:t")
+            for (i in 0 until tNodesLocal.length) {
+                sb.append(tNodesLocal.item(i).textContent)
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun extractImageNode(
+        pElem: Element,
+        readingOrder: Int,
+        captionText: String,
+        relsMap: Map<String, RelationshipInfo>,
+        mediaMap: Map<String, ByteArray>
+    ): DocumentNode.Image? {
+        val drawings = pElem.getElementsByTagNameNS("*", "drawing")
+        val picts = pElem.getElementsByTagNameNS("*", "pict")
+        if (drawings.length == 0 && picts.length == 0) return null
+
+        var rId: String? = null
+        var altText: String? = null
+
+        // Check <wp:docPr> for descriptive name / title / descr
+        val docPrList = pElem.getElementsByTagNameNS("*", "docPr")
+        if (docPrList.length > 0) {
+            val docPr = docPrList.item(0) as Element
+            altText = docPr.getAttribute("descr")
+                .ifEmpty { docPr.getAttribute("title") }
+                .ifEmpty { docPr.getAttribute("name") }
+        }
+
+        // Check <a:blip>
+        val blipList = pElem.getElementsByTagNameNS("*", "blip")
+        if (blipList.length > 0) {
+            val blip = blipList.item(0) as Element
+            rId = blip.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "embed")
+                .ifEmpty { blip.getAttribute("r:embed") }
+                .ifEmpty { blip.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "link") }
+                .ifEmpty { blip.getAttribute("r:link") }
+        }
+
+        // Check <v:imagedata> if blip not found
+        if (rId.isNullOrEmpty()) {
+            val imgDataList = pElem.getElementsByTagNameNS("*", "imagedata")
+            if (imgDataList.length > 0) {
+                val imgData = imgDataList.item(0) as Element
+                rId = imgData.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id")
+                    .ifEmpty { imgData.getAttribute("r:id") }
+                    .ifEmpty { imgData.getAttribute("id") }
+            }
+        }
+
+        var imageBytes: ByteArray? = null
+        if (!rId.isNullOrEmpty()) {
+            val target = relsMap[rId]?.target
+            if (!target.isNullOrEmpty()) {
+                val cleanTarget = target.replace('\\', '/')
+                val filename = cleanTarget.substringAfterLast("/")
+                imageBytes = mediaMap[cleanTarget]
+                    ?: mediaMap[cleanTarget.removePrefix("media/")]
+                    ?: mediaMap["media/$filename"]
+                    ?: mediaMap[filename]
+                    ?: mediaMap["word/media/$filename"]
+            }
+        }
+
+        val finalAltText = altText?.takeIf { it.isNotBlank() }
+            ?: captionText.takeIf { it.isNotBlank() }
+            ?: "Document embedded image"
+
+        return DocumentNode.Image(
+            readingOrder = readingOrder,
+            contentDescription = finalAltText,
+            caption = captionText.takeIf { it.isNotBlank() },
+            imageBytes = imageBytes
+        )
     }
 
     private fun extractTextAndSpans(pElem: Element): Pair<String, List<InlineSpan>> {

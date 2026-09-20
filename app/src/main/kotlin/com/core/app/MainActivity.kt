@@ -1,5 +1,6 @@
 package com.core.app
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -9,12 +10,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import com.core.app.data.DocumentHistoryRepository
+import com.core.app.data.DocumentRecord
+import com.core.app.ui.navigation.AppNavigationShell
 import com.core.app.ui.theme.CORETheme
 import com.core.model.DocumentMeta
 import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
 import com.core.viewer.DocumentViewerViewModel
-import com.core.app.ui.navigation.AppNavigationShell
+import kotlinx.coroutines.launch
 
 /**
  * Main Activity orchestrating the CORE engine.
@@ -28,6 +33,10 @@ class MainActivity : ComponentActivity() {
                 DocxDocumentParser()
             )
         )
+    }
+
+    private val historyRepository by lazy {
+        DocumentHistoryRepository(applicationContext)
     }
 
     private val viewModel: DocumentViewerViewModel by viewModels {
@@ -48,11 +57,18 @@ class MainActivity : ComponentActivity() {
                 val documentPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri: Uri? ->
-                    uri?.let { loadDocumentFromUri(it) }
+                    uri?.let {
+                        try {
+                            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            contentResolver.takePersistableUriPermission(it, takeFlags)
+                        } catch (_: SecurityException) {}
+                        loadDocumentFromUri(it)
+                    }
                 }
 
                 AppNavigationShell(
                     viewModel = viewModel,
+                    historyRepository = historyRepository,
                     onSelectDocumentClick = {
                         documentPickerLauncher.launch(
                             arrayOf(
@@ -66,6 +82,19 @@ class MainActivity : ComponentActivity() {
                             assetName = "sample_document.docx",
                             mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         )
+                    },
+                    onOpenLibraryRecord = { record ->
+                        if (record.isAsset) {
+                            loadDocumentFromAsset(
+                                assetName = record.assetName ?: "sample_document.docx",
+                                mimeType = record.mimeType
+                            )
+                        } else {
+                            try {
+                                val uri = Uri.parse(record.id)
+                                loadDocumentFromUri(uri)
+                            } catch (_: Exception) {}
+                        }
                     }
                 )
             }
@@ -77,6 +106,16 @@ class MainActivity : ComponentActivity() {
             name = assetName,
             mimeType = mimeType
         )
+        lifecycleScope.launch {
+            historyRepository.recordDocument(
+                id = "asset://$assetName",
+                displayName = assetName,
+                mimeType = mimeType,
+                sizeBytes = 0L,
+                isAsset = true,
+                assetName = assetName
+            )
+        }
         viewModel.loadDocument(meta) {
             assets.open(assetName)
         }
@@ -92,6 +131,16 @@ class MainActivity : ComponentActivity() {
             mimeType = mimeType,
             sizeBytes = sizeBytes
         )
+
+        lifecycleScope.launch {
+            historyRepository.recordDocument(
+                id = uri.toString(),
+                displayName = displayName,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                isAsset = false
+            )
+        }
 
         viewModel.loadDocument(meta) {
             contentResolver.openInputStream(uri)

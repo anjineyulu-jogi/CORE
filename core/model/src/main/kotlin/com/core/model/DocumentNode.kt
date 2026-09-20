@@ -25,6 +25,7 @@ sealed class DocumentNode {
         val text: String,
         val isOrdered: Boolean = false,
         val level: Int = 0,
+        val itemIndex: Int = 1,
         val spans: List<InlineSpan> = emptyList()
     ) : DocumentNode()
 
@@ -38,8 +39,33 @@ sealed class DocumentNode {
         override val readingOrder: Int,
         val contentDescription: String,
         val caption: String? = null,
-        val imageUri: String? = null
-    ) : DocumentNode()
+        val imageUri: String? = null,
+        val imageBytes: ByteArray? = null
+    ) : DocumentNode() {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (javaClass != other?.javaClass) return false
+            other as Image
+            if (readingOrder != other.readingOrder) return false
+            if (contentDescription != other.contentDescription) return false
+            if (caption != other.caption) return false
+            if (imageUri != other.imageUri) return false
+            if (imageBytes != null) {
+                if (other.imageBytes == null) return false
+                if (!imageBytes.contentEquals(other.imageBytes)) return false
+            } else if (other.imageBytes != null) return false
+            return true
+        }
+
+        override fun hashCode(): Int {
+            var result = readingOrder
+            result = 31 * result + contentDescription.hashCode()
+            result = 31 * result + (caption?.hashCode() ?: 0)
+            result = 31 * result + (imageUri?.hashCode() ?: 0)
+            result = 31 * result + (imageBytes?.contentHashCode() ?: 0)
+            return result
+        }
+    }
 
     data class Table(
         override val readingOrder: Int,

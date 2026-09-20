@@ -1,4 +1,4 @@
-﻿package com.core.viewer.ui.nodes
+package com.core.viewer.ui.nodes
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,14 +32,19 @@ fun ListNodeItem(
     val scaledLineHeight = (22f * fontScale).sp
     val indentDp = (16 + node.level * 16).dp
 
-    val prefix = if (node.isOrdered) "${node.readingOrder}. " else "• "
+    val bullet = when (node.level % 3) {
+        0 -> "•"
+        1 -> "◦"
+        else -> "▪"
+    }
+    val prefix = if (node.isOrdered) "${node.itemIndex}. " else "$bullet "
     val annotatedText = buildStyledDocumentText(
         text = node.text,
         spans = node.spans,
         query = searchQuery
     )
 
-    val accessibilityDesc = "${if (node.isOrdered) "List item" else "Bullet item"}: ${node.text}"
+    val accessibilityDesc = "${if (node.isOrdered) "Item ${node.itemIndex}" else "Bullet item"}: ${node.text}"
 
     Row(
         verticalAlignment = Alignment.Top,
