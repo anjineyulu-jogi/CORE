@@ -11,9 +11,13 @@ data class TextGlyph(
     val width: Float,
     val height: Float,
     val fontSize: Float,
+    val spaceWidth: Float = 0f,
     val isBold: Boolean = false,
     val isItalic: Boolean = false
-)
+) {
+    val right: Float get() = x + width
+    val isWhitespace: Boolean get() = unicode.isBlank() || unicode == "\u00A0" || unicode == " "
+}
 
 data class TextWord(
     val text: String,

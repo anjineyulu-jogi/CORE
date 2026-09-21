@@ -209,6 +209,107 @@ class SpatialLayoutSegmenterTest {
         assertEquals("Second bullet point", (nodes[1] as DocumentNode.ListItem).text)
     }
 
+    @Test
+    fun testParagraphsNotTreatedAsHeadingsWhenTablesOrSmallFontsPresent() {
+        val titleLine = createLine(text = "Annual Accessibility Report", x = 50f, y = 50f, width = 400f, height = 22f, fontSize = 18f, isBold = true)
+        val sectionHeader = createLine(text = "1. Executive Summary", x = 50f, y = 90f, width = 250f, height = 16f, fontSize = 14f, isBold = true)
+
+        // Normal body paragraph lines at 10.5pt
+        val bodyLine1 = createLine(text = "Digital document accessibility requires strict semantic integrity.", x = 50f, y = 120f, width = 450f, height = 12f, fontSize = 10.5f)
+        val bodyLine2 = createLine(text = "Screen readers rely on structured markup to deliver coherent speech.", x = 50f, y = 136f, width = 450f, height = 12f, fontSize = 10.5f)
+
+        // Many small font table rows (8pt) which previously skewed the median font size down
+        val tableRows = (0..10).map { idx ->
+            createTabularLine(
+                words = listOf(
+                    Pair("Metric $idx", 50f),
+                    Pair("Score ${idx * 10}", 250f),
+                    Pair("Target 100", 450f)
+                ),
+                y = 180f + (idx * 16f)
+            )
+        }
+
+        val allLines = mutableListOf<TextLine>()
+        allLines.add(titleLine)
+        allLines.add(sectionHeader)
+        allLines.add(bodyLine1)
+        allLines.add(bodyLine2)
+        allLines.addAll(tableRows)
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = 600f,
+            pageHeight = 800f,
+            lines = allLines
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+
+        // Verify Title is Heading Level 1
+        assertTrue(nodes[0] is DocumentNode.Heading)
+        assertEquals(1, (nodes[0] as DocumentNode.Heading).level)
+        assertEquals("Annual Accessibility Report", (nodes[0] as DocumentNode.Heading).text)
+
+        // Verify Section is Heading Level 2
+        assertTrue(nodes[1] is DocumentNode.Heading)
+        assertEquals(2, (nodes[1] as DocumentNode.Heading).level)
+        assertEquals("1. Executive Summary", (nodes[1] as DocumentNode.Heading).text)
+
+        // CRITICAL: Body text lines MUST BE a single Paragraph, NOT individual Headings!
+        assertTrue("Expected DocumentNode.Paragraph but was ${nodes[2]::class.simpleName}", nodes[2] is DocumentNode.Paragraph)
+        val para = nodes[2] as DocumentNode.Paragraph
+        assertTrue(para.text.contains("Digital document accessibility requires strict semantic integrity."))
+        assertTrue(para.text.contains("Screen readers rely on structured markup"))
+
+        // Table must follow
+        assertTrue(nodes[3] is DocumentNode.Table)
+    }
+
+    @Test
+    fun testMultiLineHeadingConsolidation() {
+        val titleLine1 = createLine(text = "Universal Screen Reader", x = 50f, y = 50f, width = 300f, height = 22f, fontSize = 18f, isBold = true)
+        val titleLine2 = createLine(text = "Accessibility for Digital Documents", x = 50f, y = 74f, width = 350f, height = 22f, fontSize = 18f, isBold = true)
+        val bodyLine = createLine(text = "This document presents the design architecture of CORE.", x = 50f, y = 120f, width = 450f, height = 12f, fontSize = 11f)
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = 600f,
+            pageHeight = 800f,
+            lines = listOf(titleLine1, titleLine2, bodyLine)
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+        assertEquals(2, nodes.size)
+
+        // Title lines consolidated into ONE heading
+        assertTrue(nodes[0] is DocumentNode.Heading)
+        val heading = nodes[0] as DocumentNode.Heading
+        assertEquals("Universal Screen Reader Accessibility for Digital Documents", heading.text)
+        assertEquals(1, heading.level)
+
+        // Followed by paragraph
+        assertTrue(nodes[1] is DocumentNode.Paragraph)
+    }
+
+    @Test
+    fun testHyphenatedLineWrapInParagraph() {
+        val line1 = createLine(text = "Digital document segmenta-", x = 50f, y = 100f, width = 300f, height = 12f, fontSize = 11f)
+        val line2 = createLine(text = "tion requires semantic integrity.", x = 50f, y = 116f, width = 300f, height = 12f, fontSize = 11f)
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = 600f,
+            pageHeight = 800f,
+            lines = listOf(line1, line2)
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+        assertEquals(1, nodes.size)
+        assertTrue(nodes[0] is DocumentNode.Paragraph)
+        assertEquals("Digital document segmentation requires semantic integrity.", (nodes[0] as DocumentNode.Paragraph).text)
+    }
+
     private fun createLine(
         text: String,
         x: Float,

@@ -7,6 +7,7 @@ import com.core.model.TableCell
 import com.core.model.TableRow
 import com.core.parser.pdf.model.PageSpatialData
 import com.core.parser.pdf.model.TextLine
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -65,8 +66,7 @@ class SpatialLayoutSegmenter {
         var currentOrder = startingReadingOrder
         val resultNodes = mutableListOf<DocumentNode>()
 
-        val allFontSizes = page.lines.map { it.avgFontSize }.sorted()
-        val medianFontSize = if (allFontSizes.isNotEmpty()) allFontSizes[allFontSizes.size / 2] else 11f
+        val dominantBodyFontSize = computeDominantBodyFontSize(page.lines)
 
         // Step 1: Cluster visual fragments into baseline rows with discrete CellItems
         val baselineRows = clusterBaselineRows(page.lines)
@@ -96,12 +96,12 @@ class SpatialLayoutSegmenter {
                         .sortedBy { it.y }
 
                     // Process Left column completely top-to-bottom
-                    val leftNodes = processSequentialLines(leftLines, medianFontSize, currentOrder)
+                    val leftNodes = processSequentialLines(leftLines, dominantBodyFontSize, currentOrder)
                     resultNodes.addAll(leftNodes)
                     currentOrder += leftNodes.size
 
                     // Process Right column completely top-to-bottom
-                    val rightNodes = processSequentialLines(rightLines, medianFontSize, currentOrder)
+                    val rightNodes = processSequentialLines(rightLines, dominantBodyFontSize, currentOrder)
                     resultNodes.addAll(rightNodes)
                     currentOrder += rightNodes.size
                 }
@@ -112,7 +112,7 @@ class SpatialLayoutSegmenter {
                         .map { cellToTextLine(it) }
                         .sortedBy { it.y }
 
-                    val nodes = processSequentialLines(lines, medianFontSize, currentOrder)
+                    val nodes = processSequentialLines(lines, dominantBodyFontSize, currentOrder)
                     resultNodes.addAll(nodes)
                     currentOrder += nodes.size
                 }
@@ -419,7 +419,12 @@ class SpatialLayoutSegmenter {
             }
 
             val isHeader = (rowIndex == 0 && row.cells.any { it.isBold })
-            val tableCells = cellTexts.map { TableCell(text = it.trim(), isHeader = isHeader) }
+            val tableCells = cellTexts.map {
+                TableCell(
+                    text = it.replace(Regex("\\s+"), " ").trim(),
+                    isHeader = isHeader
+                )
+            }
             assembledRows.add(TableRow(cells = tableCells))
         }
 
@@ -427,11 +432,29 @@ class SpatialLayoutSegmenter {
     }
 
     /**
+     * Computes the dominant body text font size weighted by character count.
+     * Prevents tables, footnotes, or title banners from skewing the reference baseline.
+     */
+    private fun computeDominantBodyFontSize(lines: List<TextLine>): Float {
+        if (lines.isEmpty()) return 11f
+        val sizeHistogram = mutableMapOf<Int, Int>()
+        for (line in lines) {
+            val charCount = line.text.trim().length
+            if (charCount > 0) {
+                val bucket = (line.avgFontSize * 2).toInt() // 0.5pt precision
+                sizeHistogram[bucket] = (sizeHistogram[bucket] ?: 0) + charCount
+            }
+        }
+        val dominantBucket = sizeHistogram.maxByOrNull { it.value }?.key ?: 22
+        return dominantBucket / 2f
+    }
+
+    /**
      * Processes sequential lines within a column, forming Headings, ListItems, and Paragraphs.
      */
     private fun processSequentialLines(
         lines: List<TextLine>,
-        medianFontSize: Float,
+        dominantBodySize: Float,
         startOrder: Int
     ): List<DocumentNode> {
         val sortedLines = lines.sortedBy { it.y }
@@ -441,19 +464,42 @@ class SpatialLayoutSegmenter {
         var lineIndex = 0
         while (lineIndex < sortedLines.size) {
             val currentLine = sortedLines[lineIndex]
+            val prevLine = if (lineIndex > 0) sortedLines[lineIndex - 1] else null
+            val nextLine = if (lineIndex + 1 < sortedLines.size) sortedLines[lineIndex + 1] else null
 
-            if (isHeading(currentLine, medianFontSize)) {
-                val level = determineHeadingLevel(currentLine, medianFontSize)
+            if (isHeading(currentLine, dominantBodySize, prevLine, nextLine)) {
+                // Group multi-line headings (e.g. wrapped titles)
+                val headingLines = mutableListOf(currentLine)
+                var nextIdx = lineIndex + 1
+                while (nextIdx < sortedLines.size) {
+                    val candidate = sortedLines[nextIdx]
+                    val gap = candidate.y - headingLines.last().bottom
+                    val isSameHeadingStyle = abs(candidate.avgFontSize - currentLine.avgFontSize) < 1.2f &&
+                            candidate.isBold == currentLine.isBold &&
+                            gap <= (currentLine.height * 1.5f) &&
+                            !isListItem(candidate) &&
+                            !isCommonSectionTitle(candidate.text) &&
+                            !Regex("^(\\d+(\\.\\d+)*)\\s+.*").matches(candidate.text)
+                    if (isSameHeadingStyle && (headingLines.sumOf { it.text.length } + candidate.text.length) <= 120) {
+                        headingLines.add(candidate)
+                        nextIdx++
+                    } else {
+                        break
+                    }
+                }
+                val headingText = headingLines.joinToString(" ") { it.text.trim() }
+                    .replace(Regex("\\s+"), " ")
+                val level = determineHeadingLevel(currentLine, dominantBodySize)
                 nodes.add(
                     DocumentNode.Heading(
                         readingOrder = order,
-                        text = currentLine.text,
+                        text = headingText,
                         level = level,
                         spans = extractSpans(currentLine)
                     )
                 )
                 order++
-                lineIndex++
+                lineIndex = nextIdx
             } else if (isListItem(currentLine)) {
                 nodes.add(
                     DocumentNode.ListItem(
@@ -471,20 +517,22 @@ class SpatialLayoutSegmenter {
                 val paragraphLines = mutableListOf(currentLine)
                 var nextIndex = lineIndex + 1
                 while (nextIndex < sortedLines.size) {
-                    val nextLine = sortedLines[nextIndex]
-                    if (isHeading(nextLine, medianFontSize) || isListItem(nextLine)) {
+                    val nextL = sortedLines[nextIndex]
+                    val prevL = paragraphLines.last()
+                    val nextNextL = if (nextIndex + 1 < sortedLines.size) sortedLines[nextIndex + 1] else null
+                    if (isHeading(nextL, dominantBodySize, prevL, nextNextL) || isListItem(nextL)) {
                         break
                     }
-                    val lineSpacing = nextLine.y - paragraphLines.last().bottom
-                    val maxParagraphSpacing = max(currentLine.height, 12f) * 1.5f
+                    val lineSpacing = nextL.y - prevL.bottom
+                    val maxParagraphSpacing = max(prevL.height, 12f) * 1.6f
                     if (lineSpacing > maxParagraphSpacing) {
                         break
                     }
-                    paragraphLines.add(nextLine)
+                    paragraphLines.add(nextL)
                     nextIndex++
                 }
 
-                val fullText = paragraphLines.joinToString(" ") { it.text }
+                val fullText = assembleParagraphText(paragraphLines)
                 nodes.add(
                     DocumentNode.Paragraph(
                         readingOrder = order,
@@ -500,32 +548,125 @@ class SpatialLayoutSegmenter {
         return nodes
     }
 
-    private fun isHeading(line: TextLine, medianFontSize: Float): Boolean {
-        val isSignificantlyLarger = line.avgFontSize >= (medianFontSize * 1.2f)
-        val isShortBoldTitle = line.isBold && line.text.length < 80 && !line.text.endsWith(".")
-        return isSignificantlyLarger || isShortBoldTitle
+    private fun assembleParagraphText(lines: List<TextLine>): String {
+        val sb = StringBuilder()
+        for (line in lines) {
+            val trimmed = line.text.trim()
+            if (trimmed.isEmpty()) continue
+            if (sb.isEmpty()) {
+                sb.append(trimmed)
+            } else {
+                // Check if previous line ended with a hyphen indicating a broken word (e.g. "segmenta-")
+                if (sb.endsWith("-") && !sb.endsWith(" -") && trimmed.firstOrNull()?.isLowerCase() == true) {
+                    sb.deleteCharAt(sb.length - 1)
+                    sb.append(trimmed)
+                } else {
+                    sb.append(" ").append(trimmed)
+                }
+            }
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
     }
 
-    private fun determineHeadingLevel(line: TextLine, medianFontSize: Float): Int {
-        val ratio = line.avgFontSize / medianFontSize
+    private fun isHeading(
+        line: TextLine,
+        dominantBodySize: Float,
+        prevLine: TextLine?,
+        nextLine: TextLine?
+    ): Boolean {
+        val text = line.text.trim()
+        if (text.isEmpty()) return false
+
+        // Headings are concise titles or headers, not full-length narrative paragraphs
+        if (text.length > 120) return false
+
+        // Bullet lists with symbols are not headings
+        if (isBulletListItem(line)) return false
+
+        // A heading does not contain multiple full sentences ending in ". "
+        val sentenceBreaks = text.split(Regex("\\.\\s+"))
+        if (sentenceBreaks.size > 2) return false
+
+        // Check if it matches a numbered academic section (e.g. "1. Introduction", "1. Executive Summary", "2.1 Benchmarks")
+        val isNumberedSection = Regex("^(\\d+(\\.\\d+)*)\\s+[A-Z].*").matches(text)
+        if (isNumberedSection && (line.isBold || line.avgFontSize >= (dominantBodySize * 0.95f))) {
+            return true
+        }
+
+        // Case A: Visually prominent font size (at least 25% larger than body text and +1.8pt delta)
+        val isSignificantlyLarger = line.avgFontSize >= (dominantBodySize * 1.25f) &&
+                (line.avgFontSize - dominantBodySize) >= 1.8f
+        if (isSignificantlyLarger) {
+            return true
+        }
+
+        // Case B: Bold section title or header
+        if (line.isBold && text.length <= 80) {
+            // Cannot end with trailing continuation punctuation
+            if (text.endsWith(",") || text.endsWith(";") || text.endsWith("...") || text.endsWith("-")) {
+                return false
+            }
+
+            // Check standard section titles
+            if (isCommonSectionTitle(text)) return true
+
+            // Standalone short bold text
+            val isPrecededByBreak = prevLine == null || (line.y - prevLine.bottom) >= (line.height * 0.7f)
+            val isFollowedByBreak = nextLine == null || (nextLine.y - line.bottom) >= (line.height * 0.7f)
+
+            // If preceded and followed by consecutive bold lines of body font size, it's a bold paragraph
+            val isPartOfBoldParagraph = (prevLine?.isBold == true && !isPrecededByBreak) && (nextLine?.isBold == true)
+            if (isPartOfBoldParagraph) return false
+
+            val startsWithCapital = text.first().isUpperCase() || text.first().isDigit()
+            if (startsWithCapital && (isPrecededByBreak || isFollowedByBreak || line.avgFontSize > dominantBodySize)) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun isCommonSectionTitle(text: String): Boolean {
+        val clean = text.lowercase(Locale.ROOT).trim().removeSuffix(":")
+        return clean in setOf(
+            "abstract", "introduction", "background", "methodology", "methods",
+            "results", "discussion", "conclusion", "conclusions", "references",
+            "acknowledgments", "executive summary", "overview", "financial statement",
+            "balance sheet", "income statement", "cash flow", "notes to financial statements",
+            "audit report", "key takeaways", "table of contents", "appendix"
+        )
+    }
+
+    private fun determineHeadingLevel(line: TextLine, dominantBodySize: Float): Int {
+        val ratio = if (dominantBodySize > 0f) line.avgFontSize / dominantBodySize else 1f
         return when {
-            ratio >= 1.5f -> 1
-            ratio >= 1.25f -> 2
+            line.avgFontSize >= 16f || ratio >= 1.40f -> 1
+            line.avgFontSize >= 13f || ratio >= 1.18f -> 2
             else -> 3
         }
     }
 
     private fun isListItem(line: TextLine): Boolean {
         val trimmed = line.text.trim()
-        if (trimmed.startsWith("•") ||
-            trimmed.startsWith("-") ||
-            trimmed.startsWith("*") ||
-            trimmed.startsWith("–") ||
-            trimmed.startsWith("—")
-        ) {
+        if (isBulletListItem(line)) return true
+        if (Regex("^\\d+[.)]\\s+.*").matches(trimmed)) {
+            val isCapitalizedSectionTitle = Regex("^(\\d+(\\.\\d+)*)\\s+[A-Z].*").matches(trimmed)
+            if (isCapitalizedSectionTitle && (line.isBold || line.avgFontSize >= 13f)) {
+                return false
+            }
             return true
         }
-        return Regex("^\\d+[.)]\\s+.*").matches(trimmed)
+        return false
+    }
+
+    private fun isBulletListItem(line: TextLine): Boolean {
+        val trimmed = line.text.trim()
+        return trimmed.startsWith("•") ||
+                trimmed.startsWith("-") ||
+                trimmed.startsWith("*") ||
+                trimmed.startsWith("–") ||
+                trimmed.startsWith("—")
     }
 
     private fun cleanBulletText(text: String): String {

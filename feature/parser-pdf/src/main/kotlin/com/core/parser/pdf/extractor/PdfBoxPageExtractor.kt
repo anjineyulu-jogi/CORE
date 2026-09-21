@@ -43,7 +43,7 @@ class PdfBoxPageExtractor : PdfPageExtractor {
     /**
      * Reconstructs glyphs into distinct visual lines and words with accurate spacing.
      */
-    private fun reconstructLines(glyphs: List<TextGlyph>): List<TextLine> {
+    internal fun reconstructLines(glyphs: List<TextGlyph>): List<TextLine> {
         if (glyphs.isEmpty()) return emptyList()
 
         // Cluster glyphs into horizontal bands (lines) by Y-coordinate
@@ -51,12 +51,6 @@ class PdfBoxPageExtractor : PdfPageExtractor {
         val lineClusters = mutableListOf<MutableList<TextGlyph>>()
 
         for (glyph in sortedGlyphs) {
-            val unicode = glyph.unicode.trim()
-            if (unicode.isEmpty() && glyph.unicode.isNotEmpty()) {
-                // Ignore raw space glyphs as spaces are reconstructed via spatial distance
-                continue
-            }
-
             var placed = false
             for (cluster in lineClusters) {
                 val clusterY = cluster.first().y
@@ -90,20 +84,22 @@ class PdfBoxPageExtractor : PdfPageExtractor {
 
             fun flushWord() {
                 if (currentWordChars.isNotEmpty()) {
-                    val wordStr = currentWordChars.toString()
-                    val wordWidth = max(0f, lastCharRight - wordStartX)
-                    words.add(
-                        TextWord(
-                            text = wordStr,
-                            x = wordStartX,
-                            y = wordStartY,
-                            width = wordWidth,
-                            height = wordHeight,
-                            fontSize = wordFontSize,
-                            isBold = wordIsBold,
-                            isItalic = wordIsItalic
+                    val wordStr = currentWordChars.toString().trim()
+                    if (wordStr.isNotEmpty()) {
+                        val wordWidth = max(0f, lastCharRight - wordStartX)
+                        words.add(
+                            TextWord(
+                                text = wordStr,
+                                x = wordStartX,
+                                y = wordStartY,
+                                width = wordWidth,
+                                height = wordHeight,
+                                fontSize = wordFontSize,
+                                isBold = wordIsBold,
+                                isItalic = wordIsItalic
+                            )
                         )
-                    )
+                    }
                     currentWordChars = StringBuilder()
                 }
             }
@@ -112,6 +108,8 @@ class PdfBoxPageExtractor : PdfPageExtractor {
                 flushWord()
                 if (words.isNotEmpty()) {
                     val lineText = words.joinToString(" ") { it.text }
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
                     val lineX = words.first().x
                     val lineY = words.map { it.y }.minOrNull() ?: 0f
                     val lineRight = words.last().right
@@ -139,12 +137,56 @@ class PdfBoxPageExtractor : PdfPageExtractor {
             }
 
             for (glyph in cluster) {
-                val spaceThreshold = max(glyph.fontSize * 0.22f, 2.0f)
-                val gutterThreshold = max(glyph.fontSize * 1.8f, 20.0f) // Large gap indicates column boundary
+                // 1. Explicit whitespace glyph from PDF (e.g. space, non-breaking space, tab)
+                if (glyph.isWhitespace) {
+                    flushWord()
+                    lastCharRight = max(lastCharRight, glyph.right)
+                    continue
+                }
 
+                // 2. Multi-character chunk that contains internal whitespace
+                if (glyph.unicode.contains(' ') || glyph.unicode.contains('\u00A0')) {
+                    val tokens = glyph.unicode.split(Regex("[\\s\\u00A0]+"))
+                    for ((index, token) in tokens.withIndex()) {
+                        if (token.isEmpty()) continue
+                        if (index > 0) {
+                            flushWord()
+                        }
+                        if (currentWordChars.isEmpty()) {
+                            wordStartX = glyph.x
+                            wordStartY = glyph.y
+                            wordHeight = glyph.height
+                            wordFontSize = glyph.fontSize
+                            wordIsBold = glyph.isBold
+                            wordIsItalic = glyph.isItalic
+                        } else {
+                            wordHeight = max(wordHeight, glyph.height)
+                            wordFontSize = max(wordFontSize, glyph.fontSize)
+                            if (glyph.isBold) wordIsBold = true
+                            if (glyph.isItalic) wordIsItalic = true
+                        }
+                        currentWordChars.append(token)
+                    }
+                    lastCharRight = glyph.right
+                    continue
+                }
+
+                // 3. Single glyph / ligature: Check distance from previous character
                 val gap = if (lastCharRight > 0f) glyph.x - lastCharRight else 0f
+                val gutterThreshold = max(glyph.fontSize * 1.6f, 18.0f) // Column or cell boundary
+
+                // Adaptive word space threshold:
+                // If font provides widthOfSpace metric, use 35% of space width.
+                // Otherwise, use 12% of font size in pt (min 0.9pt), cleanly separating
+                // kerning offsets (< 0.08em) from inter-word spaces (0.25em to 0.33em).
+                val spaceThreshold = if (glyph.spaceWidth > 0f) {
+                    max(glyph.spaceWidth * 0.35f, 0.9f)
+                } else {
+                    max(glyph.fontSize * 0.12f, 0.9f)
+                }
+
                 val isColumnGutter = words.isNotEmpty() && gap > gutterThreshold
-                val isNewWord = currentWordChars.isNotEmpty() && gap > spaceThreshold
+                val isNewWord = currentWordChars.isNotEmpty() && gap >= spaceThreshold
 
                 if (isColumnGutter) {
                     flushLine()
@@ -167,7 +209,7 @@ class PdfBoxPageExtractor : PdfPageExtractor {
                 }
 
                 currentWordChars.append(glyph.unicode)
-                lastCharRight = glyph.x + glyph.width
+                lastCharRight = glyph.right
             }
             flushLine()
         }
@@ -195,8 +237,12 @@ class PdfBoxPageExtractor : PdfPageExtractor {
             if (unicode.isNullOrEmpty()) return
 
             val fontName = text.font?.name?.lowercase(Locale.ROOT) ?: ""
-            val isBold = fontName.contains("bold") || fontName.contains("black") || fontName.contains("heavy")
+            val isBold = fontName.contains("bold") ||
+                    fontName.contains("black") ||
+                    fontName.contains("heavy") ||
+                    fontName.contains("semibold")
             val isItalic = fontName.contains("italic") || fontName.contains("oblique")
+            val spaceWidth = text.widthOfSpace
 
             collectedGlyphs.add(
                 TextGlyph(
@@ -206,6 +252,7 @@ class PdfBoxPageExtractor : PdfPageExtractor {
                     width = text.widthDirAdj,
                     height = text.heightDir,
                     fontSize = text.fontSizeInPt,
+                    spaceWidth = spaceWidth,
                     isBold = isBold,
                     isItalic = isItalic
                 )
