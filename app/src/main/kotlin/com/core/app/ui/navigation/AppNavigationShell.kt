@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DrawerValue
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.core.app.data.DocumentHistoryRepository
 import com.core.app.data.DocumentRecord
+import com.core.app.ui.about.AboutUsDialog
 import com.core.app.ui.bookmarks.BookmarksScreen
 import com.core.app.ui.home.HomeScreen
 import com.core.app.ui.library.LibraryScreen
@@ -66,17 +68,20 @@ import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.ui.DocumentViewerScreen
 import kotlinx.coroutines.launch
 
+/**
+ * Bottom navigation tabs: 4 tabs share screen width evenly.
+ * Settings has moved to the Navigation Drawer for a cleaner layout.
+ */
 enum class AppTab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
     LIBRARY("Library", Icons.Default.FolderOpen),
     READER("Reader", Icons.AutoMirrored.Filled.MenuBook),
-    BOOKMARKS("Bookmarks", Icons.Default.Bookmark),
-    SETTINGS("Settings", Icons.Default.Settings)
+    BOOKMARKS("Bookmarks", Icons.Default.Bookmark)
 }
 
 /**
  * Top-Level Application Shell orchestrating Navigation Drawer, Bottom Tabs,
- * Home, Library, Document Reader, Bookmarks, and Settings.
+ * Home, Library, Fullscreen Document Reader, Bookmarks, and Settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +99,9 @@ fun AppNavigationShell(
     val libraryRecords by historyRepository.records.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+
     var targetScrollNodeIndex by remember { mutableStateOf<Int?>(null) }
     var hapticsEnabled by remember { mutableStateOf(true) }
     var ttsSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -108,15 +116,25 @@ fun AppNavigationShell(
         coroutineScope.launch { drawerState.close() }
     }
 
-    // Intercept back gesture: return to Home tab if currently on any child tab
-    BackHandler(enabled = !drawerState.isOpen && currentTab != AppTab.HOME) {
+    // Intercept back gesture: if in settings, return to Home
+    BackHandler(enabled = !drawerState.isOpen && showSettings) {
+        showSettings = false
+    }
+
+    // Intercept back gesture: return to Home tab if on another child tab
+    BackHandler(enabled = !drawerState.isOpen && !showSettings && currentTab != AppTab.HOME) {
         currentTab = AppTab.HOME
+    }
+
+    // About Us Dialog
+    if (showAboutDialog) {
+        AboutUsDialog(onDismissRequest = { showAboutDialog = false })
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
+            ModalDrawerSheet(modifier = Modifier.width(310.dp)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -140,7 +158,7 @@ fun AppNavigationShell(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Document Engine v1.2",
+                                    text = "Document Reader v1.0",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -155,40 +173,71 @@ fun AppNavigationShell(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "TalkBack 1:1 Semantic Architecture",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
                 }
 
                 HorizontalDivider()
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
+                // Primary navigation tabs
                 AppTab.entries.forEach { tab ->
                     NavigationDrawerItem(
                         icon = { Icon(tab.icon, contentDescription = null) },
                         label = { Text(tab.title) },
-                        selected = currentTab == tab,
+                        selected = !showSettings && currentTab == tab,
                         onClick = {
+                            showSettings = false
                             currentTab = tab
                             coroutineScope.launch { drawerState.close() }
                         },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                     )
                 }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Settings item in Navigation Drawer
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    label = { Text("Settings & Preferences") },
+                    selected = showSettings,
+                    onClick = {
+                        showSettings = true
+                        coroutineScope.launch { drawerState.close() }
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
+
+                // About Us item in Navigation Drawer
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.Info, contentDescription = null) },
+                    label = { Text("About Us") },
+                    selected = false,
+                    onClick = {
+                        coroutineScope.launch { drawerState.close() }
+                        showAboutDialog = true
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
             }
         }
     ) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                // When in READER tab, DocumentViewerScreen manages its own full-featured TopAppBar (Search + ToC + Up)
-                if (currentTab != AppTab.READER) {
+                // In READER mode, DocumentViewerScreen provides its own fullscreen TopAppBar with navigate up button
+                if (currentTab != AppTab.READER || showSettings) {
                     TopAppBar(
                         navigationIcon = {
-                            if (currentTab == AppTab.HOME) {
+                            if (showSettings) {
+                                IconButton(onClick = { showSettings = false }) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to previous screen"
+                                    )
+                                }
+                            } else if (currentTab == AppTab.HOME) {
                                 IconButton(onClick = { coroutineScope.launch { drawerState.open() } }) {
                                     Icon(Icons.Default.Menu, contentDescription = "Open Navigation Menu")
                                 }
@@ -203,12 +252,15 @@ fun AppNavigationShell(
                         },
                         title = {
                             Text(
-                                text = when (currentTab) {
-                                    AppTab.HOME -> "CORE"
-                                    AppTab.LIBRARY -> "Document Library"
-                                    AppTab.BOOKMARKS -> "Saved Bookmarks"
-                                    AppTab.SETTINGS -> "Preferences & Settings"
-                                    AppTab.READER -> "Document Reader"
+                                text = if (showSettings) {
+                                    "Preferences & Settings"
+                                } else {
+                                    when (currentTab) {
+                                        AppTab.HOME -> "CORE"
+                                        AppTab.LIBRARY -> "Document Library"
+                                        AppTab.BOOKMARKS -> "Saved Bookmarks"
+                                        AppTab.READER -> "Document Reader"
+                                    }
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
@@ -222,14 +274,17 @@ fun AppNavigationShell(
                 }
             },
             bottomBar = {
-                NavigationBar {
-                    AppTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.title) },
-                            selected = currentTab == tab,
-                            onClick = { currentTab = tab }
-                        )
+                // Bottom navigation bar completely disappears when reading a document (READER) or viewing settings
+                if (currentTab != AppTab.READER && !showSettings) {
+                    NavigationBar {
+                        AppTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                icon = { Icon(tab.icon, contentDescription = null) },
+                                label = { Text(tab.title) },
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab }
+                            )
+                        }
                     }
                 }
             },
@@ -240,84 +295,84 @@ fun AppNavigationShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when (currentTab) {
-                    AppTab.HOME -> {
-                        HomeScreen(
-                            uiState = uiState,
-                            onSelectDocumentClick = onSelectDocumentClick,
-                            onLoadDemoDocxClick = {
-                                onLoadDemoDocxClick()
-                                currentTab = AppTab.READER
-                            },
-                            onResumeReadingClick = {
-                                currentTab = AppTab.READER
-                            },
-                            onOpenLibraryClick = {
-                                currentTab = AppTab.LIBRARY
-                            }
-                        )
-                    }
-
-                    AppTab.LIBRARY -> {
-                        LibraryScreen(
-                            records = libraryRecords,
-                            onOpenRecord = { record ->
-                                onOpenLibraryRecord(record)
-                                currentTab = AppTab.READER
-                            },
-                            onDeleteRecord = { id ->
-                                coroutineScope.launch { historyRepository.removeRecord(id) }
-                            },
-                            onSelectDocumentClick = onSelectDocumentClick,
-                            onLoadDemoDocxClick = {
-                                onLoadDemoDocxClick()
-                                currentTab = AppTab.READER
-                            }
-                        )
-                    }
-
-                    AppTab.READER -> {
-                        DocumentViewerScreen(
-                            viewModel = viewModel,
-                            onSelectDocumentClick = onSelectDocumentClick,
-                            onLoadDemoDocxClick = onLoadDemoDocxClick,
-                            onNavigateUp = { currentTab = AppTab.HOME },
-                            scrollToIndex = targetScrollNodeIndex,
-                            onBookmarkAdded = { msg ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(msg)
+                if (showSettings) {
+                    SettingsScreen(
+                        fontScale = fontScale,
+                        onFontScaleChange = { viewModel.updateFontScale(it) },
+                        hapticsEnabled = hapticsEnabled,
+                        onHapticsToggle = { hapticsEnabled = it },
+                        ttsSpeed = ttsSpeed,
+                        onTtsSpeedChange = { ttsSpeed = it },
+                        ttsPitch = ttsPitch,
+                        onTtsPitchChange = { ttsPitch = it }
+                    )
+                } else {
+                    when (currentTab) {
+                        AppTab.HOME -> {
+                            HomeScreen(
+                                uiState = uiState,
+                                onSelectDocumentClick = onSelectDocumentClick,
+                                onLoadDemoDocxClick = {
+                                    onLoadDemoDocxClick()
+                                    currentTab = AppTab.READER
+                                },
+                                onResumeReadingClick = {
+                                    currentTab = AppTab.READER
+                                },
+                                onOpenLibraryClick = {
+                                    currentTab = AppTab.LIBRARY
                                 }
-                            }
-                        )
-                    }
+                            )
+                        }
 
-                    AppTab.BOOKMARKS -> {
-                        BookmarksScreen(
-                            bookmarks = bookmarks,
-                            onBookmarkClick = { targetNodeIndex ->
-                                targetScrollNodeIndex = targetNodeIndex
-                                currentTab = AppTab.READER
-                            },
-                            onDeleteBookmark = { bookmarkId ->
-                                viewModel.removeBookmark(bookmarkId)
-                            },
-                            onOpenReaderClick = {
-                                currentTab = AppTab.READER
-                            }
-                        )
-                    }
+                        AppTab.LIBRARY -> {
+                            LibraryScreen(
+                                records = libraryRecords,
+                                onOpenRecord = { record ->
+                                    onOpenLibraryRecord(record)
+                                    currentTab = AppTab.READER
+                                },
+                                onDeleteRecord = { id ->
+                                    coroutineScope.launch { historyRepository.removeRecord(id) }
+                                },
+                                onSelectDocumentClick = onSelectDocumentClick,
+                                onLoadDemoDocxClick = {
+                                    onLoadDemoDocxClick()
+                                    currentTab = AppTab.READER
+                                }
+                            )
+                        }
 
-                    AppTab.SETTINGS -> {
-                        SettingsScreen(
-                            fontScale = fontScale,
-                            onFontScaleChange = { viewModel.updateFontScale(it) },
-                            hapticsEnabled = hapticsEnabled,
-                            onHapticsToggle = { hapticsEnabled = it },
-                            ttsSpeed = ttsSpeed,
-                            onTtsSpeedChange = { ttsSpeed = it },
-                            ttsPitch = ttsPitch,
-                            onTtsPitchChange = { ttsPitch = it }
-                        )
+                        AppTab.READER -> {
+                            DocumentViewerScreen(
+                                viewModel = viewModel,
+                                onSelectDocumentClick = onSelectDocumentClick,
+                                onLoadDemoDocxClick = onLoadDemoDocxClick,
+                                onNavigateUp = { currentTab = AppTab.HOME },
+                                scrollToIndex = targetScrollNodeIndex,
+                                onBookmarkAdded = { msg ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                }
+                            )
+                        }
+
+                        AppTab.BOOKMARKS -> {
+                            BookmarksScreen(
+                                bookmarks = bookmarks,
+                                onBookmarkClick = { targetNodeIndex ->
+                                    targetScrollNodeIndex = targetNodeIndex
+                                    currentTab = AppTab.READER
+                                },
+                                onDeleteBookmark = { bookmarkId ->
+                                    viewModel.removeBookmark(bookmarkId)
+                                },
+                                onOpenReaderClick = {
+                                    currentTab = AppTab.READER
+                                }
+                            )
+                        }
                     }
                 }
             }

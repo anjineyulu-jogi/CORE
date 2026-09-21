@@ -230,12 +230,6 @@ fun DocumentViewerScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = onSelectDocumentClick) {
-                                Icon(
-                                    imageVector = Icons.Default.FileOpen,
-                                    contentDescription = "Open Document (.docx)"
-                                )
-                            }
                         }
                     )
                 }
