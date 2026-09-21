@@ -12,6 +12,7 @@ junit = "4.13.2"
 junitVersion = "1.2.1"
 espressoCore = "3.6.1"
 poiOnAndroid = "3.17"
+pdfboxAndroid = "2.0.27.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -37,6 +38,9 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 # POI on Android (DOCX)
 poi-on-android = { group = "com.github.centic9", name = "poi-on-android", version.ref = "poiOnAndroid" }
+
+# PDFBox on Android (PDF)
+pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }

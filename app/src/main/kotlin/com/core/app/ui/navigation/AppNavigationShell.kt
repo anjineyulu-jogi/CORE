@@ -90,6 +90,7 @@ fun AppNavigationShell(
     historyRepository: DocumentHistoryRepository,
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit,
+    onLoadDemoPdfClick: () -> Unit = {},
     onOpenLibraryRecord: (DocumentRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -314,6 +315,10 @@ fun AppNavigationShell(
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onLoadDemoDocxClick = {
                                     onLoadDemoDocxClick()
+                                    currentTab = AppTab.READER
+                                },
+                                onLoadDemoPdfClick = {
+                                    onLoadDemoPdfClick()
                                     currentTab = AppTab.READER
                                 },
                                 onResumeReadingClick = {

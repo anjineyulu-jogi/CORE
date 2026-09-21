@@ -18,6 +18,7 @@ import com.core.app.ui.theme.CORETheme
 import com.core.model.DocumentMeta
 import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
+import com.core.parser.pdf.PdfDocumentParser
 import com.core.viewer.DocumentViewerViewModel
 import kotlinx.coroutines.launch
 
@@ -30,7 +31,8 @@ class MainActivity : ComponentActivity() {
     private val parserRegistry by lazy {
         DocumentParserRegistry(
             listOf(
-                DocxDocumentParser()
+                DocxDocumentParser(),
+                PdfDocumentParser(applicationContext)
             )
         )
     }
@@ -73,7 +75,8 @@ class MainActivity : ComponentActivity() {
                         documentPickerLauncher.launch(
                             arrayOf(
                                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                "application/msword"
+                                "application/msword",
+                                "application/pdf"
                             )
                         )
                     },
@@ -81,6 +84,12 @@ class MainActivity : ComponentActivity() {
                         loadDocumentFromAsset(
                             assetName = "sample_document.docx",
                             mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        )
+                    },
+                    onLoadDemoPdfClick = {
+                        loadDocumentFromAsset(
+                            assetName = "sample_document.pdf",
+                            mimeType = "application/pdf"
                         )
                     },
                     onOpenLibraryRecord = { record ->
@@ -179,6 +188,7 @@ class MainActivity : ComponentActivity() {
             name.endsWith(".docx", ignoreCase = true) ->
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             name.endsWith(".doc", ignoreCase = true) -> "application/msword"
+            name.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
             else -> "application/octet-stream"
         }
     }

@@ -15,12 +15,20 @@
 -keep class com.core.app.data.** { *; }
 -keepclassmembers class com.core.app.data.** { *; }
 
-# 5. Preserve Parser API Registry & DOCX Engine Entrypoints
+# 5. Preserve Parser API Registry & Parser Engine Entrypoints
 -keep interface com.core.parser.api.** { *; }
 -keep class com.core.parser.docx.DocxDocumentParser {
     public <init>();
     public <methods>;
 }
+-keep class com.core.parser.pdf.PdfDocumentParser {
+    public <init>(...);
+    public <methods>;
+}
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class org.apache.fontbox.** { *; }
+-dontwarn com.tom_roush.pdfbox.**
+-dontwarn org.apache.fontbox.**
 
 # 6. XML and DOM Parsing Libraries
 -dontwarn javax.xml.parsers.**

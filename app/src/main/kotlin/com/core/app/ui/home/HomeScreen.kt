@@ -17,9 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +52,7 @@ fun HomeScreen(
     uiState: DocumentUiState,
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit,
+    onLoadDemoPdfClick: () -> Unit = {},
     onResumeReadingClick: () -> Unit,
     onOpenLibraryClick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -120,7 +121,7 @@ fun HomeScreen(
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
-                text = "Open Document (.docx)",
+                text = "Open Document (.docx, .pdf)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -173,7 +174,7 @@ fun HomeScreen(
                         .padding(16.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.MenuBook,
+                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(36.dp)
@@ -211,12 +212,22 @@ fun HomeScreen(
         )
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Clean Benchmark Card without verbose descriptions
+        // Clean Benchmark Card for DOCX
         BenchmarkCard(
             title = "OpenXML Word Benchmark (.docx)",
             badge = "DOCX",
             icon = Icons.Default.TableChart,
             onLoadClick = onLoadDemoDocxClick
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // High-Precision Benchmark Card for PDF (Two-Column & Accounting Table)
+        BenchmarkCard(
+            title = "Academic & Financial Benchmark (.pdf)",
+            badge = "PDF",
+            icon = Icons.AutoMirrored.Filled.MenuBook,
+            onLoadClick = onLoadDemoPdfClick
         )
 
         Spacer(modifier = Modifier.height(24.dp))
