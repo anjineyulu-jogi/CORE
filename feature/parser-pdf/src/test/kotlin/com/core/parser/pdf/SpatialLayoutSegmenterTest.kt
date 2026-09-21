@@ -370,4 +370,158 @@ class SpatialLayoutSegmenterTest {
             isBold = isBold
         )
     }
+
+    @Test
+    fun testLargeTableWith20RowsAnd6ColumnsDoesNotBreakApart() {
+        val pageWidth = 612f
+        val pageHeight = 792f
+        val lines = mutableListOf<TextLine>()
+
+        // 1. Header Row (6 columns)
+        lines.add(
+            createTabularLine(
+                words = listOf(
+                    Pair("Item ID", 50f),
+                    Pair("Description", 110f),
+                    Pair("Category", 280f),
+                    Pair("Qty", 360f),
+                    Pair("Price", 420f),
+                    Pair("Total", 490f)
+                ),
+                y = 100f,
+                isBold = true
+            )
+        )
+
+        // 2. Data Rows (Rows 1 to 3)
+        for (i in 1..3) {
+            lines.add(
+                createTabularLine(
+                    words = listOf(
+                        Pair("SKU-$i", 50f),
+                        Pair("Hardware Model $i", 110f),
+                        Pair("Hardware", 280f),
+                        Pair("$i", 360f),
+                        Pair("$$i,000", 420f),
+                        Pair("$$i,000", 490f)
+                    ),
+                    y = 100f + (i * 18f)
+                )
+            )
+        }
+
+        // 3. Row 4: Wrapped cell description (Single cell line belonging to Row 3)
+        lines.add(
+            createTabularLine(
+                words = listOf(
+                    Pair("with 3-year warranty", 110f)
+                ),
+                y = 100f + (3 * 18f) + 9f
+            )
+        )
+
+        // 4. Data Rows (Rows 5 to 8)
+        for (i in 4..7) {
+            lines.add(
+                createTabularLine(
+                    words = listOf(
+                        Pair("SKU-$i", 50f),
+                        Pair("Service Plan $i", 110f),
+                        Pair("Software", 280f),
+                        Pair("$i", 360f),
+                        Pair("$$i,500", 420f),
+                        Pair("$$i,500", 490f)
+                    ),
+                    y = 175f + ((i - 4) * 18f)
+                )
+            )
+        }
+
+        // 5. Row 9: Table Subheader (Single cell line)
+        lines.add(
+            createTabularLine(
+                words = listOf(
+                    Pair("Professional Consulting & Implementation Services", 50f)
+                ),
+                y = 250f,
+                isBold = true
+            )
+        )
+
+        // 6. Data Rows (Rows 10 to 19)
+        for (i in 8..17) {
+            lines.add(
+                createTabularLine(
+                    words = listOf(
+                        Pair("SRV-$i", 50f),
+                        Pair("Review Tier $i", 110f),
+                        Pair("Consulting", 280f),
+                        Pair("10", 360f),
+                        Pair("$150", 420f),
+                        Pair("$1,500", 490f)
+                    ),
+                    y = 270f + ((i - 8) * 18f)
+                )
+            )
+        }
+
+        // 7. Row 20: Table Total Row (2 cells)
+        lines.add(
+            createTabularLine(
+                words = listOf(
+                    Pair("Grand Total Payable", 50f),
+                    Pair("$45,250", 490f)
+                ),
+                y = 455f,
+                isBold = true
+            )
+        )
+
+        // 8. Normal Body Paragraph following the table
+        lines.add(
+            createLine(
+                text = "Note: All pricing listed in the statement above is denominated in USD and subject to terms.",
+                x = 50f,
+                y = 510f,
+                width = 500f,
+                height = 12f,
+                fontSize = 10f
+            )
+        )
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            lines = lines
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+
+        // Verify exactly 2 nodes: 1 unified Table, followed by 1 Paragraph
+        assertEquals("Expected exactly 2 nodes (Table followed by Paragraph)", 2, nodes.size)
+        assertTrue("Node 0 must be DocumentNode.Table", nodes[0] is DocumentNode.Table)
+        assertTrue("Node 1 must be DocumentNode.Paragraph", nodes[1] is DocumentNode.Paragraph)
+
+        val table = nodes[0] as DocumentNode.Table
+        // Verify 6 columns exist
+        val headerRow = table.rows[0]
+        assertEquals("Table must have 6 columns", 6, headerRow.cells.size)
+        assertEquals("Item ID", headerRow.cells[0].text)
+        assertEquals("Description", headerRow.cells[1].text)
+        assertEquals("Category", headerRow.cells[2].text)
+        assertEquals("Qty", headerRow.cells[3].text)
+        assertEquals("Price", headerRow.cells[4].text)
+        assertEquals("Total", headerRow.cells[5].text)
+
+        // Verify the table contains all rows (at least 18 rows after wrapped description consolidation)
+        assertTrue("Table must contain at least 18 rows, actual: ${table.rows.size}", table.rows.size >= 18)
+
+        // Verify wrapped description was consolidated into Row 3 without breaking the table
+        val row3Description = table.rows[3].cells[1].text
+        assertTrue(
+            "Row 3 description should contain consolidated wrapped line: $row3Description",
+            row3Description.contains("Hardware Model 3") && row3Description.contains("with 3-year warranty")
+        )
+    }
 }

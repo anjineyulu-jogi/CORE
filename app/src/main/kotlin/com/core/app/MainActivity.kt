@@ -110,13 +110,15 @@ class MainActivity : ComponentActivity() {
                                 mimeType = record.mimeType
                             )
                         } else {
-                            val localFile = record.localFilePath?.let { File(it) }
+                            val localFile = resolveLocalFile(record)
                             if (localFile != null && localFile.exists()) {
-                                loadDocumentFromFile(localFile, record.displayName, record.mimeType)
+                                loadDocumentFromFile(localFile, record.displayName, record.mimeType, originalId = record.id)
                             } else {
                                 try {
                                     val uri = Uri.parse(record.id)
-                                    loadDocumentFromUri(uri)
+                                    loadDocumentFromUri(uri, originalId = record.id)
+                                } catch (e: SecurityException) {
+                                    viewModel.setError("File permission expired for '${record.displayName}'. Please tap 'Open Document' to re-select it.", e)
                                 } catch (e: Exception) {
                                     viewModel.setError("Could not open ${record.displayName}: ${e.localizedMessage}", e)
                                 }
@@ -136,7 +138,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadDocumentFromFile(file: File, displayName: String, fallbackMimeType: String) {
+    private fun loadDocumentFromFile(file: File, displayName: String, fallbackMimeType: String, originalId: String? = null) {
         val resolvedMimeType = sniffMimeType(file, displayName, fallbackMimeType)
         val meta = DocumentMeta(
             name = displayName,
@@ -145,7 +147,7 @@ class MainActivity : ComponentActivity() {
         )
         lifecycleScope.launch {
             historyRepository.recordDocument(
-                id = file.absolutePath,
+                id = originalId ?: file.absolutePath,
                 displayName = displayName,
                 mimeType = resolvedMimeType,
                 sizeBytes = file.length(),
@@ -185,7 +187,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadDocumentFromUri(uri: Uri) {
+    private fun loadDocumentFromUri(uri: Uri, originalId: String? = null) {
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+
         val (displayName, sizeBytes) = queryFileDetails(uri)
         var initialMime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
         if (initialMime.isNullOrBlank() || initialMime == "application/octet-stream") {
@@ -206,7 +212,7 @@ class MainActivity : ComponentActivity() {
                     sizeBytes = localFile.length()
                 )
                 historyRepository.recordDocument(
-                    id = uri.toString(),
+                    id = originalId ?: uri.toString(),
                     displayName = displayName,
                     mimeType = finalMime,
                     sizeBytes = localFile.length(),
@@ -216,6 +222,8 @@ class MainActivity : ComponentActivity() {
                 viewModel.loadDocument(finalMeta) {
                     FileInputStream(localFile)
                 }
+            } catch (e: SecurityException) {
+                viewModel.setError("System file access permission has expired for '$displayName'. Please tap 'Open Document' to re-select it.", e)
             } catch (e: Exception) {
                 // If local sandbox copying fails, attempt direct streaming as fallback
                 try {
@@ -225,7 +233,7 @@ class MainActivity : ComponentActivity() {
                         sizeBytes = sizeBytes
                     )
                     historyRepository.recordDocument(
-                        id = uri.toString(),
+                        id = originalId ?: uri.toString(),
                         displayName = displayName,
                         mimeType = initialMime,
                         sizeBytes = sizeBytes,
@@ -234,6 +242,8 @@ class MainActivity : ComponentActivity() {
                     viewModel.loadDocument(fallbackMeta) {
                         contentResolver.openInputStream(uri)
                     }
+                } catch (err: SecurityException) {
+                    viewModel.setError("System file access permission has expired for '$displayName'. Please tap 'Open Document' to re-select it.", err)
                 } catch (err: Exception) {
                     viewModel.setError("Could not load $displayName: ${err.localizedMessage}", err)
                 }
@@ -241,11 +251,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun copyUriToInternalStorage(uri: Uri, displayName: String): File {
+    private fun getSandboxFileFor(displayName: String): File {
         val dir = File(filesDir, "library_docs").apply { mkdirs() }
         val ext = if (displayName.contains(".")) ".${displayName.substringAfterLast('.')}" else ""
         val safeBase = displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(30)
-        val targetFile = File(dir, "${System.currentTimeMillis()}_${safeBase}${ext}")
+        val hash = Integer.toHexString(displayName.hashCode())
+        return File(dir, "doc_${safeBase}_${hash}${ext}")
+    }
+
+    private fun resolveLocalFile(record: DocumentRecord): File? {
+        // 1. Direct local file path
+        record.localFilePath?.let { path ->
+            val file = File(path)
+            if (file.exists() && file.length() > 0) return file
+        }
+
+        // 2. Deterministic sandbox path based on displayName
+        val sandbox = getSandboxFileFor(record.displayName)
+        if (sandbox.exists() && sandbox.length() > 0) return sandbox
+
+        // 3. Scan library_docs directory for existing files matching safeBase
+        val dir = File(filesDir, "library_docs")
+        if (dir.exists() && dir.isDirectory) {
+            val safeBase = record.displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(30)
+            val matches = dir.listFiles()?.filter { it.isFile && it.length() > 0 }
+            val matched = matches?.firstOrNull { it.name.contains(safeBase) }
+            if (matched != null) return matched
+        }
+        return null
+    }
+
+    private fun copyUriToInternalStorage(uri: Uri, displayName: String): File {
+        val targetFile = getSandboxFileFor(displayName)
 
         contentResolver.openInputStream(uri)?.use { input ->
             targetFile.outputStream().use { output ->
