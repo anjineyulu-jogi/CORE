@@ -147,9 +147,9 @@ class SpatialLayoutSegmenter {
         for (line in sorted) {
             var placed = false
             for (cluster in rawClusters) {
-                val clusterY = cluster.first().y
-                val clusterH = cluster.first().height
-                val tolerance = max(clusterH, line.height) * 0.45f
+                val clusterY = cluster.map { it.y }.average().toFloat()
+                val clusterH = cluster.maxOf { it.height }
+                val tolerance = max(clusterH, line.height) * 0.70f
                 if (abs(clusterY - line.y) <= tolerance) {
                     cluster.add(line)
                     placed = true
@@ -193,7 +193,7 @@ class SpatialLayoutSegmenter {
     }
 
     private fun getColumnGapThreshold(line: TextLine): Float {
-        return max(line.avgFontSize * 0.75f, 7.5f)
+        return max(line.avgFontSize * 0.60f, 6.0f)
     }
 
     private fun hasInternalWideGaps(line: TextLine): Boolean {
@@ -330,21 +330,19 @@ class SpatialLayoutSegmenter {
      */
     private fun detectTwoColumnGutter(row: BaselineRow, pageWidth: Float): Float? {
         if (row.cells.size != 2) return null
-
         val leftCell = row.cells[0]
         val rightCell = row.cells[1]
 
         val leftMax = pageWidth * 0.48f
         val rightMin = pageWidth * 0.52f
-
         val isLeftValid = leftCell.right <= leftMax
         val isRightValid = rightCell.x >= rightMin
         val gutterWidth = rightCell.x - leftCell.right
 
         if (isLeftValid && isRightValid && gutterWidth >= 16f) {
             // An academic 2-column paper has substantial sentence/paragraph text in BOTH columns
-            val isLeftColumn = leftCell.text.length >= 18 || leftCell.width >= (pageWidth * 0.22f)
-            val isRightColumn = rightCell.text.length >= 18 || rightCell.width >= (pageWidth * 0.22f)
+            val isLeftColumn = (leftCell.text.length >= 25 || leftCell.width >= (pageWidth * 0.28f))
+            val isRightColumn = (rightCell.text.length >= 25 || rightCell.width >= (pageWidth * 0.28f))
             if (isLeftColumn && isRightColumn) {
                 return (leftCell.right + rightCell.x) / 2f
             }
@@ -364,7 +362,7 @@ class SpatialLayoutSegmenter {
      * Detects contiguous rows that form a tabular grid:
      * - Accommodates 20+ row tables, dense 6+ column accounting tables.
      * - Does NOT abort on wrapped cell descriptions or internal category subheaders (single-cell rows).
-     * - Checks spatial continuity and lookahead to verify table continues.
+     * - Checks spatial continuity and multi-row lookahead to verify table continues.
      */
     private fun extractTableCandidateRows(
         rows: List<BaselineRow>,
@@ -378,6 +376,8 @@ class SpatialLayoutSegmenter {
 
         val candidates = mutableListOf<BaselineRow>()
         var idx = startIndex
+        // Generous vertical threshold: table rows in PDFs (especially accounting/invoices) have 25-60pt row spacing
+        val maxAllowedGap = max(dominantBodyFontSize * 5.5f, 75f)
 
         while (idx < rows.size) {
             val row = rows[idx]
@@ -386,7 +386,6 @@ class SpatialLayoutSegmenter {
             if (candidates.isNotEmpty()) {
                 val prevRow = candidates.last()
                 val dy = row.y - prevRow.y
-                val maxAllowedGap = max(prevRow.height, 12f) * 2.6f
                 if (dy > maxAllowedGap) {
                     // Significant vertical whitespace gap -> table ended
                     break
@@ -412,15 +411,17 @@ class SpatialLayoutSegmenter {
                 candidates.add(row)
                 idx++
             } else {
-                // row has 1 cell: check if table continues immediately below
+                // row has 1 cell: check if table continues within 4 rows ahead
                 var continuesAsTable = false
-                if (idx + 1 < rows.size) {
-                    val nextRow = rows[idx + 1]
-                    val nextDy = nextRow.y - row.y
-                    val isNextTabular = isTabularRow(nextRow, pageWidth)
-                    val isNextClose = nextDy <= max(row.height, 12f) * 2.4f
-                    if (isNextTabular && isNextClose) {
-                        continuesAsTable = true
+                for (offset in 1..4) {
+                    if (idx + offset < rows.size) {
+                        val lookaheadRow = rows[idx + offset]
+                        val dyAhead = lookaheadRow.y - row.y
+                        if (dyAhead > maxAllowedGap) break
+                        if (isTabularRow(lookaheadRow, pageWidth)) {
+                            continuesAsTable = true
+                            break
+                        }
                     }
                 }
 
@@ -459,13 +460,14 @@ class SpatialLayoutSegmenter {
         // Collect all cell horizontal centers from reference rows
         val allCenters = referenceRows.flatMap { r -> r.cells.map { (it.x + it.right) / 2f } }.sorted()
 
-        // Cluster centers into distinct column anchors
+        // Cluster centers into distinct column anchors with dynamic density-aware tolerance
         val columnClusters = mutableListOf<MutableList<Float>>()
+        val clusterTolerance = max(16f, (400f / maxCols) * 0.35f)
         for (center in allCenters) {
             var added = false
             for (cluster in columnClusters) {
                 val clusterMean = cluster.average().toFloat()
-                if (abs(clusterMean - center) < 32f) {
+                if (abs(clusterMean - center) < clusterTolerance) {
                     cluster.add(center)
                     added = true
                     break
@@ -504,9 +506,12 @@ class SpatialLayoutSegmenter {
             val singleCol = if (isSingleCell) findColumnIndex(row.cells[0]) else -1
 
             // Check if this single cell is a multi-line wrapped continuation of previous row
+            val isWideSpanSubheader = isSingleCell && (row.cells[0].width > 200f || row.cells[0].isBold)
             val isWrappedContinuation = isSingleCell &&
+                !isWideSpanSubheader &&
                 assembledRows.isNotEmpty() &&
-                (row.y - lastRowY) <= max(lastRowHeight, 12f) * 1.55f &&
+                (row.y - lastRowY) <= max(lastRowHeight, 14f) * 1.8f &&
+                singleCol in 0 until numCols &&
                 singleCol < assembledRows.last().cells.size &&
                 assembledRows.last().cells[singleCol].text.isNotEmpty()
 

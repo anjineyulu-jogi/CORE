@@ -524,4 +524,86 @@ class SpatialLayoutSegmenterTest {
             row3Description.contains("Hardware Model 3") && row3Description.contains("with 3-year warranty")
         )
     }
+
+    @Test
+    fun testTableWithSpacedRowsAndBoldHeadersIsNotWipedOutOrTurnedIntoHeadings() {
+        val pageWidth = 612f
+        val pageHeight = 1200f
+        val lines = mutableListOf<TextLine>()
+
+        // Document Title
+        lines.add(
+            createLine(
+                text = "Annual Accounting Balance Sheet",
+                x = 50f,
+                y = 50f,
+                width = 300f,
+                height = 18f,
+                fontSize = 18f,
+                isBold = true
+            )
+        )
+
+        // 6 Bold Column Headers (with typical 40pt row spacing)
+        lines.add(
+            createTabularLine(
+                words = listOf(
+                    Pair("Account Code", 50f),
+                    Pair("Description", 130f),
+                    Pair("Debit", 270f),
+                    Pair("Credit", 350f),
+                    Pair("Tax Code", 430f),
+                    Pair("Net Balance", 500f)
+                ),
+                y = 110f,
+                isBold = true
+            )
+        )
+
+        // 22 Data Rows with 42pt vertical spacing between baselines (common in padded financial reports)
+        for (i in 1..22) {
+            lines.add(
+                createTabularLine(
+                    words = listOf(
+                        Pair("ACC-100$i", 50f),
+                        Pair("Operating Entry $i", 130f),
+                        Pair("$$i,250.00", 270f),
+                        Pair("$0.00", 350f),
+                        Pair("TX-$i", 430f),
+                        Pair("$$i,250.00", 500f)
+                    ),
+                    y = 110f + (i * 42f)
+                )
+            )
+        }
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            lines = lines
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+
+        // Assert that the page consists of Title heading followed by ONE unified Table
+        assertEquals("Expected Title Heading + 1 unified Table", 2, nodes.size)
+        assertTrue("First node must be document Title Heading", nodes[0] is DocumentNode.Heading)
+        assertEquals("Annual Accounting Balance Sheet", (nodes[0] as DocumentNode.Heading).text)
+
+        assertTrue("Second node MUST be DocumentNode.Table (not wiped out or fragmented into headings)", nodes[1] is DocumentNode.Table)
+        val table = nodes[1] as DocumentNode.Table
+
+        // Ensure headers were NOT turned into DocumentNode.Heading
+        val headings = nodes.filterIsInstance<DocumentNode.Heading>()
+        assertEquals("Only document title should be a heading, no table headers", 1, headings.size)
+
+        // Ensure table has all 23 rows (1 header + 22 data rows) and 6 columns
+        assertEquals("Table must retain all 23 rows", 23, table.rows.size)
+        assertEquals("Table must have 6 columns", 6, table.rows[0].cells.size)
+        assertEquals("Account Code", table.rows[0].cells[0].text)
+        assertEquals("Net Balance", table.rows[0].cells[5].text)
+        assertTrue("Header cells must be flagged as header", table.rows[0].cells.all { it.isHeader })
+    }
 }
+
