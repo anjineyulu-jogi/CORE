@@ -43,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ import com.core.app.ui.about.AboutUsDialog
 import com.core.app.ui.bookmarks.BookmarksScreen
 import com.core.app.ui.home.HomeScreen
 import com.core.app.ui.library.LibraryScreen
+import com.core.viewer.DocumentUiState
 import com.core.app.ui.settings.SettingsScreen
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.ui.DocumentViewerScreen
@@ -111,6 +113,15 @@ fun AppNavigationShell(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Automatically switch to Reader when a document starts loading or is loaded
+    LaunchedEffect(uiState) {
+        if (uiState is DocumentUiState.Loading || uiState is DocumentUiState.Success) {
+            if (currentTab == AppTab.HOME || currentTab == AppTab.LIBRARY) {
+                currentTab = AppTab.READER
+            }
+        }
+    }
 
     // Intercept back gesture: close navigation drawer if open
     BackHandler(enabled = drawerState.isOpen) {
@@ -343,6 +354,10 @@ fun AppNavigationShell(
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onLoadDemoDocxClick = {
                                     onLoadDemoDocxClick()
+                                    currentTab = AppTab.READER
+                                },
+                                onLoadDemoPdfClick = {
+                                    onLoadDemoPdfClick()
                                     currentTab = AppTab.READER
                                 }
                             )

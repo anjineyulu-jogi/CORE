@@ -14,13 +14,14 @@ import java.io.File
  * Metadata record of an opened document in the user's Library.
  */
 data class DocumentRecord(
-    val id: String, // Unique identifier: URI string or asset path
+    val id: String, // Unique identifier: URI string, local file path, or asset path
     val displayName: String,
     val mimeType: String,
     val sizeBytes: Long,
     val lastOpenedTimestamp: Long,
     val isAsset: Boolean = false,
-    val assetName: String? = null
+    val assetName: String? = null,
+    val localFilePath: String? = null
 )
 
 /**
@@ -61,7 +62,8 @@ class DocumentHistoryRepository(private val storageDir: File) {
                         sizeBytes = obj.optLong("sizeBytes", 0L),
                         lastOpenedTimestamp = obj.getLong("lastOpenedTimestamp"),
                         isAsset = obj.optBoolean("isAsset", false),
-                        assetName = obj.optString("assetName").takeIf { !it.isNullOrBlank() }
+                        assetName = obj.optString("assetName").takeIf { !it.isNullOrBlank() },
+                        localFilePath = obj.optString("localFilePath").takeIf { !it.isNullOrBlank() }
                     )
                 )
             }
@@ -77,14 +79,23 @@ class DocumentHistoryRepository(private val storageDir: File) {
         mimeType: String,
         sizeBytes: Long,
         isAsset: Boolean = false,
-        assetName: String? = null
+        assetName: String? = null,
+        localFilePath: String? = null
     ) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val current = _records.value.toMutableList()
 
-        // Strict de-duplication: match by URI/asset id or displayName
+        // Strict de-duplication: match by URI/asset id or local sandbox file
         val existingIndex = current.indexOfFirst {
-            it.id == id || (it.displayName.equals(displayName, ignoreCase = true) && it.isAsset == isAsset)
+            if (isAsset) {
+                it.isAsset && (it.assetName == assetName || it.displayName.equals(displayName, ignoreCase = true))
+            } else {
+                !it.isAsset && (
+                    it.id == id ||
+                    (localFilePath != null && it.localFilePath == localFilePath) ||
+                    (it.displayName.equals(displayName, ignoreCase = true) && (it.sizeBytes == sizeBytes || sizeBytes == 0L))
+                )
+            }
         }
 
         val resolvedSizeBytes = if (sizeBytes > 0) {
@@ -95,6 +106,9 @@ class DocumentHistoryRepository(private val storageDir: File) {
             0L
         }
 
+        val resolvedLocalPath = localFilePath
+            ?: (if (existingIndex != -1) current[existingIndex].localFilePath else null)
+
         val updatedRecord = DocumentRecord(
             id = id,
             displayName = displayName,
@@ -102,7 +116,8 @@ class DocumentHistoryRepository(private val storageDir: File) {
             sizeBytes = resolvedSizeBytes,
             lastOpenedTimestamp = now,
             isAsset = isAsset,
-            assetName = assetName
+            assetName = assetName,
+            localFilePath = resolvedLocalPath
         )
 
         if (existingIndex != -1) {
@@ -114,6 +129,13 @@ class DocumentHistoryRepository(private val storageDir: File) {
     }
 
     suspend fun removeRecord(id: String) = withContext(Dispatchers.IO) {
+        val toRemove = _records.value.firstOrNull { it.id == id }
+        toRemove?.localFilePath?.let { path ->
+            try {
+                val f = File(path)
+                if (f.exists()) f.delete()
+            } catch (_: Exception) {}
+        }
         val updated = _records.value.filterNot { it.id == id }
         saveRecords(updated)
     }
@@ -136,6 +158,7 @@ class DocumentHistoryRepository(private val storageDir: File) {
                     put("lastOpenedTimestamp", rec.lastOpenedTimestamp)
                     put("isAsset", rec.isAsset)
                     rec.assetName?.let { put("assetName", it) }
+                    rec.localFilePath?.let { put("localFilePath", it) }
                 }
                 array.put(obj)
             }

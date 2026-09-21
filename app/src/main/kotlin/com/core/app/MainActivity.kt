@@ -20,7 +20,12 @@ import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
 import com.core.parser.pdf.PdfDocumentParser
 import com.core.viewer.DocumentViewerViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
 
 /**
  * Main Activity orchestrating the CORE engine.
@@ -93,16 +98,29 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onOpenLibraryRecord = { record ->
+                        viewModel.setLoading(record.displayName)
                         if (record.isAsset) {
+                            val assetName = record.assetName ?: if (record.displayName.endsWith(".pdf", ignoreCase = true)) {
+                                "sample_document.pdf"
+                            } else {
+                                "sample_document.docx"
+                            }
                             loadDocumentFromAsset(
-                                assetName = record.assetName ?: "sample_document.docx",
+                                assetName = assetName,
                                 mimeType = record.mimeType
                             )
                         } else {
-                            try {
-                                val uri = Uri.parse(record.id)
-                                loadDocumentFromUri(uri)
-                            } catch (_: Exception) {}
+                            val localFile = record.localFilePath?.let { File(it) }
+                            if (localFile != null && localFile.exists()) {
+                                loadDocumentFromFile(localFile, record.displayName, record.mimeType)
+                            } else {
+                                try {
+                                    val uri = Uri.parse(record.id)
+                                    loadDocumentFromUri(uri)
+                                } catch (e: Exception) {
+                                    viewModel.setError("Could not open ${record.displayName}: ${e.localizedMessage}", e)
+                                }
+                            }
                         }
                     }
                 )
@@ -118,16 +136,45 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun loadDocumentFromFile(file: File, displayName: String, fallbackMimeType: String) {
+        val resolvedMimeType = sniffMimeType(file, displayName, fallbackMimeType)
+        val meta = DocumentMeta(
+            name = displayName,
+            mimeType = resolvedMimeType,
+            sizeBytes = file.length()
+        )
+        lifecycleScope.launch {
+            historyRepository.recordDocument(
+                id = file.absolutePath,
+                displayName = displayName,
+                mimeType = resolvedMimeType,
+                sizeBytes = file.length(),
+                isAsset = false,
+                localFilePath = file.absolutePath
+            )
+        }
+        viewModel.loadDocument(meta) {
+            FileInputStream(file)
+        }
+    }
+
     private fun loadDocumentFromAsset(assetName: String, mimeType: String) {
+        val safeMime = if (mimeType.isNotBlank() && mimeType != "application/octet-stream") {
+            mimeType
+        } else if (assetName.endsWith(".pdf", ignoreCase = true)) {
+            "application/pdf"
+        } else {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }
         val meta = DocumentMeta(
             name = assetName,
-            mimeType = mimeType
+            mimeType = safeMime
         )
         lifecycleScope.launch {
             historyRepository.recordDocument(
                 id = "asset://$assetName",
                 displayName = assetName,
-                mimeType = mimeType,
+                mimeType = safeMime,
                 sizeBytes = 0L,
                 isAsset = true,
                 assetName = assetName
@@ -140,46 +187,124 @@ class MainActivity : ComponentActivity() {
 
     private fun loadDocumentFromUri(uri: Uri) {
         val (displayName, sizeBytes) = queryFileDetails(uri)
-        val mimeType = contentResolver.getType(uri)
-            ?: inferMimeTypeFromName(displayName)
-
-        val meta = DocumentMeta(
-            name = displayName,
-            mimeType = mimeType,
-            sizeBytes = sizeBytes
-        )
-
-        lifecycleScope.launch {
-            historyRepository.recordDocument(
-                id = uri.toString(),
-                displayName = displayName,
-                mimeType = mimeType,
-                sizeBytes = sizeBytes,
-                isAsset = false
-            )
+        var initialMime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
+        if (initialMime.isNullOrBlank() || initialMime == "application/octet-stream") {
+            initialMime = inferMimeTypeFromName(displayName)
         }
 
-        viewModel.loadDocument(meta) {
-            contentResolver.openInputStream(uri)
+        viewModel.setLoading(displayName)
+
+        lifecycleScope.launch {
+            try {
+                val localFile = withContext(Dispatchers.IO) {
+                    copyUriToInternalStorage(uri, displayName)
+                }
+                val finalMime = sniffMimeType(localFile, displayName, initialMime)
+                val finalMeta = DocumentMeta(
+                    name = displayName,
+                    mimeType = finalMime,
+                    sizeBytes = localFile.length()
+                )
+                historyRepository.recordDocument(
+                    id = uri.toString(),
+                    displayName = displayName,
+                    mimeType = finalMime,
+                    sizeBytes = localFile.length(),
+                    isAsset = false,
+                    localFilePath = localFile.absolutePath
+                )
+                viewModel.loadDocument(finalMeta) {
+                    FileInputStream(localFile)
+                }
+            } catch (e: Exception) {
+                // If local sandbox copying fails, attempt direct streaming as fallback
+                try {
+                    val fallbackMeta = DocumentMeta(
+                        name = displayName,
+                        mimeType = initialMime,
+                        sizeBytes = sizeBytes
+                    )
+                    historyRepository.recordDocument(
+                        id = uri.toString(),
+                        displayName = displayName,
+                        mimeType = initialMime,
+                        sizeBytes = sizeBytes,
+                        isAsset = false
+                    )
+                    viewModel.loadDocument(fallbackMeta) {
+                        contentResolver.openInputStream(uri)
+                    }
+                } catch (err: Exception) {
+                    viewModel.setError("Could not load $displayName: ${err.localizedMessage}", err)
+                }
+            }
+        }
+    }
+
+    private fun copyUriToInternalStorage(uri: Uri, displayName: String): File {
+        val dir = File(filesDir, "library_docs").apply { mkdirs() }
+        val ext = if (displayName.contains(".")) ".${displayName.substringAfterLast('.')}" else ""
+        val safeBase = displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(30)
+        val targetFile = File(dir, "${System.currentTimeMillis()}_${safeBase}${ext}")
+
+        contentResolver.openInputStream(uri)?.use { input ->
+            targetFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        } ?: throw IOException("Cannot open input stream for $uri")
+
+        return targetFile
+    }
+
+    private fun sniffMimeType(file: File, name: String, fallback: String): String {
+        if (file.exists() && file.length() >= 4) {
+            try {
+                file.inputStream().use { stream ->
+                    val header = ByteArray(8)
+                    val read = stream.read(header)
+                    if (read >= 4) {
+                        if (header[0] == 0x25.toByte() && header[1] == 0x50.toByte() && header[2] == 0x44.toByte() && header[3] == 0x46.toByte()) {
+                            return "application/pdf"
+                        }
+                        if (header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) {
+                            return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        }
+                        if (header[0] == 0xD0.toByte() && header[1] == 0xCF.toByte() && header[2] == 0x11.toByte() && header[3] == 0xE0.toByte()) {
+                            return "application/msword"
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        val inferred = inferMimeTypeFromName(name)
+        return if (inferred != "application/octet-stream") {
+            inferred
+        } else if (fallback.isNotBlank() && fallback != "application/octet-stream") {
+            fallback
+        } else {
+            "application/octet-stream"
         }
     }
 
     private fun queryFileDetails(uri: Uri): Pair<String, Long> {
-        var name = "Document"
+        var name = uri.lastPathSegment ?: "Document"
         var size = 0L
 
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-            if (cursor.moveToFirst()) {
-                if (nameIndex != -1 && !cursor.isNull(nameIndex)) {
-                    name = cursor.getString(nameIndex)
-                }
-                if (sizeIndex != -1 && !cursor.isNull(sizeIndex)) {
-                    size = cursor.getLong(sizeIndex)
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (cursor.moveToFirst()) {
+                    if (nameIndex != -1 && !cursor.isNull(nameIndex)) {
+                        name = cursor.getString(nameIndex)
+                    }
+                    if (sizeIndex != -1 && !cursor.isNull(sizeIndex)) {
+                        size = cursor.getLong(sizeIndex)
+                    }
                 }
             }
-        }
+        } catch (_: Exception) {}
+
         return Pair(name, size)
     }
 

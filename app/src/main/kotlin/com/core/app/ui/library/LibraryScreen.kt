@@ -61,6 +61,7 @@ fun LibraryScreen(
     onDeleteRecord: (String) -> Unit,
     onSelectDocumentClick: () -> Unit,
     onLoadDemoDocxClick: () -> Unit,
+    onLoadDemoPdfClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -135,7 +136,8 @@ fun LibraryScreen(
         if (records.isEmpty()) {
             EmptyLibraryState(
                 onSelectDocumentClick = onSelectDocumentClick,
-                onLoadDemoDocxClick = onLoadDemoDocxClick
+                onLoadDemoDocxClick = onLoadDemoDocxClick,
+                onLoadDemoPdfClick = onLoadDemoPdfClick
             )
         } else if (filteredRecords.isEmpty()) {
             Box(
@@ -182,8 +184,10 @@ private fun DocumentRecordCard(
     val formattedTime = remember(record.lastOpenedTimestamp) {
         formatRelativeTime(record.lastOpenedTimestamp)
     }
-    val formattedSize = remember(record.sizeBytes) {
-        if (record.sizeBytes > 0) formatFileSize(record.sizeBytes) else "Embedded asset"
+    val formattedSize = remember(record.sizeBytes, record.isAsset) {
+        if (record.isAsset) "Embedded asset"
+        else if (record.sizeBytes > 0) formatFileSize(record.sizeBytes)
+        else "0 B"
     }
 
     val a11yDescription = "Document: ${record.displayName}, size: $formattedSize, opened $formattedTime. Double tap to read."
@@ -272,7 +276,8 @@ private fun DocumentRecordCard(
 @Composable
 private fun EmptyLibraryState(
     onSelectDocumentClick: () -> Unit,
-    onLoadDemoDocxClick: () -> Unit
+    onLoadDemoDocxClick: () -> Unit,
+    onLoadDemoPdfClick: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -332,6 +337,16 @@ private fun EmptyLibraryState(
                 Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Load Demo DOCX")
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onLoadDemoPdfClick,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(0.85f)
+            ) {
+                Icon(Icons.Default.Description, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Load Demo PDF")
             }
         }
     }

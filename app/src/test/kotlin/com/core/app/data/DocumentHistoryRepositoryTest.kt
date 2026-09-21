@@ -121,4 +121,34 @@ class DocumentHistoryRepositoryTest {
         assertEquals(1, repository.records.value.size)
         assertEquals("Doc2.docx", repository.records.value[0].displayName)
     }
+
+    @Test
+    fun testLocalFilePathPersistenceAndFileCleanup() = runBlocking {
+        val dummyFile = File(tempDir, "cached_document.docx").apply {
+            writeText("dummy content")
+        }
+        assertTrue(dummyFile.exists())
+
+        repository.recordDocument(
+            id = "content://external/doc123",
+            displayName = "CachedDoc.docx",
+            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            sizeBytes = dummyFile.length(),
+            isAsset = false,
+            localFilePath = dummyFile.absolutePath
+        )
+
+        // Verify loaded properly
+        assertEquals(1, repository.records.value.size)
+        assertEquals(dummyFile.absolutePath, repository.records.value[0].localFilePath)
+
+        // Verify persistence across repository reload
+        val reloaded = DocumentHistoryRepository(tempDir)
+        assertEquals(dummyFile.absolutePath, reloaded.records.value[0].localFilePath)
+
+        // Remove record should delete the underlying file
+        reloaded.removeRecord("content://external/doc123")
+        assertEquals(0, reloaded.records.value.size)
+        assertTrue(!dummyFile.exists())
+    }
 }

@@ -60,4 +60,20 @@ class DocumentParserRegistryTest {
         assertEquals(2, nodes.size)
         assertEquals("PDF Title", (nodes[0] as DocumentNode.Heading).text)
     }
+
+    @Test
+    fun `sniffs PDF magic bytes when mime type is application octet-stream`() = runBlocking {
+        val registry = DocumentParserRegistry(listOf(FakePdfParser(), FakeDocxParser()))
+        val pdfBytes = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x37) // %PDF-1.7
+        val nodes = registry.parseDocument("application/octet-stream", ByteArrayInputStream(pdfBytes))
+        assertEquals("PDF Title", (nodes[0] as DocumentNode.Heading).text)
+    }
+
+    @Test
+    fun `sniffs DOCX magic bytes when mime type is application octet-stream`() = runBlocking {
+        val registry = DocumentParserRegistry(listOf(FakePdfParser(), FakeDocxParser()))
+        val docxBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00) // PK..
+        val nodes = registry.parseDocument("application/octet-stream", ByteArrayInputStream(docxBytes))
+        assertEquals("DOCX Heading", (nodes[0] as DocumentNode.Heading).text)
+    }
 }

@@ -162,6 +162,22 @@ class DocumentViewerViewModel(
         _uiState.value = DocumentUiState.Idle
     }
 
+    /**
+     * Immediately transitions the viewer to loading state with document name.
+     */
+    fun setLoading(documentName: String) {
+        clearSearch()
+        _uiState.value = DocumentUiState.Loading(documentName = documentName)
+    }
+
+    /**
+     * Explicitly sets an error state when document opening fails.
+     */
+    fun setError(message: String, cause: Throwable? = null) {
+        clearSearch()
+        _uiState.value = DocumentUiState.Error(message = message, cause = cause)
+    }
+
     class Factory(
         private val parserRegistry: DocumentParserRegistry
     ) : ViewModelProvider.Factory {
