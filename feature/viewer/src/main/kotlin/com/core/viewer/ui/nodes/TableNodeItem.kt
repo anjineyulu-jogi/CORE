@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -194,12 +195,11 @@ private fun TableCellComposable(
     val isHeader = cell.isHeader || rowIndex == 0
     val accessibilityDescriptor = buildString {
         if (isHeader) {
-            append("Header: ")
-        } else if (!headerDescription.isNullOrBlank()) {
+            append("Header ")
+        } else if (!headerDescription.isNullOrBlank() && !headerDescription.equals(cell.text, ignoreCase = true)) {
             append("$headerDescription: ")
         }
         append(cell.text)
-        append(", Row ${rowIndex + 1}, Column ${colIndex + 1}")
         if (cell.colSpan > 1) {
             append(", spans ${cell.colSpan} columns")
         }
@@ -222,7 +222,7 @@ private fun TableCellComposable(
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             .clickable { onCellClick(rowIndex, colIndex) }
             .padding(horizontal = (12f * fontScale).dp, vertical = (8f * fontScale).dp)
-            .semantics(mergeDescendants = true) {
+            .clearAndSetSemantics {
                 contentDescription = accessibilityDescriptor
                 collectionItemInfo = CollectionItemInfo(
                     rowIndex = rowIndex,

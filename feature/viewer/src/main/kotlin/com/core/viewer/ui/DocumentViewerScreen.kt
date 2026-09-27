@@ -66,7 +66,22 @@ import com.core.viewer.ui.nodes.ImageNodeItem
 import com.core.viewer.ui.search.SearchTopBar
 import com.core.viewer.ui.toc.TableOfContentsDrawer
 import com.core.viewer.ui.toc.TocItem
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import com.core.viewer.ui.navigation.DocumentNavigationBar
+import com.core.viewer.ui.navigation.FastScrollScrubber
+import com.core.viewer.ui.navigation.GoToPageDialog
+import com.core.viewer.ui.nodes.PageBreakItem
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Main Screen for CORE Document Viewer.
@@ -98,6 +113,7 @@ fun DocumentViewerScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var isSearchActive by remember { mutableStateOf(false) }
+    var showGoToPageDialog by remember { mutableStateOf(false) }
 
     // Intercept back gesture if Table of Contents drawer is open
     BackHandler(enabled = drawerState.isOpen) {
@@ -108,6 +124,48 @@ fun DocumentViewerScreen(
         if (scrollToIndex != null && scrollToIndex >= 0) {
             listState.animateScrollToItem(scrollToIndex)
         }
+    }
+
+    val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
+
+    val headingIndices = remember(nodes) {
+        nodes.mapIndexedNotNull { i, n -> if (n is DocumentNode.Heading) i else null }
+    }
+
+    val pageStartIndices = remember(nodes) {
+        val map = mutableMapOf<Int, Int>()
+        map[1] = 0
+        nodes.forEachIndexed { index, node ->
+            if (node is DocumentNode.PageBreak) {
+                map[node.pageNumber] = index
+            }
+        }
+        map
+    }
+
+    val totalPages = remember(nodes) {
+        nodes.filterIsInstance<DocumentNode.PageBreak>().firstOrNull()?.totalPages
+            ?: (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.pageNumber } ?: 1)
+    }
+
+    val currentPage = remember(pageStartIndices, listState.firstVisibleItemIndex) {
+        val visibleIdx = listState.firstVisibleItemIndex
+        pageStartIndices.entries
+            .filter { it.value <= visibleIdx }
+            .maxByOrNull { it.value }
+            ?.key ?: 1
+    }
+
+    val currentHeadingText = remember(nodes, listState.firstVisibleItemIndex) {
+        val visibleIdx = listState.firstVisibleItemIndex
+        nodes.take(visibleIdx + 1).filterIsInstance<DocumentNode.Heading>().lastOrNull()?.text
+    }
+
+    val hasPrevHeading = remember(headingIndices, listState.firstVisibleItemIndex) {
+        headingIndices.any { it < listState.firstVisibleItemIndex }
+    }
+    val hasNextHeading = remember(headingIndices, listState.firstVisibleItemIndex) {
+        headingIndices.any { it > listState.firstVisibleItemIndex }
     }
 
     // Extract headings for Table of Contents
@@ -190,6 +248,24 @@ fun DocumentViewerScreen(
                         ),
                         actions = {
                             if (uiState is DocumentUiState.Success) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .clickable { showGoToPageDialog = true }
+                                        .clearAndSetSemantics {
+                                            contentDescription = "Page $currentPage of $totalPages. Double tap to choose page"
+                                        }
+                                ) {
+                                    Text(
+                                        text = "$currentPage / $totalPages",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
                                 if (tocItems.isNotEmpty()) {
                                     IconButton(
                                         onClick = {
@@ -210,8 +286,7 @@ fun DocumentViewerScreen(
                                 }
                                 IconButton(onClick = {
                                     val firstVisible = listState.firstVisibleItemIndex
-                                    val nodes = (uiState as? DocumentUiState.Success)?.nodes
-                                    val snippet = nodes?.getOrNull(firstVisible)?.let { node ->
+                                    val snippet = nodes.getOrNull(firstVisible)?.let { node ->
                                         when (node) {
                                             is DocumentNode.Heading -> node.text
                                             is DocumentNode.Paragraph -> node.text.take(60)
@@ -219,6 +294,7 @@ fun DocumentViewerScreen(
                                             is DocumentNode.Link -> node.text
                                             is DocumentNode.Image -> node.contentDescription
                                             is DocumentNode.Table -> "Table (${node.rows.size} rows)"
+                                            is DocumentNode.PageBreak -> "Page ${node.pageNumber} of ${node.totalPages}"
                                         }
                                     } ?: "Section #$firstVisible"
                                     viewModel.addBookmark(firstVisible, snippet)
@@ -267,17 +343,90 @@ fun DocumentViewerScreen(
                     }
 
                     is DocumentUiState.Success -> {
-                        DocumentNodesList(
-                            nodes = state.nodes,
-                            listState = listState,
-                            fontScale = fontScale,
-                            searchQuery = searchQuery,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            DocumentNodesList(
+                                nodes = state.nodes,
+                                listState = listState,
+                                fontScale = fontScale,
+                                searchQuery = searchQuery,
+                                headingIndices = headingIndices,
+                                pageStartIndices = pageStartIndices,
+                                currentPage = currentPage,
+                                totalPages = totalPages,
+                                coroutineScope = coroutineScope,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            // High-performance vertical scrubber with live position pill
+                            FastScrollScrubber(
+                                totalItems = state.nodes.size,
+                                firstVisibleIndex = listState.firstVisibleItemIndex,
+                                currentPage = currentPage,
+                                totalPages = totalPages,
+                                currentHeading = currentHeadingText,
+                                onScrollToFraction = { fraction ->
+                                    coroutineScope.launch {
+                                        val targetIndex = (fraction * (state.nodes.size - 1)).roundToInt().coerceIn(0, state.nodes.size - 1)
+                                        listState.scrollToItem(targetIndex)
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
+
+                            // Accessible floating bottom navigation bar
+                            DocumentNavigationBar(
+                                currentPage = currentPage,
+                                totalPages = totalPages,
+                                hasPrevHeading = hasPrevHeading,
+                                hasNextHeading = hasNextHeading,
+                                onPrevHeadingClick = {
+                                    val prevIdx = headingIndices.lastOrNull { it < listState.firstVisibleItemIndex }
+                                    if (prevIdx != null) {
+                                        coroutineScope.launch { listState.animateScrollToItem(prevIdx) }
+                                    }
+                                },
+                                onNextHeadingClick = {
+                                    val nextIdx = headingIndices.firstOrNull { it > listState.firstVisibleItemIndex }
+                                    if (nextIdx != null) {
+                                        coroutineScope.launch { listState.animateScrollToItem(nextIdx) }
+                                    }
+                                },
+                                onPrevPageClick = {
+                                    val targetPage = (currentPage - 1).coerceAtLeast(1)
+                                    pageStartIndices[targetPage]?.let {
+                                        coroutineScope.launch { listState.animateScrollToItem(it) }
+                                    }
+                                },
+                                onNextPageClick = {
+                                    val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                    pageStartIndices[targetPage]?.let {
+                                        coroutineScope.launch { listState.animateScrollToItem(it) }
+                                    }
+                                },
+                                onPageBadgeClick = {
+                                    showGoToPageDialog = true
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp)
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showGoToPageDialog && uiState is DocumentUiState.Success) {
+        GoToPageDialog(
+            currentPage = currentPage,
+            totalPages = totalPages,
+            onPageSelected = { selectedPage ->
+                val targetIndex = pageStartIndices[selectedPage] ?: 0
+                coroutineScope.launch { listState.animateScrollToItem(targetIndex) }
+            },
+            onDismissRequest = { showGoToPageDialog = false }
+        )
     }
 }
 
@@ -290,12 +439,48 @@ private fun DocumentNodesList(
     listState: LazyListState,
     fontScale: Float,
     searchQuery: String,
+    headingIndices: List<Int>,
+    pageStartIndices: Map<Int, Int>,
+    currentPage: Int,
+    totalPages: Int,
+    coroutineScope: CoroutineScope,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
         state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(vertical = 12.dp)
+        modifier = modifier.semantics {
+            customActions = listOf(
+                CustomAccessibilityAction("Next Heading") {
+                    val nextIdx = headingIndices.firstOrNull { it > listState.firstVisibleItemIndex }
+                    if (nextIdx != null) {
+                        coroutineScope.launch { listState.animateScrollToItem(nextIdx) }
+                    }
+                    true
+                },
+                CustomAccessibilityAction("Previous Heading") {
+                    val prevIdx = headingIndices.lastOrNull { it < listState.firstVisibleItemIndex }
+                    if (prevIdx != null) {
+                        coroutineScope.launch { listState.animateScrollToItem(prevIdx) }
+                    }
+                    true
+                },
+                CustomAccessibilityAction("Next Page") {
+                    val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                    pageStartIndices[targetPage]?.let {
+                        coroutineScope.launch { listState.animateScrollToItem(it) }
+                    }
+                    true
+                },
+                CustomAccessibilityAction("Previous Page") {
+                    val targetPage = (currentPage - 1).coerceAtLeast(1)
+                    pageStartIndices[targetPage]?.let {
+                        coroutineScope.launch { listState.animateScrollToItem(it) }
+                    }
+                    true
+                }
+            )
+        },
+        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp)
     ) {
         items(
             items = nodes,
@@ -346,6 +531,13 @@ private fun DocumentNodesList(
                         node = node,
                         fontScale = fontScale,
                         searchQuery = searchQuery
+                    )
+                }
+
+                is DocumentNode.PageBreak -> {
+                    PageBreakItem(
+                        node = node,
+                        fontScale = fontScale
                     )
                 }
             }

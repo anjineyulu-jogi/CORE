@@ -115,4 +115,50 @@ class DocumentViewerViewModelTest {
         viewModel.removeBookmark(bookmarkId)
         assertTrue(viewModel.bookmarks.value.isEmpty())
     }
+
+    @Test
+    fun `page breaks are synthesized for unpaginated documents with many nodes`() = runTest(testDispatcher) {
+        val manyNodesParser = object : DocumentParser {
+            override val engineName: String = "MANY"
+            override val supportedMimeTypes: Set<String> = setOf("test/many")
+            override fun canParse(mimeType: String): Boolean = true
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> =
+                (1..35).map { DocumentNode.Paragraph(it, "Paragraph $it") }
+        }
+        val registry = DocumentParserRegistry(listOf(manyNodesParser), testDispatcher)
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+
+        vm.loadDocument(DocumentMeta("BigDoc.docx", "test/many")) {
+            "dummy".byteInputStream()
+        }
+
+        val state = vm.uiState.value as DocumentUiState.Success
+        val pageBreaks = state.nodes.filterIsInstance<DocumentNode.PageBreak>()
+        assertTrue("Page breaks should be generated for multi-page documents", pageBreaks.isNotEmpty())
+        assertEquals(2, pageBreaks[0].pageNumber)
+        assertEquals(3, pageBreaks[0].totalPages)
+    }
+
+    @Test
+    fun `search ignores PageBreak nodes seamlessly`() = runTest(testDispatcher) {
+        val pagedParser = object : DocumentParser {
+            override val engineName: String = "PAGED"
+            override val supportedMimeTypes: Set<String> = setOf("test/paged")
+            override fun canParse(mimeType: String): Boolean = true
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> = listOf(
+                DocumentNode.Heading(1, "Chapter 1", 1),
+                DocumentNode.PageBreak(2, pageNumber = 2, totalPages = 2),
+                DocumentNode.Paragraph(3, "Page 2 content here")
+            )
+        }
+        val registry = DocumentParserRegistry(listOf(pagedParser), testDispatcher)
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+
+        vm.loadDocument(DocumentMeta("Book.pdf", "test/paged")) {
+            "dummy".byteInputStream()
+        }
+
+        vm.updateSearchQuery("Page 2")
+        assertEquals(listOf(2), vm.searchMatches.value)
+    }
 }

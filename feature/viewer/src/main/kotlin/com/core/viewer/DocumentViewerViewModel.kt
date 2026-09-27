@@ -66,6 +66,7 @@ class DocumentViewerViewModel(
                 is DocumentNode.Table -> node.rows.any { row ->
                     row.cells.any { cell -> cell.text.contains(trimmed, ignoreCase = true) }
                 }
+                is DocumentNode.PageBreak -> false
             }
             if (matchesNode) {
                 matches.add(index)
@@ -134,16 +135,17 @@ class DocumentViewerViewModel(
             _uiState.value = DocumentUiState.Loading(documentName = meta.name)
             clearSearch()
             try {
-                val nodes = withContext(ioDispatcher) {
+                val rawNodes = withContext(ioDispatcher) {
                     val stream = openInputStream()
                         ?: throw IllegalArgumentException("Could not open input stream for ${meta.name}")
                     stream.use { s ->
                         parserRegistry.parseDocument(meta.mimeType, s)
                     }
                 }
+                val processedNodes = ensurePageBreaks(rawNodes)
                 _uiState.value = DocumentUiState.Success(
                     meta = meta,
-                    nodes = nodes
+                    nodes = processedNodes
                 )
             } catch (e: Throwable) {
                 _uiState.value = DocumentUiState.Error(
@@ -152,6 +154,45 @@ class DocumentViewerViewModel(
                 )
             }
         }
+    }
+
+    private fun ensurePageBreaks(nodes: List<DocumentNode>): List<DocumentNode> {
+        if (nodes.isEmpty()) return emptyList()
+        val hasExplicitBreaks = nodes.any { it is DocumentNode.PageBreak }
+        if (hasExplicitBreaks) {
+            // Already has page breaks (PDF)
+            val totalPages = (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.pageNumber } ?: 1)
+            return nodes.map { node ->
+                if (node is DocumentNode.PageBreak && node.totalPages != totalPages) {
+                    node.copy(totalPages = totalPages)
+                } else node
+            }
+        }
+
+        // For DOCX without explicit page breaks: calculate virtual pages (~16 nodes per page)
+        val nodesPerPage = 16
+        if (nodes.size <= nodesPerPage) return nodes
+
+        val totalPages = (nodes.size + nodesPerPage - 1) / nodesPerPage
+        val result = mutableListOf<DocumentNode>()
+        var currentPage = 1
+        var order = 0
+
+        for ((index, node) in nodes.withIndex()) {
+            if (index > 0 && index % nodesPerPage == 0) {
+                currentPage++
+                result.add(
+                    DocumentNode.PageBreak(
+                        readingOrder = order++,
+                        pageNumber = currentPage,
+                        totalPages = totalPages
+                    )
+                )
+            }
+            result.add(node)
+            order++
+        }
+        return result
     }
 
     /**

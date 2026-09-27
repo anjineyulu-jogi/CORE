@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -51,8 +52,8 @@ fun ListNodeItem(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = indentDp, end = 16.dp, top = (4f * fontScale).dp, bottom = (4f * fontScale).dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = accessibilityDesc
+            .clearAndSetSemantics {
+                contentDescription = "$prefix${node.text}"
             }
     ) {
         Text(

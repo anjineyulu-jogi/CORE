@@ -72,6 +72,15 @@ class PdfDocumentParser(
             var currentReadingOrder = 0
 
             for (pageIndex in 0 until document.numberOfPages) {
+                if (pageIndex > 0) {
+                    allNodes.add(
+                        DocumentNode.PageBreak(
+                            readingOrder = currentReadingOrder++,
+                            pageNumber = pageIndex + 1,
+                            totalPages = document.numberOfPages
+                        )
+                    )
+                }
                 val pageData = pageExtractor.extractPage(document, pageIndex)
                 val pageNodes = layoutSegmenter.segmentPage(pageData, currentReadingOrder)
                 allNodes.addAll(pageNodes)

@@ -71,6 +71,12 @@ sealed class DocumentNode {
         override val readingOrder: Int,
         val rows: List<TableRow>
     ) : DocumentNode()
+
+    data class PageBreak(
+        override val readingOrder: Int,
+        val pageNumber: Int,
+        val totalPages: Int = 1
+    ) : DocumentNode()
 }
 
 /**

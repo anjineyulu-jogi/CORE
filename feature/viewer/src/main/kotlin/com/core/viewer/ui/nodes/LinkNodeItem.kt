@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,8 +51,8 @@ fun LinkNodeItem(
                 } catch (_: Exception) {}
             }
             .padding(horizontal = 16.dp, vertical = (6f * fontScale).dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Hyperlink: ${node.text}, tap to open ${node.url}"
+            .clearAndSetSemantics {
+                contentDescription = "Link: ${node.text}"
             }
     ) {
         Icon(
