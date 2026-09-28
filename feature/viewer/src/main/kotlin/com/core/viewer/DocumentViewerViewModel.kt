@@ -162,10 +162,17 @@ class DocumentViewerViewModel(
         if (hasExplicitBreaks) {
             // Already has page breaks (PDF)
             val totalPages = (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.pageNumber } ?: 1)
+            var currentOrder = 0
             return nodes.map { node ->
-                if (node is DocumentNode.PageBreak && node.totalPages != totalPages) {
-                    node.copy(totalPages = totalPages)
-                } else node
+                when (node) {
+                    is DocumentNode.PageBreak -> node.copy(readingOrder = currentOrder++, totalPages = totalPages)
+                    is DocumentNode.Heading -> node.copy(readingOrder = currentOrder++)
+                    is DocumentNode.Paragraph -> node.copy(readingOrder = currentOrder++)
+                    is DocumentNode.ListItem -> node.copy(readingOrder = currentOrder++)
+                    is DocumentNode.Link -> node.copy(readingOrder = currentOrder++)
+                    is DocumentNode.Image -> node.copy(readingOrder = currentOrder++)
+                    is DocumentNode.Table -> node.copy(readingOrder = currentOrder++)
+                }
             }
         }
 
@@ -189,8 +196,16 @@ class DocumentViewerViewModel(
                     )
                 )
             }
-            result.add(node)
-            order++
+            val reordered = when (node) {
+                is DocumentNode.PageBreak -> node.copy(readingOrder = order++)
+                is DocumentNode.Heading -> node.copy(readingOrder = order++)
+                is DocumentNode.Paragraph -> node.copy(readingOrder = order++)
+                is DocumentNode.ListItem -> node.copy(readingOrder = order++)
+                is DocumentNode.Link -> node.copy(readingOrder = order++)
+                is DocumentNode.Image -> node.copy(readingOrder = order++)
+                is DocumentNode.Table -> node.copy(readingOrder = order++)
+            }
+            result.add(reordered)
         }
         return result
     }

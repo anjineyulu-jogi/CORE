@@ -85,26 +85,10 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     },
-                    onLoadDemoDocxClick = {
-                        loadDocumentFromAsset(
-                            assetName = "sample_document.docx",
-                            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        )
-                    },
-                    onLoadDemoPdfClick = {
-                        loadDocumentFromAsset(
-                            assetName = "sample_document.pdf",
-                            mimeType = "application/pdf"
-                        )
-                    },
                     onOpenLibraryRecord = { record ->
                         viewModel.setLoading(record.displayName)
                         if (record.isAsset) {
-                            val assetName = record.assetName ?: if (record.displayName.endsWith(".pdf", ignoreCase = true)) {
-                                "sample_document.pdf"
-                            } else {
-                                "sample_document.docx"
-                            }
+                            val assetName = record.assetName ?: record.displayName
                             loadDocumentFromAsset(
                                 assetName = assetName,
                                 mimeType = record.mimeType

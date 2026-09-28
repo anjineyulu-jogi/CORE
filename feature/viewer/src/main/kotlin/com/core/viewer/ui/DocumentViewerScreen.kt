@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,7 +26,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +44,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,17 +71,14 @@ import com.core.viewer.ui.toc.TocItem
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.core.viewer.ui.navigation.DocumentNavigationBar
 import com.core.viewer.ui.navigation.FastScrollScrubber
 import com.core.viewer.ui.navigation.GoToPageDialog
 import com.core.viewer.ui.nodes.PageBreakItem
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -128,10 +127,6 @@ fun DocumentViewerScreen(
 
     val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
 
-    val headingIndices = remember(nodes) {
-        nodes.mapIndexedNotNull { i, n -> if (n is DocumentNode.Heading) i else null }
-    }
-
     val pageStartIndices = remember(nodes) {
         val map = mutableMapOf<Int, Int>()
         map[1] = 0
@@ -148,24 +143,21 @@ fun DocumentViewerScreen(
             ?: (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.pageNumber } ?: 1)
     }
 
-    val currentPage = remember(pageStartIndices, listState.firstVisibleItemIndex) {
-        val visibleIdx = listState.firstVisibleItemIndex
-        pageStartIndices.entries
-            .filter { it.value <= visibleIdx }
-            .maxByOrNull { it.value }
-            ?.key ?: 1
+    val currentPage by remember(pageStartIndices) {
+        derivedStateOf {
+            val visibleIdx = listState.firstVisibleItemIndex
+            pageStartIndices.entries
+                .filter { it.value <= visibleIdx }
+                .maxByOrNull { it.value }
+                ?.key ?: 1
+        }
     }
 
-    val currentHeadingText = remember(nodes, listState.firstVisibleItemIndex) {
-        val visibleIdx = listState.firstVisibleItemIndex
-        nodes.take(visibleIdx + 1).filterIsInstance<DocumentNode.Heading>().lastOrNull()?.text
-    }
-
-    val hasPrevHeading = remember(headingIndices, listState.firstVisibleItemIndex) {
-        headingIndices.any { it < listState.firstVisibleItemIndex }
-    }
-    val hasNextHeading = remember(headingIndices, listState.firstVisibleItemIndex) {
-        headingIndices.any { it > listState.firstVisibleItemIndex }
+    val currentHeadingText by remember(nodes) {
+        derivedStateOf {
+            val visibleIdx = listState.firstVisibleItemIndex
+            nodes.take(visibleIdx + 1).filterIsInstance<DocumentNode.Heading>().lastOrNull()?.text
+        }
     }
 
     // Extract headings for Table of Contents
@@ -273,7 +265,7 @@ fun DocumentViewerScreen(
                                         }
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.MenuBook,
+                                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
                                             contentDescription = "Table of Contents"
                                         )
                                     }
@@ -349,18 +341,14 @@ fun DocumentViewerScreen(
                                 listState = listState,
                                 fontScale = fontScale,
                                 searchQuery = searchQuery,
-                                headingIndices = headingIndices,
-                                pageStartIndices = pageStartIndices,
-                                currentPage = currentPage,
-                                totalPages = totalPages,
-                                coroutineScope = coroutineScope,
                                 modifier = Modifier.fillMaxSize()
                             )
 
                             // High-performance vertical scrubber with live position pill
+                            val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
                             FastScrollScrubber(
                                 totalItems = state.nodes.size,
-                                firstVisibleIndex = listState.firstVisibleItemIndex,
+                                firstVisibleIndex = firstVisibleIndex,
                                 currentPage = currentPage,
                                 totalPages = totalPages,
                                 currentHeading = currentHeadingText,
@@ -377,20 +365,6 @@ fun DocumentViewerScreen(
                             DocumentNavigationBar(
                                 currentPage = currentPage,
                                 totalPages = totalPages,
-                                hasPrevHeading = hasPrevHeading,
-                                hasNextHeading = hasNextHeading,
-                                onPrevHeadingClick = {
-                                    val prevIdx = headingIndices.lastOrNull { it < listState.firstVisibleItemIndex }
-                                    if (prevIdx != null) {
-                                        coroutineScope.launch { listState.animateScrollToItem(prevIdx) }
-                                    }
-                                },
-                                onNextHeadingClick = {
-                                    val nextIdx = headingIndices.firstOrNull { it > listState.firstVisibleItemIndex }
-                                    if (nextIdx != null) {
-                                        coroutineScope.launch { listState.animateScrollToItem(nextIdx) }
-                                    }
-                                },
                                 onPrevPageClick = {
                                     val targetPage = (currentPage - 1).coerceAtLeast(1)
                                     pageStartIndices[targetPage]?.let {
@@ -439,53 +413,17 @@ private fun DocumentNodesList(
     listState: LazyListState,
     fontScale: Float,
     searchQuery: String,
-    headingIndices: List<Int>,
-    pageStartIndices: Map<Int, Int>,
-    currentPage: Int,
-    totalPages: Int,
-    coroutineScope: CoroutineScope,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
         state = listState,
-        modifier = modifier.semantics {
-            customActions = listOf(
-                CustomAccessibilityAction("Next Heading") {
-                    val nextIdx = headingIndices.firstOrNull { it > listState.firstVisibleItemIndex }
-                    if (nextIdx != null) {
-                        coroutineScope.launch { listState.animateScrollToItem(nextIdx) }
-                    }
-                    true
-                },
-                CustomAccessibilityAction("Previous Heading") {
-                    val prevIdx = headingIndices.lastOrNull { it < listState.firstVisibleItemIndex }
-                    if (prevIdx != null) {
-                        coroutineScope.launch { listState.animateScrollToItem(prevIdx) }
-                    }
-                    true
-                },
-                CustomAccessibilityAction("Next Page") {
-                    val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                    pageStartIndices[targetPage]?.let {
-                        coroutineScope.launch { listState.animateScrollToItem(it) }
-                    }
-                    true
-                },
-                CustomAccessibilityAction("Previous Page") {
-                    val targetPage = (currentPage - 1).coerceAtLeast(1)
-                    pageStartIndices[targetPage]?.let {
-                        coroutineScope.launch { listState.animateScrollToItem(it) }
-                    }
-                    true
-                }
-            )
-        },
-        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
+        modifier = modifier
     ) {
-        items(
+        itemsIndexed(
             items = nodes,
-            key = { node -> node.readingOrder }
-        ) { node ->
+            key = { index, node -> "${node.javaClass.simpleName}_${node.readingOrder}_$index" }
+        ) { _, node ->
             when (node) {
                 is DocumentNode.Heading -> {
                     HeadingNodeItem(
@@ -570,7 +508,7 @@ private fun IdleView(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Strict 1:1 semantic layout mapping to TalkBack audio streams.\nSelect a document or load a demo benchmark.",
+            text = "Strict 1:1 semantic layout mapping to TalkBack audio streams.\nSelect a document to begin reading.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -583,13 +521,6 @@ private fun IdleView(
             Icon(Icons.Default.FileOpen, contentDescription = null)
             Spacer(modifier = Modifier.size(8.dp))
             Text("Select Document File")
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = onLoadDemoDocxClick,
-            modifier = Modifier.fillMaxWidth(0.85f)
-        ) {
-            Text("Load Demo DOCX (with Table)")
         }
     }
 }

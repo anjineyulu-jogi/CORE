@@ -2,7 +2,7 @@ package com.core.app.ui.home
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +20,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -28,12 +27,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -44,17 +41,17 @@ import com.core.viewer.DocumentUiState
 
 /**
  * Clean, uncluttered Home Screen for CORE.
- * Features a prominent Open Document action, active reading session resume,
- * and built-in benchmark documents.
+ * Features a prominent Open Document action, recent document library navigation,
+ * and active reading session resume.
  */
 @Composable
 fun HomeScreen(
     uiState: DocumentUiState,
     onSelectDocumentClick: () -> Unit,
-    onLoadDemoDocxClick: () -> Unit,
-    onLoadDemoPdfClick: () -> Unit = {},
     onResumeReadingClick: () -> Unit,
     onOpenLibraryClick: () -> Unit = {},
+    onLoadDemoDocxClick: () -> Unit = {},
+    onLoadDemoPdfClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -202,88 +199,6 @@ fun HomeScreen(
             }
         }
 
-        // Benchmark Documents Section
-        Spacer(modifier = Modifier.height(28.dp))
-        Text(
-            text = "Benchmark Documents",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Clean Benchmark Card for DOCX
-        BenchmarkCard(
-            title = "OpenXML Word Benchmark (.docx)",
-            badge = "DOCX",
-            icon = Icons.Default.TableChart,
-            onLoadClick = onLoadDemoDocxClick
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // High-Precision Benchmark Card for PDF (Two-Column & Accounting Table)
-        BenchmarkCard(
-            title = "Academic & Financial Benchmark (.pdf)",
-            badge = "PDF",
-            icon = Icons.AutoMirrored.Filled.MenuBook,
-            onLoadClick = onLoadDemoPdfClick
-        )
-
         Spacer(modifier = Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun BenchmarkCard(
-    title: String,
-    badge: String,
-    icon: ImageVector,
-    onLoadClick: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                SuggestionChip(
-                    onClick = {},
-                    label = { Text(badge, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = onLoadClick,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Load Benchmark", fontWeight = FontWeight.SemiBold)
-            }
-        }
     }
 }

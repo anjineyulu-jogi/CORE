@@ -17,12 +17,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
+import com.core.app.crash.BugReportDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -91,9 +93,9 @@ fun AppNavigationShell(
     viewModel: DocumentViewerViewModel,
     historyRepository: DocumentHistoryRepository,
     onSelectDocumentClick: () -> Unit,
-    onLoadDemoDocxClick: () -> Unit,
-    onLoadDemoPdfClick: () -> Unit = {},
     onOpenLibraryRecord: (DocumentRecord) -> Unit,
+    onLoadDemoDocxClick: () -> Unit = {},
+    onLoadDemoPdfClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -104,6 +106,7 @@ fun AppNavigationShell(
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showBugReportDialog by remember { mutableStateOf(false) }
 
     var targetScrollNodeIndex by remember { mutableStateOf<Int?>(null) }
     var hapticsEnabled by remember { mutableStateOf(true) }
@@ -141,6 +144,11 @@ fun AppNavigationShell(
     // About Us Dialog
     if (showAboutDialog) {
         AboutUsDialog(onDismissRequest = { showAboutDialog = false })
+    }
+
+    // Bug Report & Feedback Dialog
+    if (showBugReportDialog) {
+        BugReportDialog(onDismissRequest = { showBugReportDialog = false })
     }
 
     ModalNavigationDrawer(
@@ -232,6 +240,18 @@ fun AppNavigationShell(
                     },
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
+
+                // Bug Report / Feedback in Navigation Drawer
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                    label = { Text("Report a Bug / Feedback") },
+                    selected = false,
+                    onClick = {
+                        coroutineScope.launch { drawerState.close() }
+                        showBugReportDialog = true
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
             }
         }
     ) {
@@ -316,7 +336,8 @@ fun AppNavigationShell(
                         ttsSpeed = ttsSpeed,
                         onTtsSpeedChange = { ttsSpeed = it },
                         ttsPitch = ttsPitch,
-                        onTtsPitchChange = { ttsPitch = it }
+                        onTtsPitchChange = { ttsPitch = it },
+                        onReportBugClick = { showBugReportDialog = true }
                     )
                 } else {
                     when (currentTab) {
@@ -324,14 +345,6 @@ fun AppNavigationShell(
                             HomeScreen(
                                 uiState = uiState,
                                 onSelectDocumentClick = onSelectDocumentClick,
-                                onLoadDemoDocxClick = {
-                                    onLoadDemoDocxClick()
-                                    currentTab = AppTab.READER
-                                },
-                                onLoadDemoPdfClick = {
-                                    onLoadDemoPdfClick()
-                                    currentTab = AppTab.READER
-                                },
                                 onResumeReadingClick = {
                                     currentTab = AppTab.READER
                                 },
@@ -351,15 +364,7 @@ fun AppNavigationShell(
                                 onDeleteRecord = { id ->
                                     coroutineScope.launch { historyRepository.removeRecord(id) }
                                 },
-                                onSelectDocumentClick = onSelectDocumentClick,
-                                onLoadDemoDocxClick = {
-                                    onLoadDemoDocxClick()
-                                    currentTab = AppTab.READER
-                                },
-                                onLoadDemoPdfClick = {
-                                    onLoadDemoPdfClick()
-                                    currentTab = AppTab.READER
-                                }
+                                onSelectDocumentClick = onSelectDocumentClick
                             )
                         }
 
@@ -367,7 +372,6 @@ fun AppNavigationShell(
                             DocumentViewerScreen(
                                 viewModel = viewModel,
                                 onSelectDocumentClick = onSelectDocumentClick,
-                                onLoadDemoDocxClick = onLoadDemoDocxClick,
                                 onNavigateUp = { currentTab = AppTab.HOME },
                                 scrollToIndex = targetScrollNodeIndex,
                                 onBookmarkAdded = { msg ->

@@ -60,7 +60,7 @@ fun LibraryScreen(
     onOpenRecord: (DocumentRecord) -> Unit,
     onDeleteRecord: (String) -> Unit,
     onSelectDocumentClick: () -> Unit,
-    onLoadDemoDocxClick: () -> Unit,
+    onLoadDemoDocxClick: () -> Unit = {},
     onLoadDemoPdfClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -135,9 +135,7 @@ fun LibraryScreen(
 
         if (records.isEmpty()) {
             EmptyLibraryState(
-                onSelectDocumentClick = onSelectDocumentClick,
-                onLoadDemoDocxClick = onLoadDemoDocxClick,
-                onLoadDemoPdfClick = onLoadDemoPdfClick
+                onSelectDocumentClick = onSelectDocumentClick
             )
         } else if (filteredRecords.isEmpty()) {
             Box(
@@ -275,9 +273,7 @@ private fun DocumentRecordCard(
 
 @Composable
 private fun EmptyLibraryState(
-    onSelectDocumentClick: () -> Unit,
-    onLoadDemoDocxClick: () -> Unit,
-    onLoadDemoPdfClick: () -> Unit = {}
+    onSelectDocumentClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -327,26 +323,6 @@ private fun EmptyLibraryState(
                 Icon(Icons.Default.FileOpen, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Browse & Open Document")
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onLoadDemoDocxClick,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(0.85f)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Load Demo DOCX")
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onLoadDemoPdfClick,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(0.85f)
-            ) {
-                Icon(Icons.Default.Description, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Load Demo PDF")
             }
         }
     }
