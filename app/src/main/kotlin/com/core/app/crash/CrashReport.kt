@@ -32,7 +32,8 @@ data class CrashReport(
     val threadName: String,
     val screenContext: String = "App",
     val isManualReport: Boolean = false,
-    val userNotes: String? = null
+    val userNotes: String? = null,
+    val userContact: String? = null
 ) {
     fun toJson(): JSONObject {
         return JSONObject().apply {
@@ -56,6 +57,7 @@ data class CrashReport(
             put("screenContext", screenContext)
             put("isManualReport", isManualReport)
             userNotes?.let { put("userNotes", it) }
+            userContact?.let { put("userContact", it) }
         }
     }
 
@@ -95,6 +97,7 @@ data class CrashReport(
         putString("screenContext", screenContext)
         putBoolean("isManualReport", isManualReport)
         userNotes?.let { putString("userNotes", it) }
+        userContact?.let { putString("userContact", it) }
 
         return JSONObject().put("fields", fields)
     }
@@ -121,7 +124,8 @@ data class CrashReport(
                 threadName = json.optString("threadName", "main"),
                 screenContext = json.optString("screenContext", "App"),
                 isManualReport = json.optBoolean("isManualReport", false),
-                userNotes = if (json.has("userNotes")) json.optString("userNotes") else null
+                userNotes = if (json.has("userNotes")) json.optString("userNotes") else null,
+                userContact = if (json.has("userContact")) json.optString("userContact") else null
             )
         }
     }

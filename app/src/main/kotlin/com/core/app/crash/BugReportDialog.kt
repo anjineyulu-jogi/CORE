@@ -44,6 +44,7 @@ fun BugReportDialog(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var bugDescription by remember { mutableStateOf("") }
+    var userContact by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -70,17 +71,36 @@ fun BugReportDialog(
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = bugDescription,
                     onValueChange = { bugDescription = it },
                     placeholder = { Text("e.g. When scrolling rapidly in document X, the page jumped...") },
+                    label = { Text("Issue Description *") },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(130.dp),
+                        .height(115.dp),
                     shape = RoundedCornerShape(10.dp),
-                    maxLines = 5,
+                    maxLines = 4,
                     enabled = !isSubmitting
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = userContact,
+                    onValueChange = { userContact = it },
+                    placeholder = { Text("e.g. yourname@example.com") },
+                    label = { Text("Your Email or Contact (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    enabled = !isSubmitting
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Direct Support: support@coreaccessible.org\nGitHub: github.com/core-accessible/core-reader",
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         },
@@ -93,6 +113,7 @@ fun BugReportDialog(
                         val report = FirebaseCrashReporter.createReport(
                             context = context,
                             userNotes = bugDescription.trim(),
+                            userContact = userContact.trim().ifEmpty { null },
                             screenContext = "UserBugReportModal",
                             isManualReport = true
                         )

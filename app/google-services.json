@@ -1,73 +1,26 @@
 {
   "project_info": {
-    "project_number": "641357146339",
-    "project_id": "auctiontracker-360-app-2026",
-    "storage_bucket": "auctiontracker-360-app-2026.firebasestorage.app"
+    "project_number": "615472965967",
+    "project_id": "core-reader-app-2026",
+    "storage_bucket": "core-reader-app-2026.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:641357146339:android:77cf1ff8ea9623147d7dd6",
-        "android_client_info": {
-          "package_name": "com.auctiontracker360.app"
-        }
-      },
-      "oauth_client": [
-        {
-          "client_id": "641357146339-hta547nc6eicfoin5m7khqa3e92gpa42.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.auctiontracker360.app",
-            "certificate_hash": "e3add812790218d3ecd0d1b24dc7429137e4156f"
-          }
-        },
-        {
-          "client_id": "641357146339-r2s19qvik1kobugmigg2ikbhdcd41qd6.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
-      "api_key": [
-        {
-          "current_key": "AIzaSyBvPYQM_626nMo-PI6AkpOEAFLAs96YGq8"
-        }
-      ],
-      "services": {
-        "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "641357146339-r2s19qvik1kobugmigg2ikbhdcd41qd6.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
-        }
-      }
-    },
-    {
-      "client_info": {
-        "mobilesdk_app_id": "1:641357146339:android:efd12edf953e306d7d7dd6",
+        "mobilesdk_app_id": "1:615472965967:android:09c7c5c0a804a04c423d3a",
         "android_client_info": {
           "package_name": "com.core.app"
         }
       },
-      "oauth_client": [
-        {
-          "client_id": "641357146339-r2s19qvik1kobugmigg2ikbhdcd41qd6.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
+      "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyBvPYQM_626nMo-PI6AkpOEAFLAs96YGq8"
+          "current_key": "AIzaSyBVDObjHLDD4CKImLDxddyn8rF4vJdz1aA"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "641357146339-r2s19qvik1kobugmigg2ikbhdcd41qd6.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
+          "other_platform_oauth_client": []
         }
       }
     }

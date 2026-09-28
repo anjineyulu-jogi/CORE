@@ -24,7 +24,7 @@ import java.net.URL
 object FirebaseCrashReporter {
 
     private const val TAG = "FirebaseCrashReporter"
-    private const val FIREBASE_PROJECT_ID = "auctiontracker-360-app-2026"
+    private const val FIREBASE_PROJECT_ID = "core-reader-app-2026"
     private const val CRASH_REPORTS_DIR = "crash_reports"
 
     private fun getCrashReportsDir(context: Context): File {
@@ -38,6 +38,7 @@ object FirebaseCrashReporter {
         context: Context,
         throwable: Throwable? = null,
         userNotes: String? = null,
+        userContact: String? = null,
         screenContext: String = "App",
         isManualReport: Boolean = false
     ): CrashReport {
@@ -89,7 +90,8 @@ object FirebaseCrashReporter {
             threadName = Thread.currentThread().name,
             screenContext = screenContext,
             isManualReport = isManualReport,
-            userNotes = userNotes
+            userNotes = userNotes,
+            userContact = userContact
         )
     }
 

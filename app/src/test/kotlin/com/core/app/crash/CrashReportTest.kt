@@ -78,7 +78,8 @@ class CrashReportTest {
             threadName = "RenderThread",
             screenContext = "Reader",
             isManualReport = true,
-            userNotes = "User found a bug"
+            userNotes = "User found a bug",
+            userContact = "tester@example.com"
         )
 
         val firestoreJson = report.toFirestoreJson()
@@ -88,6 +89,7 @@ class CrashReportTest {
         assertEquals("firestore-uuid-456", fields.getJSONObject("id").getString("stringValue"))
         assertEquals("NullPointerException", fields.getJSONObject("exceptionType").getString("stringValue"))
         assertEquals("User found a bug", fields.getJSONObject("userNotes").getString("stringValue"))
+        assertEquals("tester@example.com", fields.getJSONObject("userContact").getString("stringValue"))
         assertTrue(fields.getJSONObject("isLowMemory").getBoolean("booleanValue"))
         assertTrue(fields.getJSONObject("isManualReport").getBoolean("booleanValue"))
         assertEquals("Galaxy S24", fields.getJSONObject("deviceModel").getString("stringValue"))
