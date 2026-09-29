@@ -43,6 +43,11 @@ android {
         }
     }
 
+    val serviceKeyFile = file(
+        System.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+            ?: "${System.getProperty("user.home")}/.gemini/firebase-appdistro-key.json"
+    )
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -60,6 +65,9 @@ android {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
                 releaseNotes = "CORE Accessible Reader v1.0.0"
+                if (serviceKeyFile.exists()) {
+                    serviceCredentialsFile = serviceKeyFile.absolutePath
+                }
             }
         }
         debug {
@@ -67,6 +75,9 @@ android {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
                 releaseNotes = "CORE Debug build for accessibility testing"
+                if (serviceKeyFile.exists()) {
+                    serviceCredentialsFile = serviceKeyFile.absolutePath
+                }
             }
         }
     }
@@ -94,6 +105,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.play.app.update)
     implementation("com.google.firebase:firebase-appdistribution-api-ktx:16.0.0-beta14")
+    debugImplementation("com.google.firebase:firebase-appdistribution:16.0.0-beta14")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

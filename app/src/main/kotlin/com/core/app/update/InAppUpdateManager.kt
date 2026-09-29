@@ -137,6 +137,25 @@ class InAppUpdateManager(
         }
     }
 
+    fun onResume(activity: Activity) {
+        try {
+            appUpdateManager.appUpdateInfo.addOnSuccessListener { info ->
+                if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                    _status.value = UpdateStatus.ReadyToInstall
+                } else if (info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS) {
+                    appUpdateManager.startUpdateFlowForResult(
+                        info,
+                        activity,
+                        AppUpdateOptions.newBuilder(AppUpdateType.IMMEDIATE).build(),
+                        REQ_CODE_IN_APP_UPDATE
+                    )
+                }
+            }
+        } catch (_: Exception) {}
+
+        checkFirebaseAppDistributionUpdates()
+    }
+
     fun onDestroy() {
         try {
             appUpdateManager.unregisterListener(installStateListener)

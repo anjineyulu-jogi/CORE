@@ -365,6 +365,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        inAppUpdateManager.onResume(this)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         inAppUpdateManager.onDestroy()
