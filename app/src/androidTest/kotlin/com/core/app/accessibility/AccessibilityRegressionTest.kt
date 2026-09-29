@@ -251,4 +251,93 @@ class AccessibilityRegressionTest {
             .assertExists()
             .assertIsDisplayed()
     }
+
+    /**
+     * Requirement: YouTube-style TTS player bar must provide Previous Page, Next Page,
+     * Rewind, Fast-Forward, dynamic Play/Pause, Speed, and Stop controls.
+     */
+    @Test
+    fun ttsPlayerBarExposesCompleteYouTubeStyleControls() {
+        var isSpeaking by mutableStateOf(false)
+        var playPauseClicked = false
+        var prevPageClicked = false
+        var nextPageClicked = false
+        var rewindClicked = false
+        var fastForwardClicked = false
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                TtsBottomBar(
+                    ttsState = TtsUiState(
+                        isEnabled = true,
+                        isSpeaking = isSpeaking,
+                        rate = 1.0f
+                    ),
+                    currentPage = 2,
+                    totalPages = 5,
+                    seekStep = 3,
+                    onPlayPauseClick = {
+                        playPauseClicked = true
+                        isSpeaking = !isSpeaking
+                    },
+                    onStopClick = {},
+                    onNextPageClick = { nextPageClicked = true },
+                    onPrevPageClick = { prevPageClicked = true },
+                    onRewindClick = { rewindClicked = true },
+                    onFastForwardClick = { fastForwardClicked = true }
+                )
+            }
+        }
+
+        // Verify all player control elements exist and are displayed
+        composeTestRule.onNodeWithTag("tts_prev_page").assertExists().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tts_rewind").assertExists().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tts_play_pause").assertExists().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tts_fast_forward").assertExists().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tts_next_page").assertExists().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tts_stop").assertExists().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tts_speed").assertExists().assertIsDisplayed()
+
+        // Test interaction
+        composeTestRule.onNodeWithTag("tts_play_pause").performClick()
+        assert(playPauseClicked)
+
+        composeTestRule.onNodeWithTag("tts_next_page").performClick()
+        assert(nextPageClicked)
+
+        composeTestRule.onNodeWithTag("tts_prev_page").performClick()
+        assert(prevPageClicked)
+
+        composeTestRule.onNodeWithTag("tts_rewind").performClick()
+        assert(rewindClicked)
+
+        composeTestRule.onNodeWithTag("tts_fast_forward").performClick()
+        assert(fastForwardClicked)
+    }
+
+    /**
+     * Requirement: Bug Report Dialog must clearly display official support contact email
+     * hello@cocalit.in and MUST NOT contain outdated external GitHub URLs.
+     */
+    @Test
+    fun bugReportDialogDisplaysSupportContactWithoutGithubUrl() {
+        composeTestRule.setContent {
+            MaterialTheme {
+                com.core.app.crash.BugReportDialog(
+                    onDismissRequest = {}
+                )
+            }
+        }
+
+        // Verify hello@cocalit.in is prominently visible
+        composeTestRule
+            .onNodeWithText("hello@cocalit.in", substring = true)
+            .assertExists()
+            .assertIsDisplayed()
+
+        // Verify no external GitHub repository URLs exist
+        composeTestRule
+            .onNodeWithText("github.com", substring = true)
+            .assertDoesNotExist()
+    }
 }

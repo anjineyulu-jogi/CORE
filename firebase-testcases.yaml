@@ -1,0 +1,112 @@
+# Firebase App Distribution - Automated App Testing Agent Test Cases
+# Project: core-reader-app-2026
+# App ID: 1:615472965967:android:09c7c5c0a804a04c423d3a
+# Package: com.core.app
+
+version: "1.0"
+appName: "CORE Accessible Document Reader"
+packageName: "com.core.app"
+
+testCases:
+  - id: "TC01_AppLaunchAndConsent"
+    title: "App Launch and Home Dashboard Accessibility"
+    goal: "Verify that CORE launches cleanly without crashing, displays the top bar branding, and renders the primary accessibility dashboard."
+    preconditions:
+      - "App is installed on Android device or emulator (API 26+)."
+      - "TalkBack or screen reader can be active or inactive."
+    steps:
+      - "Launch com.core.app via MainActivity."
+      - "If the in-app update or testing features prompt appears ('Enable testing features'), tap 'ENABLE' or 'NOT NOW'."
+      - "Verify the top app bar displays the title 'CORE' and the navigation drawer menu button."
+      - "Verify the 'Open Document (.docx, .pdf)' primary action card is displayed."
+      - "Verify the 'Recent Documents Library' action card is displayed."
+      - "Verify the bottom navigation bar has items: Home, Library, Reader, Bookmarks."
+    expectedResult: "App reaches steady Home state; all elements have accessible labels and touch targets."
+
+  - id: "TC02_RecentDocumentsLibrary"
+    title: "Document Library Navigation & Opening Recent File"
+    goal: "Navigate to the Recent Documents Library and verify document history listing and opening."
+    preconditions:
+      - "App is on Home screen."
+    steps:
+      - "Tap on 'Recent Documents Library' from the Home dashboard or bottom navigation."
+      - "Verify the Library screen is displayed with title 'Recent Documents'."
+      - "If documents exist, verify document items show title, format badge (PDF/DOCX), and last opened date."
+      - "Tap on a document item to open it in Document Viewer."
+    expectedResult: "Document Viewer loads the selected document, rendering content hierarchy without errors."
+
+  - id: "TC03_DocumentViewerDynamicScrolling"
+    title: "Document Viewer Dynamic Scrolling and Page Navigation"
+    goal: "Verify document content scrolls continuously, page indicators update dynamically, and content at the bottom is completely visible."
+    preconditions:
+      - "A document (PDF or DOCX) is open in Document Viewer."
+    steps:
+      - "Observe initial reading view showing Document Title, Headings, and Paragraphs."
+      - "Swipe/scroll vertically downward through multiple sections."
+      - "Verify the dynamic page indicator ('Page X of Y') updates as new sections come into viewport."
+      - "Scroll all the way to the bottom-most section of the document."
+      - "Verify the bottom-most paragraph is completely readable and not hidden beneath the floating navigation bar."
+    expectedResult: "Scrolling is smooth, headings are indexed, and no content is obscured or truncated."
+
+  - id: "TC04_YouTubeStyleTtsPlayerControls"
+    title: "Text-to-Speech Playback and YouTube-Style Player Bar"
+    goal: "Activate TTS mode and verify play/pause, rewind, fast-forward, previous page, and next page controls."
+    preconditions:
+      - "A document is open in Document Viewer."
+    steps:
+      - "Tap the TTS / Speaker toggle button in the top action bar or bottom navigation."
+      - "Verify the YouTube-style TTS player bar expands at the bottom of the screen."
+      - "Verify the dynamic Play/Pause button indicates playback status."
+      - "Tap 'Play' and verify speech synthesis starts and active sentence/paragraph is highlighted."
+      - "Tap 'Fast-Forward' and verify speech cursor jumps forward by configured sections."
+      - "Tap 'Rewind' and verify speech cursor jumps backward by configured sections."
+      - "Tap 'Next Page' and verify document jumps to next page."
+      - "Tap 'Previous Page' and verify document jumps to previous page."
+      - "Tap 'Speed' pill and cycle playback speed (0.75x, 1.0x, 1.25x, 1.5x, 2.0x)."
+      - "Tap 'Stop' to end speech synthesis."
+    expectedResult: "TTS player bar responds immediately with appropriate TalkBack announcements and state transitions."
+
+  - id: "TC05_SettingsCustomizationAndVoicePreview"
+    title: "Settings Preferences, Voice Selection, and Voice Testing"
+    goal: "Configure TTS voice selection from phone engine, preview selected voice, and adjust player jump step."
+    preconditions:
+      - "App is open."
+    steps:
+      - "Open the navigation drawer from the top bar icon."
+      - "Tap 'Settings' to open the Settings screen."
+      - "Scroll down to 'Player Controls Customization' card."
+      - "Select a seek jump step (1, 2, 3, or 5 sections)."
+      - "Tap the 'English Voice Selection' dropdown."
+      - "Select an available English voice (e.g. en-us or en-gb)."
+      - "Tap 'Test Selected Voice' button."
+      - "Verify audible speech sample plays using the chosen voice."
+      - "Verify the Copyright footer displays 'CORE, a subsidiary of COCALIT & Company'."
+    expectedResult: "Preferences are stored in DataStore and applied immediately across the reader and TTS engine."
+
+  - id: "TC06_BugReportingAndSupportContact"
+    title: "Bug & Crash Report Dialog and Support Verification"
+    goal: "Verify the bug reporting modal correctly displays official support contact information and telemetry actions."
+    preconditions:
+      - "App is open on Home or Settings screen."
+    steps:
+      - "Open the navigation drawer."
+      - "Tap 'Report an Issue / Bug'."
+      - "Verify the Bug Report dialog opens with clean accessibility focus."
+      - "Verify the contact email 'hello@cocalit.in' is clearly displayed."
+      - "Verify that no external GitHub repository URLs are shown."
+      - "Enter optional reproduction steps in the text field."
+      - "Tap 'Send Report' or 'Cancel'."
+    expectedResult: "Dialog communicates support channels clearly and handles submission/dismissal without crash."
+
+  - id: "TC07_InAppUpdatesAndAppDistributionCheck"
+    title: "In-App Updates and Firebase App Distribution Validation"
+    goal: "Verify the application update check runs smoothly through Google Play Core and Firebase App Distribution."
+    preconditions:
+      - "App is open in Settings screen."
+    steps:
+      - "Navigate to 'Application Updates' section in Settings."
+      - "Verify current version name (v1.0.0) is displayed."
+      - "Tap 'Check for Updates' button."
+      - "Verify progress indicator spins while checking update availability."
+      - "Verify status displays 'You are using the latest version' or prompts for update download if a newer build exists on Firebase App Distribution."
+    expectedResult: "Update check completes asynchronously without hanging or throwing exceptions."
