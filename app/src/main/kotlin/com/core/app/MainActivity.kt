@@ -11,15 +11,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
+import com.core.app.data.BookmarkRepository
 import com.core.app.data.DocumentHistoryRepository
 import com.core.app.data.DocumentRecord
+import com.core.app.data.UserPreferencesRepository
 import com.core.app.ui.navigation.AppNavigationShell
 import com.core.app.ui.theme.CORETheme
 import com.core.model.DocumentMeta
 import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
 import com.core.parser.pdf.PdfDocumentParser
+import com.core.app.update.InAppUpdateManager
 import com.core.viewer.DocumentViewerViewModel
+import com.core.viewer.tts.AndroidTtsController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,7 +33,7 @@ import java.io.IOException
 
 /**
  * Main Activity orchestrating the CORE engine.
- * Assembles parser engines into the registry and wires the document picker.
+ * Assembles parser engines into the registry, initializes TTS and persistence, and wires the document picker.
  */
 class MainActivity : ComponentActivity() {
 
@@ -46,6 +50,22 @@ class MainActivity : ComponentActivity() {
         DocumentHistoryRepository(applicationContext)
     }
 
+    private val bookmarkRepository by lazy {
+        BookmarkRepository(applicationContext)
+    }
+
+    private val preferencesRepository by lazy {
+        UserPreferencesRepository(applicationContext)
+    }
+
+    private val ttsController by lazy {
+        AndroidTtsController(applicationContext, lifecycleScope)
+    }
+
+    private val inAppUpdateManager by lazy {
+        InAppUpdateManager(applicationContext)
+    }
+
     private val viewModel: DocumentViewerViewModel by viewModels {
         DocumentViewerViewModel.Factory(parserRegistry)
     }
@@ -53,6 +73,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        viewModel.attachTtsController(ttsController)
+        inAppUpdateManager.checkForUpdates()
 
         // Handle document if opened via external intent (e.g. file manager)
         intent?.data?.let { uri ->
@@ -76,6 +99,9 @@ class MainActivity : ComponentActivity() {
                 AppNavigationShell(
                     viewModel = viewModel,
                     historyRepository = historyRepository,
+                    preferencesRepository = preferencesRepository,
+                    bookmarkRepository = bookmarkRepository,
+                    inAppUpdateManager = inAppUpdateManager,
                     onSelectDocumentClick = {
                         documentPickerLauncher.launch(
                             arrayOf(
@@ -337,5 +363,10 @@ class MainActivity : ComponentActivity() {
             name.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
             else -> "application/octet-stream"
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        inAppUpdateManager.onDestroy()
     }
 }

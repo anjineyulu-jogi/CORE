@@ -1,0 +1,393 @@
+package com.core.viewer.tts
+
+import android.content.Context
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import com.core.model.DocumentNode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * Data class describing an available TTS voice on the device.
+ */
+data class TtsVoiceInfo(
+    val name: String,
+    val locale: String,
+    val displayName: String
+)
+
+/**
+ * UI State for the TextToSpeech engine and Reader controls.
+ */
+data class TtsUiState(
+    val isAvailable: Boolean = true,
+    val isEnabled: Boolean = false,
+    val isSpeaking: Boolean = false,
+    val isPaused: Boolean = false,
+    val currentReadingIndex: Int = -1,
+    val rate: Float = 1.0f,
+    val pitch: Float = 1.0f,
+    val selectedVoiceName: String = "",
+    val availableVoices: List<TtsVoiceInfo> = emptyList(),
+    val errorMessage: String? = null
+)
+
+/**
+ * Contract for Reader Text-To-Speech engine.
+ */
+interface TtsController {
+    val state: StateFlow<TtsUiState>
+
+    fun setEnabled(enabled: Boolean)
+    fun play(nodes: List<DocumentNode>, startIndex: Int = 0)
+    fun pause()
+    fun resume()
+    fun stop()
+    fun nextUnit()
+    fun previousUnit()
+    fun rewind(step: Int = 1)
+    fun fastForward(step: Int = 1)
+    fun setRate(rate: Float)
+    fun setPitch(pitch: Float)
+    fun setVoice(voiceName: String)
+    fun speakSample(sampleText: String = "This is a test of the selected English voice.")
+    fun release()
+}
+
+/**
+ * Production implementation of [TtsController] wrapping [TextToSpeech].
+ * Fully lifecycle-safe, handles speech advancement across [DocumentNode] units,
+ * and adheres to TalkBack coexistence policies (opt-in, immediate silence on leave/disable).
+ */
+class AndroidTtsController(
+    context: Context,
+    private val scope: CoroutineScope
+) : TtsController, TextToSpeech.OnInitListener {
+
+    companion object {
+        private const val TAG = "AndroidTtsController"
+        private const val UTTERANCE_PREFIX = "core_speech_unit_"
+    }
+
+    private val appContext = context.applicationContext
+    private var textToSpeech: TextToSpeech? = null
+    private var isInitialized = false
+
+    private val _state = MutableStateFlow(TtsUiState())
+    override val state: StateFlow<TtsUiState> = _state.asStateFlow()
+
+    private var currentNodes: List<DocumentNode> = emptyList()
+    private val readableUnits = mutableListOf<Pair<Int, String>>() // (nodeIndex, textToSpeak)
+    private var activeUnitIndex: Int = -1
+
+    init {
+        try {
+            textToSpeech = TextToSpeech(appContext, this)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to instantiate TextToSpeech", e)
+            _state.value = _state.value.copy(
+                isAvailable = false,
+                errorMessage = "Text-to-Speech service unavailable on this device."
+            )
+        }
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val tts = textToSpeech
+            if (tts == null) {
+                _state.value = _state.value.copy(isAvailable = false)
+                return
+            }
+
+            val langResult = tts.setLanguage(Locale.getDefault())
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                Log.w(TAG, "Default language not supported by TTS. Attempting Locale.US fallback.")
+                val usResult = tts.setLanguage(Locale.US)
+                if (usResult == TextToSpeech.LANG_MISSING_DATA || usResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    _state.value = _state.value.copy(
+                        isAvailable = false,
+                        errorMessage = "TTS speech data missing. Please install voice data in device Settings."
+                    )
+                    return
+                }
+            }
+
+            tts.setSpeechRate(_state.value.rate)
+            tts.setPitch(_state.value.pitch)
+
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    scope.launch(Dispatchers.Main) {
+                        _state.value = _state.value.copy(
+                            isSpeaking = true,
+                            isPaused = false,
+                            currentReadingIndex = activeUnitIndex
+                        )
+                    }
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    scope.launch(Dispatchers.Main) {
+                        // Advance to the next readable unit
+                        advanceToNextUnit(autoPlay = true)
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    scope.launch(Dispatchers.Main) {
+                        _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                    }
+                }
+
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    Log.w(TAG, "TTS utterance error: $errorCode for $utteranceId")
+                    scope.launch(Dispatchers.Main) {
+                        _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                    }
+                }
+            })
+
+            // Query available English voices from the phone
+            val englishVoices = try {
+                tts.voices?.filter { voice ->
+                    voice.locale?.language?.equals("en", ignoreCase = true) == true
+                }?.map { voice ->
+                    val country = voice.locale?.displayCountry.takeIf { !it.isNullOrBlank() } ?: "English"
+                    val variant = voice.name.substringAfterLast("-", voice.name)
+                    TtsVoiceInfo(
+                        name = voice.name,
+                        locale = voice.locale.toLanguageTag(),
+                        displayName = "$country ($variant)"
+                    )
+                }?.sortedBy { it.displayName } ?: emptyList()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to load voices from engine", e)
+                emptyList()
+            }
+
+            isInitialized = true
+            _state.value = _state.value.copy(
+                isAvailable = true,
+                availableVoices = englishVoices
+            )
+            Log.i(TAG, "TextToSpeech engine initialized successfully with ${englishVoices.size} English voices.")
+        } else {
+            Log.e(TAG, "TextToSpeech initialization failed with status: $status")
+            _state.value = _state.value.copy(
+                isAvailable = false,
+                errorMessage = "TextToSpeech engine failed to initialize."
+            )
+        }
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        if (!enabled) {
+            stop()
+        }
+        _state.value = _state.value.copy(isEnabled = enabled)
+    }
+
+    override fun play(nodes: List<DocumentNode>, startIndex: Int) {
+        if (!_state.value.isAvailable) return
+        currentNodes = nodes
+        buildReadableUnits(nodes)
+
+        if (readableUnits.isEmpty()) {
+            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+            return
+        }
+
+        // Determine starting unit index based on node startIndex
+        val targetIndex = readableUnits.indexOfFirst { it.first >= startIndex }.let {
+            if (it != -1) it else 0
+        }
+
+        activeUnitIndex = targetIndex
+        speakCurrentUnit()
+    }
+
+    override fun pause() {
+        if (_state.value.isSpeaking) {
+            textToSpeech?.stop()
+            _state.value = _state.value.copy(isSpeaking = false, isPaused = true)
+        }
+    }
+
+    override fun resume() {
+        if (_state.value.isPaused && activeUnitIndex in readableUnits.indices) {
+            speakCurrentUnit()
+        } else if (readableUnits.isNotEmpty()) {
+            activeUnitIndex = 0
+            speakCurrentUnit()
+        }
+    }
+
+    override fun stop() {
+        try {
+            textToSpeech?.stop()
+        } catch (_: Exception) {}
+        _state.value = _state.value.copy(
+            isSpeaking = false,
+            isPaused = false,
+            currentReadingIndex = -1
+        )
+    }
+
+    override fun nextUnit() {
+        advanceToNextUnit(autoPlay = true)
+    }
+
+    override fun previousUnit() {
+        if (readableUnits.isEmpty()) return
+        textToSpeech?.stop()
+        activeUnitIndex = (activeUnitIndex - 1).coerceAtLeast(0)
+        speakCurrentUnit()
+    }
+
+    override fun rewind(step: Int) {
+        if (readableUnits.isEmpty()) return
+        textToSpeech?.stop()
+        activeUnitIndex = (activeUnitIndex - step.coerceAtLeast(1)).coerceAtLeast(0)
+        speakCurrentUnit()
+    }
+
+    override fun fastForward(step: Int) {
+        if (readableUnits.isEmpty()) return
+        textToSpeech?.stop()
+        activeUnitIndex = (activeUnitIndex + step.coerceAtLeast(1)).coerceAtMost(readableUnits.size - 1)
+        speakCurrentUnit()
+    }
+
+    override fun setVoice(voiceName: String) {
+        _state.value = _state.value.copy(selectedVoiceName = voiceName)
+        if (isInitialized && voiceName.isNotBlank()) {
+            try {
+                val voice = textToSpeech?.voices?.firstOrNull { it.name == voiceName }
+                if (voice != null) {
+                    textToSpeech?.voice = voice
+                    Log.i(TAG, "TTS voice set to: ${voice.name}")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to set TTS voice: $voiceName", e)
+            }
+        }
+    }
+
+    override fun speakSample(sampleText: String) {
+        if (!isInitialized) return
+        val params = Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+        }
+        textToSpeech?.speak(sampleText, TextToSpeech.QUEUE_FLUSH, params, "sample_preview")
+    }
+
+    override fun setRate(rate: Float) {
+        val safeRate = rate.coerceIn(0.75f, 2.0f)
+        _state.value = _state.value.copy(rate = safeRate)
+        if (isInitialized) {
+            textToSpeech?.setSpeechRate(safeRate)
+        }
+    }
+
+    override fun setPitch(pitch: Float) {
+        val safePitch = pitch.coerceIn(0.8f, 1.5f)
+        _state.value = _state.value.copy(pitch = safePitch)
+        if (isInitialized) {
+            textToSpeech?.setPitch(safePitch)
+        }
+    }
+
+    override fun release() {
+        stop()
+        try {
+            textToSpeech?.shutdown()
+        } catch (_: Exception) {}
+        textToSpeech = null
+        isInitialized = false
+    }
+
+    private fun speakCurrentUnit() {
+        if (!isInitialized || activeUnitIndex !in readableUnits.indices) {
+            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+            return
+        }
+
+        val (nodeIdx, text) = readableUnits[activeUnitIndex]
+        val utteranceId = "$UTTERANCE_PREFIX${activeUnitIndex}_$nodeIdx"
+
+        val params = Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+        }
+
+        val result = textToSpeech?.speak(
+            text,
+            TextToSpeech.QUEUE_FLUSH,
+            params,
+            utteranceId
+        )
+
+        if (result == TextToSpeech.SUCCESS) {
+            _state.value = _state.value.copy(
+                isSpeaking = true,
+                isPaused = false,
+                currentReadingIndex = nodeIdx
+            )
+        } else {
+            Log.w(TAG, "speak() call returned error code: $result")
+            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+        }
+    }
+
+    private fun advanceToNextUnit(autoPlay: Boolean) {
+        if (readableUnits.isEmpty()) return
+        textToSpeech?.stop()
+
+        if (activeUnitIndex < readableUnits.size - 1) {
+            activeUnitIndex++
+            if (autoPlay) {
+                speakCurrentUnit()
+            } else {
+                _state.value = _state.value.copy(
+                    isSpeaking = false,
+                    isPaused = true,
+                    currentReadingIndex = readableUnits[activeUnitIndex].first
+                )
+            }
+        } else {
+            // Reached end of document
+            _state.value = _state.value.copy(
+                isSpeaking = false,
+                isPaused = false,
+                currentReadingIndex = -1
+            )
+        }
+    }
+
+    private fun buildReadableUnits(nodes: List<DocumentNode>) {
+        readableUnits.clear()
+        nodes.forEachIndexed { index, node ->
+            val speechText = when (node) {
+                is DocumentNode.Heading -> "Heading level ${node.level}. ${node.text}"
+                is DocumentNode.Paragraph -> node.text.takeIf { it.isNotBlank() }
+                is DocumentNode.ListItem -> "Item ${node.itemIndex}. ${node.text}"
+                is DocumentNode.Link -> "Link: ${node.text}"
+                is DocumentNode.Image -> "Image: ${node.contentDescription}"
+                is DocumentNode.Table -> "Table with ${node.rows.size} rows and ${node.rows.firstOrNull()?.cells?.size ?: 0} columns."
+                is DocumentNode.PageBreak -> null // Skip page break sound cues in audio flow
+            }
+
+            if (!speechText.isNullOrBlank()) {
+                readableUnits.add(Pair(index, speechText))
+            }
+        }
+    }
+}

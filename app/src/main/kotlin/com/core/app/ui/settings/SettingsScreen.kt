@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -18,20 +19,39 @@ import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DividerDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -39,11 +59,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.core.app.update.UpdateStatus
+import com.core.viewer.tts.TtsVoiceInfo
 import kotlin.math.roundToInt
 
 /**
  * Settings Screen for CORE Accessibility, TTS, and Engine Information.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     fontScale: Float,
@@ -54,6 +77,16 @@ fun SettingsScreen(
     onTtsSpeedChange: (Float) -> Unit,
     ttsPitch: Float,
     onTtsPitchChange: (Float) -> Unit,
+    selectedVoiceName: String = "",
+    availableVoices: List<TtsVoiceInfo> = emptyList(),
+    onVoiceChange: (String) -> Unit = {},
+    onTestVoiceClick: () -> Unit = {},
+    seekStep: Int = 1,
+    onSeekStepChange: (Int) -> Unit = {},
+    updateStatus: UpdateStatus = UpdateStatus.Idle,
+    onCheckForUpdates: () -> Unit = {},
+    onStartUpdate: () -> Unit = {},
+    onCompleteUpdate: () -> Unit = {},
     onReportBugClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -215,6 +248,136 @@ fun SettingsScreen(
                     steps = 7,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Controls the speech rate and voice pitch for in-reader Text-To-Speech. Automatically saved and applied during document playback.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Voice Selector Combo Box
+                var voiceMenuExpanded by remember { mutableStateOf(false) }
+                val selectedVoice = availableVoices.find { it.name == selectedVoiceName } ?: availableVoices.firstOrNull()
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("English Voice Selection", fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+
+                ExposedDropdownMenuBox(
+                    expanded = voiceMenuExpanded,
+                    onExpandedChange = { voiceMenuExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = selectedVoice?.displayName ?: if (availableVoices.isEmpty()) "Default System Voice" else "Select Voice",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("TTS Voice Engine") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
+                        modifier = Modifier
+                            .menuAnchor()
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = voiceMenuExpanded,
+                        onDismissRequest = { voiceMenuExpanded = false }
+                    ) {
+                        if (availableVoices.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Default System Voice") },
+                                onClick = {
+                                    onVoiceChange("")
+                                    voiceMenuExpanded = false
+                                }
+                            )
+                        } else {
+                            availableVoices.forEach { voice ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(voice.displayName, fontWeight = FontWeight.Medium)
+                                            Text(voice.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    },
+                                    onClick = {
+                                        onVoiceChange(voice.name)
+                                        voiceMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onTestVoiceClick,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Test Selected Voice")
+                }
+            }
+        }
+
+        // Section: In-Reader Player Controls Customization
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = "Player Controls Customization",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.FastForward, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Rewind & Fast-Forward Jump Step", fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Configure how many paragraphs or text sections to jump when pressing the Rewind or Fast-Forward buttons in the document reader.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    listOf(1, 2, 3, 5).forEach { stepOption ->
+                        FilterChip(
+                            selected = seekStep == stepOption,
+                            onClick = { onSeekStepChange(stepOption) },
+                            label = { Text(if (stepOption == 1) "1 Section" else "$stepOption Sections") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        )
+                    }
+                }
             }
         }
 
@@ -293,6 +456,136 @@ fun SettingsScreen(
             }
         }
 
+        // Section: In-App Updates
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = "Application Updates",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Seamless In-App Updates", fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Updates are delivered directly within the application without requiring you to manually re-download or reinstall APK files.",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                when (updateStatus) {
+                    is UpdateStatus.Checking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Checking for updates...", fontSize = 13.sp)
+                        }
+                    }
+                    is UpdateStatus.Available -> {
+                        Column {
+                            Text(
+                                text = "A new version of CORE is available (v${updateStatus.availableVersionCode}).",
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = onStartUpdate,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Download & Install Update Now")
+                            }
+                        }
+                    }
+                    is UpdateStatus.Downloading -> {
+                        Column {
+                            Text("Downloading update: ${updateStatus.progressPercent}%", fontSize = 13.sp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { updateStatus.progressPercent / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    is UpdateStatus.ReadyToInstall -> {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Update ready to install!", fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = onCompleteUpdate,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Restart to Complete Update")
+                            }
+                        }
+                    }
+                    is UpdateStatus.UpToDate -> {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("CORE is up to date (Version 1.0.0)", fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Check for Updates")
+                            }
+                        }
+                    }
+                    is UpdateStatus.Error -> {
+                        Column {
+                            Text(updateStatus.message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Retry Check for Updates")
+                            }
+                        }
+                    }
+                    UpdateStatus.Idle -> {
+                        OutlinedButton(
+                            onClick = onCheckForUpdates,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Check for Updates")
+                        }
+                    }
+                }
+            }
+        }
+
         // Section: About & Proprietary License
         Spacer(modifier = Modifier.height(20.dp))
         Text(
@@ -317,19 +610,10 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Copyright (c) 2026 Contextual Object Render Engine (CORE). All Rights Reserved.\n\nPROPRIETARY AND CONFIDENTIAL: This software and associated architecture is the sole proprietary property of CORE. Unauthorized copying, reverse engineering, or public distribution is strictly prohibited.",
+                    text = "Copyright (c) 2026 CORE, a subsidiary of COCALIT & Company. All Rights Reserved.\n\nPROPRIETARY AND CONFIDENTIAL: This software and associated architecture is the sole proprietary property of CORE. Unauthorized copying, reverse engineering, or public distribution is strictly prohibited.",
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Engineered with native Kotlin and Jetpack Compose for Android accessibility.",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }

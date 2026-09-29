@@ -56,12 +56,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import android.app.Activity
+import androidx.compose.ui.platform.LocalContext
+import com.core.app.update.InAppUpdateManager
+import com.core.app.update.UpdateStatus
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.core.app.data.BookmarkRepository
 import com.core.app.data.DocumentHistoryRepository
 import com.core.app.data.DocumentRecord
+import com.core.app.data.UserPreferences
+import com.core.app.data.UserPreferencesRepository
 import com.core.app.ui.about.AboutUsDialog
 import com.core.app.ui.bookmarks.BookmarksScreen
 import com.core.app.ui.home.HomeScreen
@@ -92,16 +99,23 @@ enum class AppTab(val title: String, val icon: ImageVector) {
 fun AppNavigationShell(
     viewModel: DocumentViewerViewModel,
     historyRepository: DocumentHistoryRepository,
+    preferencesRepository: UserPreferencesRepository,
+    bookmarkRepository: BookmarkRepository,
     onSelectDocumentClick: () -> Unit,
     onOpenLibraryRecord: (DocumentRecord) -> Unit,
     onLoadDemoDocxClick: () -> Unit = {},
     onLoadDemoPdfClick: () -> Unit = {},
+    inAppUpdateManager: InAppUpdateManager? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
-    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val ttsUiState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val userPrefs by preferencesRepository.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
+    val bookmarks by bookmarkRepository.bookmarks.collectAsStateWithLifecycle()
     val libraryRecords by historyRepository.records.collectAsStateWithLifecycle()
+    val updateStatus by (inAppUpdateManager?.status?.collectAsStateWithLifecycle(initialValue = UpdateStatus.Idle))
+        ?: remember { mutableStateOf(UpdateStatus.Idle) }
+    val context = LocalContext.current
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
@@ -109,13 +123,33 @@ fun AppNavigationShell(
     var showBugReportDialog by remember { mutableStateOf(false) }
 
     var targetScrollNodeIndex by remember { mutableStateOf<Int?>(null) }
-    var hapticsEnabled by remember { mutableStateOf(true) }
-    var ttsSpeed by remember { mutableFloatStateOf(1.0f) }
-    var ttsPitch by remember { mutableFloatStateOf(1.0f) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Sync persisted preferences to DocumentViewerViewModel and engine
+    LaunchedEffect(userPrefs) {
+        viewModel.updateFontScale(userPrefs.fontScale)
+        viewModel.updateTtsRate(userPrefs.ttsRate)
+        viewModel.updateTtsPitch(userPrefs.ttsPitch)
+        viewModel.toggleTts(userPrefs.ttsEnabled)
+        if (userPrefs.ttsVoiceName.isNotBlank()) {
+            viewModel.setTtsVoice(userPrefs.ttsVoiceName)
+        }
+    }
+
+    // Sync persisted bookmarks to DocumentViewerViewModel
+    LaunchedEffect(bookmarks) {
+        viewModel.setBookmarks(bookmarks)
+    }
+
+    // Stop TTS when navigating away from the reader tab
+    LaunchedEffect(currentTab) {
+        if (currentTab != AppTab.READER) {
+            viewModel.stopTts()
+        }
+    }
 
     // Automatically switch to Reader when a document starts loading or is loaded
     LaunchedEffect(uiState) {
@@ -329,14 +363,42 @@ fun AppNavigationShell(
             ) {
                 if (showSettings) {
                     SettingsScreen(
-                        fontScale = fontScale,
-                        onFontScaleChange = { viewModel.updateFontScale(it) },
-                        hapticsEnabled = hapticsEnabled,
-                        onHapticsToggle = { hapticsEnabled = it },
-                        ttsSpeed = ttsSpeed,
-                        onTtsSpeedChange = { ttsSpeed = it },
-                        ttsPitch = ttsPitch,
-                        onTtsPitchChange = { ttsPitch = it },
+                        fontScale = userPrefs.fontScale,
+                        onFontScaleChange = {
+                            viewModel.updateFontScale(it)
+                            coroutineScope.launch { preferencesRepository.setFontScale(it) }
+                        },
+                        hapticsEnabled = userPrefs.hapticsEnabled,
+                        onHapticsToggle = {
+                            coroutineScope.launch { preferencesRepository.setHapticsEnabled(it) }
+                        },
+                        ttsSpeed = userPrefs.ttsRate,
+                        onTtsSpeedChange = {
+                            viewModel.updateTtsRate(it)
+                            coroutineScope.launch { preferencesRepository.setTtsRate(it) }
+                        },
+                        ttsPitch = userPrefs.ttsPitch,
+                        onTtsPitchChange = {
+                            viewModel.updateTtsPitch(it)
+                            coroutineScope.launch { preferencesRepository.setTtsPitch(it) }
+                        },
+                        selectedVoiceName = userPrefs.ttsVoiceName,
+                        availableVoices = ttsUiState.availableVoices,
+                        onVoiceChange = { voiceName ->
+                            viewModel.setTtsVoice(voiceName)
+                            coroutineScope.launch { preferencesRepository.setTtsVoiceName(voiceName) }
+                        },
+                        onTestVoiceClick = {
+                            viewModel.speakTtsSample("This is a preview of the selected voice for CORE document reader.")
+                        },
+                        seekStep = userPrefs.ttsSeekStep,
+                        onSeekStepChange = { step ->
+                            coroutineScope.launch { preferencesRepository.setTtsSeekStep(step) }
+                        },
+                        updateStatus = updateStatus,
+                        onCheckForUpdates = { inAppUpdateManager?.checkForUpdates() },
+                        onStartUpdate = { (context as? Activity)?.let { inAppUpdateManager?.startUpdate(it) } },
+                        onCompleteUpdate = { inAppUpdateManager?.completeUpdate() },
                         onReportBugClick = { showBugReportDialog = true }
                     )
                 } else {
@@ -371,12 +433,25 @@ fun AppNavigationShell(
                         AppTab.READER -> {
                             DocumentViewerScreen(
                                 viewModel = viewModel,
+                                seekStep = userPrefs.ttsSeekStep,
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onNavigateUp = { currentTab = AppTab.HOME },
                                 scrollToIndex = targetScrollNodeIndex,
                                 onBookmarkAdded = { msg ->
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                                onSaveBookmark = { nodeIndex, snippet ->
+                                    val docName = (uiState as? DocumentUiState.Success)?.meta?.name ?: "Document"
+                                    val docId = (uiState as? DocumentUiState.Success)?.meta?.name ?: "doc"
+                                    coroutineScope.launch {
+                                        bookmarkRepository.addBookmark(
+                                            documentId = docId,
+                                            documentName = docName,
+                                            nodeIndex = nodeIndex,
+                                            snippet = snippet
+                                        )
                                     }
                                 }
                             )
@@ -390,7 +465,9 @@ fun AppNavigationShell(
                                     currentTab = AppTab.READER
                                 },
                                 onDeleteBookmark = { bookmarkId ->
-                                    viewModel.removeBookmark(bookmarkId)
+                                    coroutineScope.launch {
+                                        bookmarkRepository.removeBookmark(bookmarkId)
+                                    }
                                 },
                                 onOpenReaderClick = {
                                     currentTab = AppTab.READER

@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -43,6 +45,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.testTag
+import com.core.viewer.ui.navigation.TtsBottomBar
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -98,7 +103,9 @@ fun DocumentViewerScreen(
     onLoadDemoDocxClick: () -> Unit = {},
     onNavigateUp: () -> Unit = {},
     scrollToIndex: Int? = null,
+    seekStep: Int = 1,
     onBookmarkAdded: ((String) -> Unit)? = null,
+    onSaveBookmark: ((nodeIndex: Int, snippet: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -106,6 +113,7 @@ fun DocumentViewerScreen(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchMatches by viewModel.searchMatches.collectAsStateWithLifecycle()
     val currentMatchIndex by viewModel.currentMatchIndex.collectAsStateWithLifecycle()
+    val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val listState = rememberLazyListState()
@@ -117,6 +125,20 @@ fun DocumentViewerScreen(
     // Intercept back gesture if Table of Contents drawer is open
     BackHandler(enabled = drawerState.isOpen) {
         coroutineScope.launch { drawerState.close() }
+    }
+
+    // Stop TTS when leaving the reader screen
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopTts()
+        }
+    }
+
+    // Auto-scroll reading canvas to the active TTS reading node
+    LaunchedEffect(ttsState.currentReadingIndex) {
+        if (ttsState.isSpeaking && ttsState.currentReadingIndex >= 0) {
+            listState.animateScrollToItem(ttsState.currentReadingIndex)
+        }
     }
 
     LaunchedEffect(scrollToIndex) {
@@ -290,11 +312,29 @@ fun DocumentViewerScreen(
                                         }
                                     } ?: "Section #$firstVisible"
                                     viewModel.addBookmark(firstVisible, snippet)
+                                    onSaveBookmark?.invoke(firstVisible, snippet)
                                     onBookmarkAdded?.invoke("Saved bookmark at Section #$firstVisible")
                                 }) {
                                     Icon(
                                         imageVector = Icons.Default.BookmarkAdd,
                                         contentDescription = "Bookmark Current Section"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val newEnabled = !ttsState.isEnabled
+                                        viewModel.toggleTts(newEnabled)
+                                        if (newEnabled) {
+                                            onBookmarkAdded?.invoke("Speech enabled")
+                                        } else {
+                                            onBookmarkAdded?.invoke("Speech disabled")
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("tts_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (ttsState.isEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                        contentDescription = if (ttsState.isEnabled) "Turn speech off" else "Turn speech on"
                                     )
                                 }
                             }
@@ -335,55 +375,100 @@ fun DocumentViewerScreen(
                     }
 
                     is DocumentUiState.Success -> {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            DocumentNodesList(
-                                nodes = state.nodes,
-                                listState = listState,
-                                fontScale = fontScale,
-                                searchQuery = searchQuery,
-                                modifier = Modifier.fillMaxSize()
+                        if (state.nodes.isEmpty()) {
+                            EmptyDocumentView(
+                                onSelectDocumentClick = onSelectDocumentClick,
+                                modifier = Modifier.align(Alignment.Center)
                             )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                DocumentNodesList(
+                                    nodes = state.nodes,
+                                    listState = listState,
+                                    fontScale = fontScale,
+                                    searchQuery = searchQuery,
+                                    modifier = Modifier.fillMaxSize()
+                                )
 
-                            // High-performance vertical scrubber with live position pill
-                            val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
-                            FastScrollScrubber(
-                                totalItems = state.nodes.size,
-                                firstVisibleIndex = firstVisibleIndex,
-                                currentPage = currentPage,
-                                totalPages = totalPages,
-                                currentHeading = currentHeadingText,
-                                onScrollToFraction = { fraction ->
-                                    coroutineScope.launch {
-                                        val targetIndex = (fraction * (state.nodes.size - 1)).roundToInt().coerceIn(0, state.nodes.size - 1)
-                                        listState.scrollToItem(targetIndex)
-                                    }
-                                },
-                                modifier = Modifier.align(Alignment.CenterEnd)
-                            )
+                                // High-performance vertical scrubber with live position pill
+                                val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+                                FastScrollScrubber(
+                                    totalItems = state.nodes.size,
+                                    firstVisibleIndex = firstVisibleIndex,
+                                    currentPage = currentPage,
+                                    totalPages = totalPages,
+                                    currentHeading = currentHeadingText,
+                                    onScrollToFraction = { fraction ->
+                                        coroutineScope.launch {
+                                            val targetIndex = (fraction * (state.nodes.size - 1)).roundToInt().coerceIn(0, state.nodes.size - 1)
+                                            listState.scrollToItem(targetIndex)
+                                        }
+                                    },
+                                    modifier = Modifier.align(Alignment.CenterEnd)
+                                )
 
-                            // Accessible floating bottom navigation bar
-                            DocumentNavigationBar(
-                                currentPage = currentPage,
-                                totalPages = totalPages,
-                                onPrevPageClick = {
-                                    val targetPage = (currentPage - 1).coerceAtLeast(1)
-                                    pageStartIndices[targetPage]?.let {
-                                        coroutineScope.launch { listState.animateScrollToItem(it) }
-                                    }
-                                },
-                                onNextPageClick = {
-                                    val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                    pageStartIndices[targetPage]?.let {
-                                        coroutineScope.launch { listState.animateScrollToItem(it) }
-                                    }
-                                },
-                                onPageBadgeClick = {
-                                    showGoToPageDialog = true
-                                },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 12.dp)
-                            )
+                                // Unified floating bottom controls: YouTube-style player when TTS is active, standard page nav when disabled
+                                if (ttsState.isEnabled) {
+                                    TtsBottomBar(
+                                        ttsState = ttsState,
+                                        currentPage = currentPage,
+                                        totalPages = totalPages,
+                                        seekStep = seekStep,
+                                        onPlayPauseClick = {
+                                            if (ttsState.isSpeaking) {
+                                                viewModel.pauseTts()
+                                            } else if (ttsState.isPaused) {
+                                                viewModel.resumeTts()
+                                            } else {
+                                                viewModel.playTts(listState.firstVisibleItemIndex)
+                                            }
+                                        },
+                                        onStopClick = { viewModel.stopTts() },
+                                        onRewindClick = { viewModel.rewindTts(seekStep) },
+                                        onFastForwardClick = { viewModel.fastForwardTts(seekStep) },
+                                        onPrevPageClick = {
+                                            val targetPage = (currentPage - 1).coerceAtLeast(1)
+                                            pageStartIndices[targetPage]?.let {
+                                                coroutineScope.launch { listState.animateScrollToItem(it) }
+                                            }
+                                        },
+                                        onNextPageClick = {
+                                            val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                            pageStartIndices[targetPage]?.let {
+                                                coroutineScope.launch { listState.animateScrollToItem(it) }
+                                            }
+                                        },
+                                        onPageBadgeClick = { showGoToPageDialog = true },
+                                        onCycleRateClick = { viewModel.cycleTtsRate() },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 12.dp)
+                                    )
+                                } else {
+                                    DocumentNavigationBar(
+                                        currentPage = currentPage,
+                                        totalPages = totalPages,
+                                        onPrevPageClick = {
+                                            val targetPage = (currentPage - 1).coerceAtLeast(1)
+                                            pageStartIndices[targetPage]?.let {
+                                                coroutineScope.launch { listState.animateScrollToItem(it) }
+                                            }
+                                        },
+                                        onNextPageClick = {
+                                            val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                            pageStartIndices[targetPage]?.let {
+                                                coroutineScope.launch { listState.animateScrollToItem(it) }
+                                            }
+                                        },
+                                        onPageBadgeClick = {
+                                            showGoToPageDialog = true
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 12.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -417,7 +502,7 @@ private fun DocumentNodesList(
 ) {
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 130.dp),
         modifier = modifier
     ) {
         itemsIndexed(
@@ -579,3 +664,48 @@ private fun ErrorView(
         }
     }
 }
+
+@Composable
+private fun EmptyDocumentView(
+    onSelectDocumentClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .testTag("empty_document_view")
+            .padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Description,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(64.dp)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "No Extractable Text",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "This document contains no readable text layers. It may be a scanned or image-only PDF, which requires optical character recognition (OCR). Scanned PDF support is planned for a future update.",
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = onSelectDocumentClick,
+            modifier = Modifier.fillMaxWidth(0.85f)
+        ) {
+            Icon(Icons.Default.FileOpen, contentDescription = null)
+            Spacer(modifier = Modifier.size(8.dp))
+            Text("Select Another Document")
+        }
+    }
+}
+

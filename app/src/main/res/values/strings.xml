@@ -1,3 +1,32 @@
 <resources>
     <string name="app_name">CORE</string>
+
+    <!-- Navigation & Titles -->
+    <string name="nav_home">Home</string>
+    <string name="nav_reader">Reader</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- TTS Reader Controls -->
+    <string name="tts_toggle_on">Turn speech on</string>
+    <string name="tts_toggle_off">Turn speech off</string>
+    <string name="tts_play">Play speech</string>
+    <string name="tts_pause">Pause speech</string>
+    <string name="tts_stop">Stop speech</string>
+    <string name="tts_prev_unit">Previous sentence</string>
+    <string name="tts_next_unit">Next sentence</string>
+    <string name="tts_speed_rate">Speech rate</string>
+    <string name="tts_cycle_rate">Cycle speech rate</string>
+
+    <!-- Empty Document / Scanned PDF State -->
+    <string name="empty_doc_title">No text content found</string>
+    <string name="empty_doc_description">This document appears to be empty or contains scanned images without an embedded text layer. Optical Character Recognition (OCR) is not yet supported in this version.</string>
+    <string name="empty_doc_select_another">Select Another Document</string>
+
+    <!-- Settings -->
+    <string name="settings_font_scale">Font Size Scaling</string>
+    <string name="settings_haptics">Haptic Feedback</string>
+    <string name="settings_tts_rate">Default Speech Rate</string>
+    <string name="settings_tts_pitch">Default Speech Pitch</string>
+    <string name="settings_tts_enabled">Speech / Audio Reader Enabled</string>
 </resources>

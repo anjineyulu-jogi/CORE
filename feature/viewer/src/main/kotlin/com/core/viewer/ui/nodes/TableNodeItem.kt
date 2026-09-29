@@ -55,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 
 /**
  * Reconstructs a document table using native Compose Column and Row wrappers.
@@ -109,7 +110,9 @@ fun TableNodeItem(
             OutlinedButton(
                 onClick = { showInteractiveViewer = true },
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("table_inspect_button")
             ) {
                 Icon(Icons.Default.GridOn, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))

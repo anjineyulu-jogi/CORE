@@ -5,6 +5,8 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    id("com.google.gms.google-services")
+    id("com.google.firebase.appdistribution")
 }
 
 android {
@@ -54,6 +56,18 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+            firebaseAppDistribution {
+                appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
+                artifactType = "APK"
+                releaseNotes = "CORE Accessible Reader v1.0.0"
+            }
+        }
+        debug {
+            firebaseAppDistribution {
+                appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
+                artifactType = "APK"
+                releaseNotes = "CORE Debug build for accessibility testing"
+            }
         }
     }
     compileOptions {
@@ -77,6 +91,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.play.app.update)
+    implementation("com.google.firebase:firebase-appdistribution-api-ktx:16.0.0-beta14")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
@@ -87,5 +104,14 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
+    testImplementation(libs.kotlinx.coroutines.test)
+
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

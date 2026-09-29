@@ -1,0 +1,260 @@
+package com.core.viewer.ui.navigation
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.core.viewer.tts.TtsUiState
+
+/**
+ * YouTube-style Accessible Media Control Bar for Document Reading.
+ * Features:
+ * 1. Previous Page & Next Page navigation.
+ * 2. Rewind & Fast-Forward seek controls (customizable step).
+ * 3. Dynamic Play/Pause state toggle with immediate visual and TalkBack feedback.
+ * 4. Stop reading & speed adjustment pill.
+ * 5. Minimum 48dp touch targets on all interactive controls.
+ * 6. Completely absent from the semantics tree when TTS is disabled.
+ */
+@Composable
+fun TtsBottomBar(
+    ttsState: TtsUiState,
+    currentPage: Int = 1,
+    totalPages: Int = 1,
+    seekStep: Int = 1,
+    onPlayPauseClick: () -> Unit,
+    onStopClick: () -> Unit,
+    onRewindClick: () -> Unit = {},
+    onFastForwardClick: () -> Unit = {},
+    onPrevPageClick: () -> Unit = {},
+    onNextPageClick: () -> Unit = {},
+    onPageBadgeClick: () -> Unit = {},
+    onCycleRateClick: () -> Unit = {},
+    onPrevUnitClick: () -> Unit = onRewindClick,
+    onNextUnitClick: () -> Unit = onFastForwardClick,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.98f),
+        shadowElevation = 12.dp,
+        modifier = modifier
+            .testTag("tts_bar")
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            // 1. Previous Page
+            if (totalPages > 1) {
+                FilledTonalIconButton(
+                    onClick = onPrevPageClick,
+                    enabled = currentPage > 1,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("tts_prev_page")
+                        .clearAndSetSemantics {
+                            contentDescription = if (currentPage > 1) "Previous page, page ${currentPage - 1}" else "At first page"
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipPrevious,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+
+            // 2. Rewind / Seek Back
+            FilledTonalIconButton(
+                onClick = {
+                    onRewindClick()
+                    onPrevUnitClick()
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("tts_rewind")
+                    .testTag("tts_prev_unit")
+                    .clearAndSetSemantics {
+                        contentDescription = "Rewind $seekStep section"
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FastRewind,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // 3. Play / Pause (Prominent center player button)
+            FilledIconButton(
+                onClick = onPlayPauseClick,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .size(54.dp)
+                    .testTag("tts_play_pause")
+                    .clearAndSetSemantics {
+                        contentDescription = if (ttsState.isSpeaking) "Pause speech" else "Play speech"
+                    }
+            ) {
+                Icon(
+                    imageVector = if (ttsState.isSpeaking) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // 4. Fast-Forward / Seek Ahead
+            FilledTonalIconButton(
+                onClick = {
+                    onFastForwardClick()
+                    onNextUnitClick()
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("tts_fast_forward")
+                    .testTag("tts_next_unit")
+                    .clearAndSetSemantics {
+                        contentDescription = "Fast forward $seekStep section"
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FastForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            // 5. Next Page
+            if (totalPages > 1) {
+                Spacer(modifier = Modifier.width(4.dp))
+                FilledTonalIconButton(
+                    onClick = onNextPageClick,
+                    enabled = currentPage < totalPages,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("tts_next_page")
+                        .clearAndSetSemantics {
+                            contentDescription = if (currentPage < totalPages) "Next page, page ${currentPage + 1}" else "At last page"
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // 6. Stop
+            FilledTonalIconButton(
+                onClick = onStopClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("tts_stop")
+                    .clearAndSetSemantics {
+                        contentDescription = "Stop speech"
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Stop,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // 7. Speed Pill
+            val rateFormatted = "%.2f".format(ttsState.rate).trimEnd('0').trimEnd('.') + "x"
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onCycleRateClick() }
+                    .testTag("tts_speed")
+                    .clearAndSetSemantics {
+                        contentDescription = "Speech rate: $rateFormatted, double tap to change"
+                    }
+            ) {
+                Text(
+                    text = rateFormatted,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                )
+            }
+
+            // 8. Page Indicator Badge inside player
+            if (totalPages > 1) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onPageBadgeClick() }
+                        .clearAndSetSemantics {
+                            contentDescription = "Page $currentPage of $totalPages, double tap to choose page"
+                        }
+                ) {
+                    Text(
+                        text = "$currentPage/$totalPages",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+}

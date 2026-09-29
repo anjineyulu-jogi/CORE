@@ -97,7 +97,7 @@ fun BugReportDialog(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Direct Support: support@coreaccessible.org\nGitHub: github.com/core-accessible/core-reader",
+                    text = "Direct Support: hello@cocalit.in",
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
                     color = MaterialTheme.colorScheme.primary

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.core.model.DocumentMeta
 import com.core.model.DocumentNode
 import com.core.parser.api.DocumentParserRegistry
+import com.core.viewer.tts.TtsController
+import com.core.viewer.tts.TtsUiState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +19,7 @@ import java.io.InputStream
 
 /**
  * ViewModel managing document ingestion, asynchronous parsing on [ioDispatcher],
- * dynamic font scaling, in-document search state, and emission of [DocumentUiState].
+ * dynamic font scaling, in-document search state, Text-To-Speech playback, and emission of [DocumentUiState].
  */
 class DocumentViewerViewModel(
     private val parserRegistry: DocumentParserRegistry,
@@ -27,7 +29,7 @@ class DocumentViewerViewModel(
     private val _uiState = MutableStateFlow<DocumentUiState>(DocumentUiState.Idle)
     val uiState: StateFlow<DocumentUiState> = _uiState.asStateFlow()
 
-    // Feature 2: Font Zoom / Size Scaling (0.8f to 1.6f)
+    // Feature 2: Font Zoom / Size Scaling (0.8f to 1.8f)
     private val _fontScale = MutableStateFlow(1.0f)
     val fontScale: StateFlow<Float> = _fontScale.asStateFlow()
 
@@ -40,6 +42,85 @@ class DocumentViewerViewModel(
 
     private val _currentMatchIndex = MutableStateFlow(-1)
     val currentMatchIndex: StateFlow<Int> = _currentMatchIndex.asStateFlow()
+
+    // Feature 4: Text-To-Speech (TTS)
+    private var _ttsController: TtsController? = null
+    private val _fallbackTtsState = MutableStateFlow(TtsUiState())
+    val ttsState: StateFlow<TtsUiState>
+        get() = _ttsController?.state ?: _fallbackTtsState.asStateFlow()
+
+    fun attachTtsController(controller: TtsController) {
+        _ttsController = controller
+    }
+
+    fun toggleTts(enabled: Boolean) {
+        _ttsController?.setEnabled(enabled)
+            ?: run { _fallbackTtsState.value = _fallbackTtsState.value.copy(isEnabled = enabled) }
+    }
+
+    fun playTts(startIndex: Int = 0) {
+        val nodes = (_uiState.value as? DocumentUiState.Success)?.nodes ?: return
+        _ttsController?.play(nodes, startIndex)
+    }
+
+    fun pauseTts() {
+        _ttsController?.pause()
+    }
+
+    fun resumeTts() {
+        _ttsController?.resume()
+    }
+
+    fun stopTts() {
+        _ttsController?.stop()
+    }
+
+    fun nextTtsUnit() {
+        _ttsController?.nextUnit()
+    }
+
+    fun prevTtsUnit() {
+        _ttsController?.previousUnit()
+    }
+
+    fun rewindTts(step: Int = 1) {
+        _ttsController?.rewind(step)
+    }
+
+    fun fastForwardTts(step: Int = 1) {
+        _ttsController?.fastForward(step)
+    }
+
+    fun setTtsVoice(voiceName: String) {
+        _ttsController?.setVoice(voiceName)
+            ?: run { _fallbackTtsState.value = _fallbackTtsState.value.copy(selectedVoiceName = voiceName) }
+    }
+
+    fun speakTtsSample(sampleText: String = "This is a test of the selected English voice.") {
+        _ttsController?.speakSample(sampleText)
+    }
+
+    fun updateTtsRate(rate: Float) {
+        _ttsController?.setRate(rate)
+            ?: run { _fallbackTtsState.value = _fallbackTtsState.value.copy(rate = rate) }
+    }
+
+    fun updateTtsPitch(pitch: Float) {
+        _ttsController?.setPitch(pitch)
+            ?: run { _fallbackTtsState.value = _fallbackTtsState.value.copy(pitch = pitch) }
+    }
+
+    fun cycleTtsRate() {
+        val currentRate = ttsState.value.rate
+        val rates = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        val currentIndex = rates.indexOfFirst { kotlin.math.abs(it - currentRate) < 0.05f }
+        val nextRate = if (currentIndex != -1 && currentIndex < rates.size - 1) {
+            rates[currentIndex + 1]
+        } else {
+            rates[0]
+        }
+        updateTtsRate(nextRate)
+    }
 
     fun updateFontScale(scale: Float) {
         _fontScale.value = scale.coerceIn(0.8f, 1.8f)
@@ -234,6 +315,16 @@ class DocumentViewerViewModel(
         _uiState.value = DocumentUiState.Error(message = message, cause = cause)
     }
 
+    fun setBookmarks(list: List<BookmarkItem>) {
+        _bookmarks.value = list
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        _ttsController?.release()
+        _ttsController = null
+    }
+
     class Factory(
         private val parserRegistry: DocumentParserRegistry
     ) : ViewModelProvider.Factory {
@@ -252,6 +343,7 @@ class DocumentViewerViewModel(
  */
 data class BookmarkItem(
     val id: String = java.util.UUID.randomUUID().toString(),
+    val documentId: String = "",
     val documentName: String,
     val nodeIndex: Int,
     val snippet: String,

@@ -1,4 +1,4 @@
-﻿package com.core.viewer.ui.nodes
+package com.core.viewer.ui.nodes
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +96,7 @@ fun TableInteractiveViewer(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
+            .testTag("table_interactive_viewer")
             .fillMaxWidth(0.95f)
             .padding(16.dp),
         confirmButton = {
