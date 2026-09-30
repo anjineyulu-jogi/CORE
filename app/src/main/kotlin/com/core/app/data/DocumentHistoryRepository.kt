@@ -21,7 +21,9 @@ data class DocumentRecord(
     val lastOpenedTimestamp: Long,
     val isAsset: Boolean = false,
     val assetName: String? = null,
-    val localFilePath: String? = null
+    val localFilePath: String? = null,
+    val lastReadNodeIndex: Int = 0,
+    val lastReadPage: Int = 1
 )
 
 /**
@@ -63,7 +65,9 @@ class DocumentHistoryRepository(private val storageDir: File) {
                         lastOpenedTimestamp = obj.getLong("lastOpenedTimestamp"),
                         isAsset = obj.optBoolean("isAsset", false),
                         assetName = obj.optString("assetName").takeIf { !it.isNullOrBlank() },
-                        localFilePath = obj.optString("localFilePath").takeIf { !it.isNullOrBlank() }
+                        localFilePath = obj.optString("localFilePath").takeIf { !it.isNullOrBlank() },
+                        lastReadNodeIndex = obj.optInt("lastReadNodeIndex", 0),
+                        lastReadPage = obj.optInt("lastReadPage", 1)
                     )
                 )
             }
@@ -109,6 +113,9 @@ class DocumentHistoryRepository(private val storageDir: File) {
         val resolvedLocalPath = localFilePath
             ?: (if (existingIndex != -1) current[existingIndex].localFilePath else null)
 
+        val preservedNodeIndex = if (existingIndex != -1) current[existingIndex].lastReadNodeIndex else 0
+        val preservedPage = if (existingIndex != -1) current[existingIndex].lastReadPage else 1
+
         val updatedRecord = DocumentRecord(
             id = id,
             displayName = displayName,
@@ -117,7 +124,9 @@ class DocumentHistoryRepository(private val storageDir: File) {
             lastOpenedTimestamp = now,
             isAsset = isAsset,
             assetName = assetName,
-            localFilePath = resolvedLocalPath
+            localFilePath = resolvedLocalPath,
+            lastReadNodeIndex = preservedNodeIndex,
+            lastReadPage = preservedPage
         )
 
         if (existingIndex != -1) {
@@ -126,6 +135,23 @@ class DocumentHistoryRepository(private val storageDir: File) {
         current.add(0, updatedRecord)
 
         saveRecords(current)
+    }
+
+    suspend fun updateReadingPosition(id: String, nodeIndex: Int, page: Int) = withContext(Dispatchers.IO) {
+        val current = _records.value.toMutableList()
+        val index = current.indexOfFirst {
+            it.id == id || it.displayName.equals(id, ignoreCase = true) || it.localFilePath == id
+        }
+        if (index != -1) {
+            val old = current[index]
+            if (old.lastReadNodeIndex != nodeIndex || old.lastReadPage != page) {
+                current[index] = old.copy(
+                    lastReadNodeIndex = nodeIndex,
+                    lastReadPage = page
+                )
+                saveRecords(current)
+            }
+        }
     }
 
     suspend fun removeRecord(id: String) = withContext(Dispatchers.IO) {
@@ -159,6 +185,8 @@ class DocumentHistoryRepository(private val storageDir: File) {
                     put("isAsset", rec.isAsset)
                     rec.assetName?.let { put("assetName", it) }
                     rec.localFilePath?.let { put("localFilePath", it) }
+                    put("lastReadNodeIndex", rec.lastReadNodeIndex)
+                    put("lastReadPage", rec.lastReadPage)
                 }
                 array.put(obj)
             }

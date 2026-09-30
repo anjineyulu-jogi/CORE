@@ -138,6 +138,11 @@ fun AboutUsDialog(
                     title = "100% Offline & Private",
                     description = "No accounts, no cloud conversions, no advertisements, and zero tracking. Your personal and confidential documents never leave your device."
                 )
+
+                DifferenceItem(
+                    title = "Supported Formats & Current Scope",
+                    description = "CORE is optimized for digital, text-based PDF, Word (.docx), Plain Text (.txt), and Web (.html) documents. Scanned image-only PDFs without digital text layers are not supported yet."
+                )
             }
         },
         shape = RoundedCornerShape(20.dp)

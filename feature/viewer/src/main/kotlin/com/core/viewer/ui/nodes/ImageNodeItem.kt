@@ -51,15 +51,12 @@ fun ImageNodeItem(
                 contentDescription = talkBackAnnouncement
             }
     ) {
-        val bitmap = androidx.compose.runtime.remember(node.imageBytes) {
-            node.imageBytes?.let { bytes ->
-                try {
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                } catch (_: Throwable) {
-                    null
-                }
-            }
-        }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val bitmap = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, key1 = node) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                decodeSafeSampledBitmap(node, context)
+            }?.asImageBitmap()
+        }.value
 
         if (bitmap != null) {
             Box(
@@ -126,4 +123,57 @@ fun ImageNodeItem(
             )
         }
     }
+}
+
+/**
+ * Memory-safe bitmap decoding: sub-samples large images down to screen resolution
+ * and utilizes RGB_565 config to half bitmap RAM usage. Supports both direct bytes and file URIs.
+ */
+private fun decodeSafeSampledBitmap(
+    node: DocumentNode.Image,
+    context: android.content.Context,
+    reqWidth: Int = 1080,
+    reqHeight: Int = 1080
+): android.graphics.Bitmap? {
+    try {
+        val bytes = node.imageBytes
+        if (bytes != null && bytes.isNotEmpty()) {
+            val boundsOptions = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
+
+            var sampleSize = 1
+            val halfHeight = boundsOptions.outHeight / 2
+            val halfWidth = boundsOptions.outWidth / 2
+            while ((halfHeight / sampleSize) >= reqHeight && (halfWidth / sampleSize) >= reqWidth) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            }
+            return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+        } else if (!node.imageUri.isNullOrBlank()) {
+            val uri = android.net.Uri.parse(node.imageUri)
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val boundsOptions = android.graphics.BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                android.graphics.BitmapFactory.decodeStream(stream, null, boundsOptions)
+            }
+
+            var sampleSize = 1
+            // Reopen stream for decoding
+            return context.contentResolver.openInputStream(uri)?.use { stream ->
+                val decodeOptions = android.graphics.BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                }
+                android.graphics.BitmapFactory.decodeStream(stream, null, decodeOptions)
+            }
+        }
+    } catch (_: Throwable) {}
+    return null
 }

@@ -83,6 +83,12 @@ fun SettingsScreen(
     onTestVoiceClick: () -> Unit = {},
     seekStep: Int = 1,
     onSeekStepChange: (Int) -> Unit = {},
+    ttsAnnounceHeadings: Boolean = true,
+    onTtsAnnounceHeadingsChange: (Boolean) -> Unit = {},
+    ttsAnnouncePageBreaks: Boolean = true,
+    onTtsAnnouncePageBreaksChange: (Boolean) -> Unit = {},
+    tableLinearizationMode: String = "ROW_WISE",
+    onTableLinearizationModeChange: (String) -> Unit = {},
     updateStatus: UpdateStatus = UpdateStatus.Idle,
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
@@ -327,6 +333,75 @@ fun SettingsScreen(
                     Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Test Selected Voice")
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Structure Announcement Toggles
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Announce Headings during Speech", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Speaks 'Heading Level X' before reading document headers",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = ttsAnnounceHeadings,
+                        onCheckedChange = onTtsAnnounceHeadingsChange
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Announce Page Breaks during Speech", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Speaks 'Page X of Y' when crossing page boundaries",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = ttsAnnouncePageBreaks,
+                        onCheckedChange = onTtsAnnouncePageBreaksChange
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text("Table Speech Reading Mode", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Choose how TTS reads tables: row-by-row or column-by-column",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf("ROW_WISE" to "Row-wise", "COLUMN_WISE" to "Column-wise", "OFF" to "Off").forEach { (mode, label) ->
+                            FilterChip(
+                                selected = tableLinearizationMode == mode,
+                                onClick = { onTableLinearizationModeChange(mode) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
                 }
             }
         }

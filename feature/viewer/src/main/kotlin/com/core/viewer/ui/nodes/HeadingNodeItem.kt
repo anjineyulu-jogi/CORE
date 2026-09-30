@@ -17,10 +17,15 @@ import androidx.compose.runtime.LaunchedEffect
 import com.core.model.DocumentNode
 import com.core.viewer.ui.util.buildStyledDocumentText
 
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.runtime.remember
+
 /**
  * Renders a document heading with dynamic font scaling, styled spans, and in-document search highlight.
  * Strictly enforces [Modifier.semantics { heading() }] for TalkBack landmark navigation and provides
  * boundary haptic cues on H1 landmarks.
+ * Supports custom accessibility actions: Read from here, Copy heading, Share heading.
  */
 @Composable
 fun HeadingNodeItem(
@@ -28,6 +33,9 @@ fun HeadingNodeItem(
     fontScale: Float = 1.0f,
     searchQuery: String = "",
     enableHaptics: Boolean = true,
+    onReadFromHere: (() -> Unit)? = null,
+    onCopyText: (() -> Unit)? = null,
+    onShareText: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -53,6 +61,29 @@ fun HeadingNodeItem(
         query = searchQuery
     )
 
+    val a11yActions = remember(onReadFromHere, onCopyText, onShareText) {
+        buildList {
+            if (onReadFromHere != null) {
+                add(CustomAccessibilityAction("Read from here") {
+                    onReadFromHere()
+                    true
+                })
+            }
+            if (onCopyText != null) {
+                add(CustomAccessibilityAction("Copy heading") {
+                    onCopyText()
+                    true
+                })
+            }
+            if (onShareText != null) {
+                add(CustomAccessibilityAction("Share heading") {
+                    onShareText()
+                    true
+                })
+            }
+        }
+    }
+
     Text(
         text = annotatedText,
         fontSize = scaledSize,
@@ -65,6 +96,9 @@ fun HeadingNodeItem(
             .padding(top = topPadding * fontScale, bottom = bottomPadding * fontScale)
             .semantics {
                 heading()
+                if (a11yActions.isNotEmpty()) {
+                    customActions = a11yActions
+                }
             }
     )
 }

@@ -21,6 +21,8 @@ import com.core.model.DocumentMeta
 import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
 import com.core.parser.pdf.PdfDocumentParser
+import com.core.parser.text.TxtDocumentParser
+import com.core.parser.text.HtmlDocumentParser
 import com.core.app.update.InAppUpdateManager
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.tts.AndroidTtsController
@@ -41,7 +43,9 @@ class MainActivity : ComponentActivity() {
         DocumentParserRegistry(
             listOf(
                 DocxDocumentParser(),
-                PdfDocumentParser(applicationContext)
+                PdfDocumentParser(applicationContext),
+                TxtDocumentParser(),
+                HtmlDocumentParser()
             )
         )
     }
@@ -107,7 +111,11 @@ class MainActivity : ComponentActivity() {
                             arrayOf(
                                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                 "application/msword",
-                                "application/pdf"
+                                "application/pdf",
+                                "text/plain",
+                                "text/html",
+                                "text/csv",
+                                "text/tab-separated-values"
                             )
                         )
                     },
@@ -361,6 +369,10 @@ class MainActivity : ComponentActivity() {
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             name.endsWith(".doc", ignoreCase = true) -> "application/msword"
             name.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
+            name.endsWith(".txt", ignoreCase = true) || name.endsWith(".log", ignoreCase = true) -> "text/plain"
+            name.endsWith(".html", ignoreCase = true) || name.endsWith(".htm", ignoreCase = true) || name.endsWith(".xhtml", ignoreCase = true) -> "text/html"
+            name.endsWith(".csv", ignoreCase = true) -> "text/csv"
+            name.endsWith(".tsv", ignoreCase = true) -> "text/tab-separated-values"
             else -> "application/octet-stream"
         }
     }

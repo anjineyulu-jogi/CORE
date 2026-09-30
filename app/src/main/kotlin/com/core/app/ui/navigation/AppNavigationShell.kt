@@ -185,6 +185,15 @@ fun AppNavigationShell(
         BugReportDialog(onDismissRequest = { showBugReportDialog = false })
     }
 
+    // Synchronize TTS structure announcements and table linearization with ViewModel
+    LaunchedEffect(userPrefs.ttsAnnounceHeadings, userPrefs.ttsAnnouncePageBreaks, userPrefs.tableLinearizationMode) {
+        viewModel.configureTtsStructure(
+            announceHeadings = userPrefs.ttsAnnounceHeadings,
+            announcePageBreaks = userPrefs.ttsAnnouncePageBreaks,
+            tableMode = userPrefs.tableLinearizationMode
+        )
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -395,6 +404,18 @@ fun AppNavigationShell(
                         onSeekStepChange = { step ->
                             coroutineScope.launch { preferencesRepository.setTtsSeekStep(step) }
                         },
+                        ttsAnnounceHeadings = userPrefs.ttsAnnounceHeadings,
+                        onTtsAnnounceHeadingsChange = {
+                            coroutineScope.launch { preferencesRepository.setTtsAnnounceHeadings(it) }
+                        },
+                        ttsAnnouncePageBreaks = userPrefs.ttsAnnouncePageBreaks,
+                        onTtsAnnouncePageBreaksChange = {
+                            coroutineScope.launch { preferencesRepository.setTtsAnnouncePageBreaks(it) }
+                        },
+                        tableLinearizationMode = userPrefs.tableLinearizationMode,
+                        onTableLinearizationModeChange = {
+                            coroutineScope.launch { preferencesRepository.setTableLinearizationMode(it) }
+                        },
                         updateStatus = updateStatus,
                         onCheckForUpdates = { inAppUpdateManager?.checkForUpdates() },
                         onStartUpdate = { (context as? Activity)?.let { inAppUpdateManager?.startUpdate(it) } },
@@ -408,6 +429,11 @@ fun AppNavigationShell(
                                 uiState = uiState,
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onResumeReadingClick = {
+                                    val currentDocName = (uiState as? DocumentUiState.Success)?.meta?.name
+                                    val record = libraryRecords.find { it.displayName == currentDocName }
+                                    if (record != null && record.lastReadNodeIndex > 0) {
+                                        targetScrollNodeIndex = record.lastReadNodeIndex
+                                    }
                                     currentTab = AppTab.READER
                                 },
                                 onOpenLibraryClick = {
@@ -421,6 +447,7 @@ fun AppNavigationShell(
                                 records = libraryRecords,
                                 onOpenRecord = { record ->
                                     onOpenLibraryRecord(record)
+                                    targetScrollNodeIndex = record.lastReadNodeIndex
                                     currentTab = AppTab.READER
                                 },
                                 onDeleteRecord = { id ->
@@ -431,12 +458,22 @@ fun AppNavigationShell(
                         }
 
                         AppTab.READER -> {
+                            val currentDocName = (uiState as? DocumentUiState.Success)?.meta?.name
+                            val activeRecord = libraryRecords.find { it.displayName == currentDocName }
                             DocumentViewerScreen(
                                 viewModel = viewModel,
                                 seekStep = userPrefs.ttsSeekStep,
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onNavigateUp = { currentTab = AppTab.HOME },
                                 scrollToIndex = targetScrollNodeIndex,
+                                initialNodeIndex = activeRecord?.lastReadNodeIndex,
+                                onReadingPositionChanged = { nodeIndex, page ->
+                                    activeRecord?.let { rec ->
+                                        coroutineScope.launch {
+                                            historyRepository.updateReadingPosition(rec.id, nodeIndex, page)
+                                        }
+                                    }
+                                },
                                 onBookmarkAdded = { msg ->
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar(msg)
@@ -444,7 +481,7 @@ fun AppNavigationShell(
                                 },
                                 onSaveBookmark = { nodeIndex, snippet ->
                                     val docName = (uiState as? DocumentUiState.Success)?.meta?.name ?: "Document"
-                                    val docId = (uiState as? DocumentUiState.Success)?.meta?.name ?: "doc"
+                                    val docId = activeRecord?.id ?: (uiState as? DocumentUiState.Success)?.meta?.name ?: "doc"
                                     coroutineScope.launch {
                                         bookmarkRepository.addBookmark(
                                             documentId = docId,

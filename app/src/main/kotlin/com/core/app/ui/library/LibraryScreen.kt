@@ -188,7 +188,8 @@ private fun DocumentRecordCard(
         else "0 B"
     }
 
-    val a11yDescription = "Document: ${record.displayName}, size: $formattedSize, opened $formattedTime. Double tap to read."
+    val positionDesc = if (record.lastReadPage > 1) " Last read at page ${record.lastReadPage}." else ""
+    val a11yDescription = "Document: ${record.displayName}, size: $formattedSize, opened $formattedTime.$positionDesc Double tap to read."
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -242,6 +243,19 @@ private fun DocumentRecordCard(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (record.lastReadPage > 1 || record.lastReadNodeIndex > 0) {
+                        Text(
+                            text = " • ",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Text(
+                            text = "Page ${record.lastReadPage}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     Text(
                         text = " • ",
                         fontSize = 12.sp,

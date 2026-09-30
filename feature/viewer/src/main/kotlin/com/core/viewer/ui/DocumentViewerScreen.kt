@@ -84,6 +84,12 @@ import com.core.viewer.ui.navigation.DocumentNavigationBar
 import com.core.viewer.ui.navigation.FastScrollScrubber
 import com.core.viewer.ui.navigation.GoToPageDialog
 import com.core.viewer.ui.nodes.PageBreakItem
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import android.content.Intent
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -94,6 +100,8 @@ import kotlin.math.roundToInt
  * 2. Accessibility Font Zoom / Size Scaling (0.8x to 1.8x).
  * 3. In-Document Keyword Search with match counters and navigation.
  * 4. Strictly enforces memory safety (LazyColumn) and TalkBack 1:1 semantic mapping.
+ * 5. Reading position continuous restore & tracking.
+ * 6. Custom accessibility actions: Read from here, Copy section, Share section.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,9 +111,11 @@ fun DocumentViewerScreen(
     onLoadDemoDocxClick: () -> Unit = {},
     onNavigateUp: () -> Unit = {},
     scrollToIndex: Int? = null,
+    initialNodeIndex: Int? = null,
     seekStep: Int = 1,
     onBookmarkAdded: ((String) -> Unit)? = null,
     onSaveBookmark: ((nodeIndex: Int, snippet: String) -> Unit)? = null,
+    onReadingPositionChanged: ((nodeIndex: Int, page: Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -118,6 +128,8 @@ fun DocumentViewerScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
 
     var isSearchActive by remember { mutableStateOf(false) }
     var showGoToPageDialog by remember { mutableStateOf(false) }
@@ -141,13 +153,32 @@ fun DocumentViewerScreen(
         }
     }
 
-    LaunchedEffect(scrollToIndex) {
-        if (scrollToIndex != null && scrollToIndex >= 0) {
+    val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
+
+    LaunchedEffect(scrollToIndex, initialNodeIndex, nodes.size) {
+        if (scrollToIndex != null && scrollToIndex >= 0 && scrollToIndex < nodes.size) {
             listState.animateScrollToItem(scrollToIndex)
+        } else if (initialNodeIndex != null && initialNodeIndex > 0 && initialNodeIndex < nodes.size && listState.firstVisibleItemIndex == 0) {
+            listState.scrollToItem(initialNodeIndex)
         }
     }
 
-    val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
+    val handleCopySection: (String) -> Unit = { text ->
+        clipboardManager.setText(AnnotatedString(text))
+        onBookmarkAdded?.invoke("Copied section to clipboard")
+    }
+
+    val handleShareSection: (String) -> Unit = { text ->
+        try {
+            val sendIntent = Intent().apply {
+                action = Intent.ACTION_SEND
+                putExtra(Intent.EXTRA_TEXT, text)
+                type = "text/plain"
+            }
+            val shareIntent = Intent.createChooser(sendIntent, "Share Section")
+            context.startActivity(shareIntent)
+        } catch (_: Exception) {}
+    }
 
     val pageStartIndices = remember(nodes) {
         val map = mutableMapOf<Int, Int>()
@@ -189,6 +220,23 @@ fun DocumentViewerScreen(
                 if (node is DocumentNode.Heading) TocItem(index, node) else null
             }
         } else emptyList()
+    }
+
+    // Continuous reading position tracking
+    LaunchedEffect(listState, nodes.size) {
+        if (nodes.isNotEmpty()) {
+            snapshotFlow {
+                val idx = listState.firstVisibleItemIndex
+                val page = pageStartIndices.entries
+                    .filter { it.value <= idx }
+                    .maxByOrNull { it.value }?.key ?: 1
+                Pair(idx, page)
+            }
+            .distinctUntilChanged()
+            .collect { (idx, page) ->
+                onReadingPositionChanged?.invoke(idx, page)
+            }
+        }
     }
 
     ModalNavigationDrawer(
@@ -387,6 +435,9 @@ fun DocumentViewerScreen(
                                     listState = listState,
                                     fontScale = fontScale,
                                     searchQuery = searchQuery,
+                                    onReadFromHere = { idx -> viewModel.playFromNode(idx) },
+                                    onCopySection = handleCopySection,
+                                    onShareSection = handleShareSection,
                                     modifier = Modifier.fillMaxSize()
                                 )
 
@@ -498,6 +549,9 @@ private fun DocumentNodesList(
     listState: LazyListState,
     fontScale: Float,
     searchQuery: String,
+    onReadFromHere: (Int) -> Unit = {},
+    onCopySection: (String) -> Unit = {},
+    onShareSection: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -508,13 +562,16 @@ private fun DocumentNodesList(
         itemsIndexed(
             items = nodes,
             key = { index, node -> "${node.javaClass.simpleName}_${node.readingOrder}_$index" }
-        ) { _, node ->
+        ) { index, node ->
             when (node) {
                 is DocumentNode.Heading -> {
                     HeadingNodeItem(
                         node = node,
                         fontScale = fontScale,
-                        searchQuery = searchQuery
+                        searchQuery = searchQuery,
+                        onReadFromHere = { onReadFromHere(index) },
+                        onCopyText = { onCopySection(node.text) },
+                        onShareText = { onShareSection(node.text) }
                     )
                 }
 
@@ -522,7 +579,10 @@ private fun DocumentNodesList(
                     ParagraphNodeItem(
                         node = node,
                         fontScale = fontScale,
-                        searchQuery = searchQuery
+                        searchQuery = searchQuery,
+                        onReadFromHere = { onReadFromHere(index) },
+                        onCopyText = { onCopySection(node.text) },
+                        onShareText = { onShareSection(node.text) }
                     )
                 }
 

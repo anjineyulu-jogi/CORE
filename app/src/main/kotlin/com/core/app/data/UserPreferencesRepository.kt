@@ -25,7 +25,10 @@ data class UserPreferences(
     val ttsPitch: Float = 1.0f,
     val ttsEnabled: Boolean = false,
     val ttsVoiceName: String = "",
-    val ttsSeekStep: Int = 1
+    val ttsSeekStep: Int = 1,
+    val ttsAnnounceHeadings: Boolean = true,
+    val ttsAnnouncePageBreaks: Boolean = true,
+    val tableLinearizationMode: String = "ROW_WISE"
 )
 
 val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "core_user_preferences")
@@ -47,6 +50,9 @@ class UserPreferencesRepository(
         val KEY_TTS_ENABLED = booleanPreferencesKey("tts_enabled")
         val KEY_TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
         val KEY_TTS_SEEK_STEP = intPreferencesKey("tts_seek_step")
+        val KEY_TTS_ANNOUNCE_HEADINGS = booleanPreferencesKey("tts_announce_headings")
+        val KEY_TTS_ANNOUNCE_PAGE_BREAKS = booleanPreferencesKey("tts_announce_page_breaks")
+        val KEY_TABLE_LINEARIZATION_MODE = stringPreferencesKey("table_linearization_mode")
     }
 
     val preferences: Flow<UserPreferences> = dataStore.data
@@ -65,7 +71,10 @@ class UserPreferencesRepository(
                 ttsPitch = prefs[KEY_TTS_PITCH] ?: 1.0f,
                 ttsEnabled = prefs[KEY_TTS_ENABLED] ?: false,
                 ttsVoiceName = prefs[KEY_TTS_VOICE_NAME] ?: "",
-                ttsSeekStep = prefs[KEY_TTS_SEEK_STEP] ?: 1
+                ttsSeekStep = prefs[KEY_TTS_SEEK_STEP] ?: 1,
+                ttsAnnounceHeadings = prefs[KEY_TTS_ANNOUNCE_HEADINGS] ?: true,
+                ttsAnnouncePageBreaks = prefs[KEY_TTS_ANNOUNCE_PAGE_BREAKS] ?: true,
+                tableLinearizationMode = prefs[KEY_TABLE_LINEARIZATION_MODE] ?: "ROW_WISE"
             )
         }
 
@@ -108,6 +117,24 @@ class UserPreferencesRepository(
     suspend fun setTtsSeekStep(step: Int) {
         dataStore.edit { prefs ->
             prefs[KEY_TTS_SEEK_STEP] = step.coerceIn(1, 5)
+        }
+    }
+
+    suspend fun setTtsAnnounceHeadings(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_ANNOUNCE_HEADINGS] = enabled
+        }
+    }
+
+    suspend fun setTtsAnnouncePageBreaks(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_ANNOUNCE_PAGE_BREAKS] = enabled
+        }
+    }
+
+    suspend fun setTableLinearizationMode(mode: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TABLE_LINEARIZATION_MODE] = mode
         }
     }
 }

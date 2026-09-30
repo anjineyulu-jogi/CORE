@@ -100,6 +100,18 @@ class DocumentViewerViewModel(
         _ttsController?.speakSample(sampleText)
     }
 
+    fun configureTtsStructure(announceHeadings: Boolean, announcePageBreaks: Boolean, tableMode: String = "ROW_WISE") {
+        _ttsController?.configureStructureAnnouncements(announceHeadings, announcePageBreaks, tableMode)
+    }
+
+    fun playFromNode(nodeIndex: Int) {
+        val nodes = (_uiState.value as? DocumentUiState.Success)?.nodes ?: return
+        if (!_fallbackTtsState.value.isEnabled && _ttsController?.state?.value?.isEnabled != true) {
+            toggleTts(true)
+        }
+        _ttsController?.play(nodes, startIndex = nodeIndex)
+    }
+
     fun updateTtsRate(rate: Float) {
         _ttsController?.setRate(rate)
             ?: run { _fallbackTtsState.value = _fallbackTtsState.value.copy(rate = rate) }
