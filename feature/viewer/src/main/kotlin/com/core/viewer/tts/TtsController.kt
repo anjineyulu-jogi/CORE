@@ -36,7 +36,8 @@ data class TtsUiState(
     val pitch: Float = 1.0f,
     val selectedVoiceName: String = "",
     val availableVoices: List<TtsVoiceInfo> = emptyList(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val currentEngine: String = "SYSTEM"
 )
 
 /**

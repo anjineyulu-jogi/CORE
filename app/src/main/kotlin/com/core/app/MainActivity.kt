@@ -26,6 +26,9 @@ import com.core.parser.text.HtmlDocumentParser
 import com.core.app.update.InAppUpdateManager
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.tts.AndroidTtsController
+import com.core.viewer.tts.CompositeTtsController
+import com.core.viewer.tts.SherpaNeuralTtsController
+import com.core.viewer.tts.TtsModelManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,8 +65,14 @@ class MainActivity : ComponentActivity() {
         UserPreferencesRepository(applicationContext)
     }
 
+    val modelManager by lazy {
+        TtsModelManager(applicationContext, lifecycleScope)
+    }
+
     private val ttsController by lazy {
-        AndroidTtsController(applicationContext, lifecycleScope)
+        val system = AndroidTtsController(applicationContext, lifecycleScope)
+        val neural = SherpaNeuralTtsController(applicationContext, lifecycleScope, modelManager)
+        CompositeTtsController(applicationContext, lifecycleScope, modelManager, system, neural)
     }
 
     private val inAppUpdateManager by lazy {
@@ -80,6 +89,22 @@ class MainActivity : ComponentActivity() {
 
         viewModel.attachTtsController(ttsController)
         inAppUpdateManager.checkForUpdates()
+
+        lifecycleScope.launch {
+            preferencesRepository.preferences.collect { prefs ->
+                ttsController.setEngine(prefs.ttsEngine)
+                ttsController.setRate(prefs.ttsRate)
+                ttsController.setPitch(prefs.ttsPitch)
+                if (prefs.ttsVoiceName.isNotBlank()) {
+                    ttsController.setVoice(prefs.ttsVoiceName)
+                }
+                ttsController.configureStructureAnnouncements(
+                    announceHeadings = prefs.ttsAnnounceHeadings,
+                    announcePageBreaks = prefs.ttsAnnouncePageBreaks,
+                    tableMode = prefs.tableLinearizationMode
+                )
+            }
+        }
 
         // Handle document if opened via external intent (e.g. file manager)
         intent?.data?.let { uri ->
@@ -106,6 +131,7 @@ class MainActivity : ComponentActivity() {
                     preferencesRepository = preferencesRepository,
                     bookmarkRepository = bookmarkRepository,
                     inAppUpdateManager = inAppUpdateManager,
+                    modelManager = modelManager,
                     onSelectDocumentClick = {
                         documentPickerLauncher.launch(
                             arrayOf(

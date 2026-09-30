@@ -43,3 +43,8 @@
 
 # 8. Coroutines & Flow
 -dontwarn kotlinx.coroutines.**
+
+# 9. Sherpa ONNX Native Neural TTS Engine
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keepclassmembers class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn org.apache.commons.compress.**

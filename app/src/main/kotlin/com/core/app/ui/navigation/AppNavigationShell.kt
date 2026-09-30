@@ -76,6 +76,7 @@ import com.core.app.ui.library.LibraryScreen
 import com.core.viewer.DocumentUiState
 import com.core.app.ui.settings.SettingsScreen
 import com.core.viewer.DocumentViewerViewModel
+import com.core.viewer.tts.TtsModelManager
 import com.core.viewer.ui.DocumentViewerScreen
 import kotlinx.coroutines.launch
 
@@ -106,6 +107,7 @@ fun AppNavigationShell(
     onLoadDemoDocxClick: () -> Unit = {},
     onLoadDemoPdfClick: () -> Unit = {},
     inAppUpdateManager: InAppUpdateManager? = null,
+    modelManager: TtsModelManager? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -416,6 +418,11 @@ fun AppNavigationShell(
                         onTableLinearizationModeChange = {
                             coroutineScope.launch { preferencesRepository.setTableLinearizationMode(it) }
                         },
+                        ttsEngine = userPrefs.ttsEngine,
+                        onTtsEngineChange = { engine ->
+                            coroutineScope.launch { preferencesRepository.setTtsEngine(engine) }
+                        },
+                        modelManager = modelManager,
                         updateStatus = updateStatus,
                         onCheckForUpdates = { inAppUpdateManager?.checkForUpdates() },
                         onStartUpdate = { (context as? Activity)?.let { inAppUpdateManager?.startUpdate(it) } },

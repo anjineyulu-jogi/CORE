@@ -29,4 +29,20 @@
     <string name="settings_tts_rate">Default Speech Rate</string>
     <string name="settings_tts_pitch">Default Speech Pitch</string>
     <string name="settings_tts_enabled">Speech / Audio Reader Enabled</string>
+
+    <!-- Neural TTS Engine Strings -->
+    <string name="tts_engine_title">TTS Voice Engine</string>
+    <string name="tts_engine_system">System (Built-in)</string>
+    <string name="tts_engine_piper">Neural Piper (On-device)</string>
+    <string name="tts_engine_kokoro">Neural Kokoro (On-device)</string>
+    <string name="tts_engine_desc">Choose between Android\'s built-in system speech or natural on-device neural synthesis powered by sherpa-onnx.</string>
+    <string name="tts_download_pack">Download Voice Pack (%1$s)</string>
+    <string name="tts_downloading_pack">Downloading: %1$d%% (%2$s)</string>
+    <string name="tts_extracting_pack">Extracting and optimizing voice model…</string>
+    <string name="tts_pack_installed">Voice pack installed on-device (%1$s) — Ready for offline speech</string>
+    <string name="tts_pack_not_installed">Voice pack not installed (%1$s). One-time download required for on-device neural voice.</string>
+    <string name="tts_delete_pack">Delete Voice Pack</string>
+    <string name="tts_cancel_download">Cancel Download</string>
+    <string name="tts_neural_help">On-device neural models run 100% privately on your device. No document text or speech is ever sent over the network. TalkBack screen reader users can stay on System TTS for standard synthetic voice.</string>
+    <string name="tts_pitch_neural_note">Pitch adjustment applies to System TTS. On-device neural voices speak using the model\'s natural trained pitch.</string>
 </resources>

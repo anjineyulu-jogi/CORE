@@ -1,0 +1,244 @@
+package com.core.viewer.tts
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * State representing model availability and download progress.
+ */
+sealed class ModelDownloadState {
+    object NotDownloaded : ModelDownloadState()
+    data class Downloading(val progressPercent: Int, val bytesDownloaded: Long, val totalBytes: Long) : ModelDownloadState()
+    object Extracting : ModelDownloadState()
+    object Downloaded : ModelDownloadState()
+    data class Error(val message: String) : ModelDownloadState()
+}
+
+/**
+ * Manages downloading, extracting, and verifying on-device TTS model packages.
+ * Files are kept strictly in app-private storage (`filesDir/tts_models/`).
+ */
+class TtsModelManager(
+    private val context: Context,
+    private val scope: CoroutineScope
+) {
+    companion object {
+        private const val TAG = "TtsModelManager"
+    }
+
+    private val _downloadStates = MutableStateFlow<Map<String, ModelDownloadState>>(emptyMap())
+    val downloadStates: StateFlow<Map<String, ModelDownloadState>> = _downloadStates.asStateFlow()
+
+    private val activeDownloadJobs = mutableMapOf<String, Job>()
+
+    init {
+        // Initialize state for all catalog models
+        refreshAllStates()
+    }
+
+    fun refreshAllStates() {
+        val currentMap = mutableMapOf<String, ModelDownloadState>()
+        TtsModelCatalog.ALL_MODELS.forEach { spec ->
+            currentMap[spec.id] = if (isModelDownloaded(spec)) {
+                ModelDownloadState.Downloaded
+            } else {
+                ModelDownloadState.NotDownloaded
+            }
+        }
+        _downloadStates.value = currentMap
+    }
+
+    fun isModelDownloaded(spec: TtsModelSpec): Boolean {
+        val modelDir = spec.getModelDir(context)
+        if (!modelDir.exists() || !modelDir.isDirectory) return false
+
+        // Check if an ONNX model file and tokens file exist
+        val hasOnnx = modelDir.walkTopDown().any { it.isFile && it.extension.equals("onnx", ignoreCase = true) }
+        val hasTokens = modelDir.walkTopDown().any { it.isFile && it.name.equals("tokens.txt", ignoreCase = true) }
+
+        return hasOnnx && hasTokens
+    }
+
+    fun findModelFile(spec: TtsModelSpec): File? {
+        val dir = spec.getModelDir(context)
+        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isFile && it.extension.equals("onnx", ignoreCase = true) } else null
+    }
+
+    fun findTokensFile(spec: TtsModelSpec): File? {
+        val dir = spec.getModelDir(context)
+        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isFile && it.name.equals("tokens.txt", ignoreCase = true) } else null
+    }
+
+    fun findDataDir(spec: TtsModelSpec): File? {
+        val dir = spec.getModelDir(context)
+        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) } else null
+    }
+
+    fun findKokoroVoicesFile(spec: TtsModelSpec): File? {
+        val dir = spec.getModelDir(context)
+        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isFile && (it.name.equals("voices.bin", ignoreCase = true) || it.name.endsWith(".bin")) } else null
+    }
+
+    fun downloadModel(spec: TtsModelSpec) {
+        if (activeDownloadJobs[spec.id]?.isActive == true) return
+
+        val job = scope.launch(Dispatchers.IO) {
+            updateState(spec.id, ModelDownloadState.Downloading(0, 0, spec.sizeBytes))
+            val targetDir = spec.getModelDir(context)
+            val tempArchive = File(context.cacheDir, "model_dl_${spec.id}.tar.bz2")
+
+            try {
+                // Check disk space
+                val usableSpace = context.filesDir.usableSpace
+                val requiredSpace = (spec.sizeBytes * 2.5).toLong()
+                if (usableSpace < requiredSpace) {
+                    throw IllegalStateException("Insufficient disk space. Needed ~${spec.estimatedSizeText}, but only ${usableSpace / (1024 * 1024)} MB available.")
+                }
+
+                // Download archive
+                val url = URL(spec.downloadUrl)
+                val connection = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 60000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "CORE-Accessible-Reader-Android")
+                }
+
+                val responseCode = connection.responseCode
+                if (responseCode !in 200..299) {
+                    throw IllegalStateException("Server returned HTTP $responseCode")
+                }
+
+                val totalLength = if (connection.contentLengthLong > 0) connection.contentLengthLong else spec.sizeBytes
+                var bytesReadTotal = 0L
+
+                connection.inputStream.use { input ->
+                    FileOutputStream(tempArchive).use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var read: Int
+                        var lastReportedPercent = 0
+
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            bytesReadTotal += read
+                            val percent = if (totalLength > 0) ((bytesReadTotal * 100) / totalLength).toInt().coerceIn(0, 99) else 50
+                            if (percent != lastReportedPercent) {
+                                lastReportedPercent = percent
+                                updateState(spec.id, ModelDownloadState.Downloading(percent, bytesReadTotal, totalLength))
+                            }
+                        }
+                    }
+                }
+
+                // Extract archive
+                updateState(spec.id, ModelDownloadState.Extracting)
+                if (!targetDir.exists()) {
+                    targetDir.mkdirs()
+                }
+
+                extractTarBz2(tempArchive, targetDir)
+
+                // Verify extraction
+                if (isModelDownloaded(spec)) {
+                    updateState(spec.id, ModelDownloadState.Downloaded)
+                    Log.i(TAG, "Successfully downloaded and verified model ${spec.id}")
+                } else {
+                    throw IllegalStateException("Archive extracted but model files (.onnx / tokens.txt) were not found.")
+                }
+            } catch (e: CancellationException) {
+                Log.i(TAG, "Download cancelled for ${spec.id}")
+                updateState(spec.id, ModelDownloadState.NotDownloaded)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to download model ${spec.id}", e)
+                updateState(spec.id, ModelDownloadState.Error(e.localizedMessage ?: "Download failed"))
+            } finally {
+                if (tempArchive.exists()) {
+                    tempArchive.delete()
+                }
+                activeDownloadJobs.remove(spec.id)
+            }
+        }
+
+        activeDownloadJobs[spec.id] = job
+    }
+
+    fun cancelDownload(specId: String) {
+        activeDownloadJobs[specId]?.cancel()
+        activeDownloadJobs.remove(specId)
+        updateState(specId, ModelDownloadState.NotDownloaded)
+    }
+
+    fun deleteModel(spec: TtsModelSpec): Boolean {
+        cancelDownload(spec.id)
+        val dir = spec.getModelDir(context)
+        val success = if (dir.exists()) dir.deleteRecursively() else true
+        updateState(spec.id, ModelDownloadState.NotDownloaded)
+        return success
+    }
+
+    private fun extractTarBz2(archiveFile: File, targetDir: File) {
+        val canonicalDest = targetDir.canonicalFile
+        FileInputStream(archiveFile).use { fileIn ->
+            BufferedInputStream(fileIn).use { bufferedIn ->
+                BZip2CompressorInputStream(bufferedIn).use { bzIn ->
+                    TarArchiveInputStream(bzIn).use { tarIn ->
+                        var entry = tarIn.nextEntry
+                        while (entry != null) {
+                            // Strip top-level directory if present to normalize paths
+                            val entryPath = entry.name.replace('\\', '/')
+                            val normalizedRelativePath = if (entryPath.contains('/')) {
+                                entryPath.substringAfter('/')
+                            } else {
+                                entryPath
+                            }
+
+                            if (normalizedRelativePath.isNotBlank()) {
+                                val outputFile = File(canonicalDest, normalizedRelativePath)
+                                if (!outputFile.canonicalFile.startsWith(canonicalDest)) {
+                                    throw SecurityException("Zip slip detected in archive: ${entry.name}")
+                                }
+
+                                if (entry.isDirectory) {
+                                    outputFile.mkdirs()
+                                } else {
+                                    outputFile.parentFile?.mkdirs()
+                                    FileOutputStream(outputFile).use { out ->
+                                        val buf = ByteArray(16 * 1024)
+                                        var len: Int
+                                        while (tarIn.read(buf).also { len = it } != -1) {
+                                            out.write(buf, 0, len)
+                                        }
+                                    }
+                                }
+                            }
+                            entry = tarIn.nextEntry
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateState(specId: String, state: ModelDownloadState) {
+        val current = _downloadStates.value.toMutableMap()
+        current[specId] = state
+        _downloadStates.value = current
+    }
+}

@@ -25,8 +25,19 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.runtime.collectAsState
+import com.core.viewer.tts.ModelDownloadState
+import com.core.viewer.tts.TtsEngineType
+import com.core.viewer.tts.TtsModelCatalog
+import com.core.viewer.tts.TtsModelManager
+import com.core.viewer.tts.TtsModelSpec
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -89,6 +100,9 @@ fun SettingsScreen(
     onTtsAnnouncePageBreaksChange: (Boolean) -> Unit = {},
     tableLinearizationMode: String = "ROW_WISE",
     onTableLinearizationModeChange: (String) -> Unit = {},
+    ttsEngine: String = TtsEngineType.SYSTEM,
+    onTtsEngineChange: (String) -> Unit = {},
+    modelManager: TtsModelManager? = null,
     updateStatus: UpdateStatus = UpdateStatus.Idle,
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
@@ -213,6 +227,205 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
+                // 1. TTS Engine Selector
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("TTS Engine Mode", fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Select between standard Android system voices and natural on-device neural synthesis powered by sherpa-onnx.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = ttsEngine == TtsEngineType.SYSTEM,
+                        onClick = { onTtsEngineChange(TtsEngineType.SYSTEM) },
+                        label = { Text("System") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = ttsEngine == TtsEngineType.NEURAL_PIPER,
+                        onClick = { onTtsEngineChange(TtsEngineType.NEURAL_PIPER) },
+                        label = { Text("Piper") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = ttsEngine == TtsEngineType.NEURAL_KOKORO,
+                        onClick = { onTtsEngineChange(TtsEngineType.NEURAL_KOKORO) },
+                        label = { Text("Kokoro") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // 2. Model Download / Status Card (for Neural Engines)
+                if (ttsEngine != TtsEngineType.SYSTEM) {
+                    val activeSpec = if (ttsEngine == TtsEngineType.NEURAL_PIPER) {
+                        TtsModelCatalog.PIPER_LESSAC
+                    } else {
+                        TtsModelCatalog.KOKORO_MULTI
+                    }
+                    val downloadStates by (modelManager?.downloadStates ?: MutableStateFlow(emptyMap())).collectAsState()
+                    val dlState = downloadStates[activeSpec.id]
+                        ?: if (modelManager?.isModelDownloaded(activeSpec) == true) ModelDownloadState.Downloaded else ModelDownloadState.NotDownloaded
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = activeSpec.displayName,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = activeSpec.estimatedSizeText,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = activeSpec.description,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "License: ${activeSpec.license}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            when (val state = dlState) {
+                                is ModelDownloadState.Downloaded -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Installed & Ready",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { modelManager?.deleteModel(activeSpec) },
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Remove", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                is ModelDownloadState.Downloading -> {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        LinearProgressIndicator(
+                                            progress = { state.progressPercent / 100f },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Downloading: ${state.progressPercent}% (${state.bytesDownloaded / (1024 * 1024)} MB)",
+                                                fontSize = 11.sp
+                                            )
+                                            Button(
+                                                onClick = { modelManager?.cancelDownload(activeSpec.id) },
+                                                modifier = Modifier.height(28.dp)
+                                            ) {
+                                                Text("Cancel", fontSize = 11.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                is ModelDownloadState.Extracting -> {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Extracting & verifying model files...",
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                is ModelDownloadState.Error -> {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = "Error: ${state.message}",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Button(
+                                            onClick = { modelManager?.downloadModel(activeSpec) },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Retry Download (${activeSpec.estimatedSizeText})")
+                                        }
+                                    }
+                                }
+                                is ModelDownloadState.NotDownloaded -> {
+                                    Button(
+                                        onClick = { modelManager?.downloadModel(activeSpec) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Download Voice Pack (${activeSpec.estimatedSizeText})")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "On-device neural models run 100% privately on your device. No document text or audio is ever sent to the network. TalkBack screen reader users can stay on System TTS for standard synthetic voice.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(modifier = Modifier.height(16.dp))
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -254,6 +467,14 @@ fun SettingsScreen(
                     steps = 7,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (ttsEngine != TtsEngineType.SYSTEM) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Pitch adjustment applies to System TTS. On-device neural voices speak using the model's natural trained pitch.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Controls the speech rate and voice pitch for in-reader Text-To-Speech. Automatically saved and applied during document playback.",

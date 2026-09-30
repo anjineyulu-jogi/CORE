@@ -57,4 +57,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     debugImplementation(libs.androidx.compose.ui.tooling)
+
+    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx:1.13.8")
+    implementation("org.apache.commons:commons-compress:1.26.1")
 }

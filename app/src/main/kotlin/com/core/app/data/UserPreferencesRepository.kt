@@ -28,7 +28,8 @@ data class UserPreferences(
     val ttsSeekStep: Int = 1,
     val ttsAnnounceHeadings: Boolean = true,
     val ttsAnnouncePageBreaks: Boolean = true,
-    val tableLinearizationMode: String = "ROW_WISE"
+    val tableLinearizationMode: String = "ROW_WISE",
+    val ttsEngine: String = "SYSTEM"
 )
 
 val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "core_user_preferences")
@@ -53,6 +54,7 @@ class UserPreferencesRepository(
         val KEY_TTS_ANNOUNCE_HEADINGS = booleanPreferencesKey("tts_announce_headings")
         val KEY_TTS_ANNOUNCE_PAGE_BREAKS = booleanPreferencesKey("tts_announce_page_breaks")
         val KEY_TABLE_LINEARIZATION_MODE = stringPreferencesKey("table_linearization_mode")
+        val KEY_TTS_ENGINE = stringPreferencesKey("tts_engine")
     }
 
     val preferences: Flow<UserPreferences> = dataStore.data
@@ -74,7 +76,8 @@ class UserPreferencesRepository(
                 ttsSeekStep = prefs[KEY_TTS_SEEK_STEP] ?: 1,
                 ttsAnnounceHeadings = prefs[KEY_TTS_ANNOUNCE_HEADINGS] ?: true,
                 ttsAnnouncePageBreaks = prefs[KEY_TTS_ANNOUNCE_PAGE_BREAKS] ?: true,
-                tableLinearizationMode = prefs[KEY_TABLE_LINEARIZATION_MODE] ?: "ROW_WISE"
+                tableLinearizationMode = prefs[KEY_TABLE_LINEARIZATION_MODE] ?: "ROW_WISE",
+                ttsEngine = prefs[KEY_TTS_ENGINE] ?: "SYSTEM"
             )
         }
 
@@ -135,6 +138,12 @@ class UserPreferencesRepository(
     suspend fun setTableLinearizationMode(mode: String) {
         dataStore.edit { prefs ->
             prefs[KEY_TABLE_LINEARIZATION_MODE] = mode
+        }
+    }
+
+    suspend fun setTtsEngine(engine: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_ENGINE] = engine
         }
     }
 }
