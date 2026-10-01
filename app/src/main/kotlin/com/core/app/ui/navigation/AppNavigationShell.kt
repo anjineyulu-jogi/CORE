@@ -153,9 +153,9 @@ fun AppNavigationShell(
         }
     }
 
-    // Automatically switch to Reader when a document starts loading or is loaded
+    // Automatically switch to Reader when a document starts loading, is loaded, or errors
     LaunchedEffect(uiState) {
-        if (uiState is DocumentUiState.Loading || uiState is DocumentUiState.Success) {
+        if (uiState is DocumentUiState.Loading || uiState is DocumentUiState.Success || uiState is DocumentUiState.Error) {
             if (currentTab == AppTab.HOME || currentTab == AppTab.LIBRARY) {
                 currentTab = AppTab.READER
             }

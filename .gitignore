@@ -41,3 +41,6 @@ captures/
 *.der
 keystore.properties
 /keystore.properties
+
+# Scratch / Local test artifacts
+scratch/

@@ -1,0 +1,12 @@
+# CORE Accessible Reader Quick Guide
+
+Welcome to CORE! This document demonstrates structured text navigation.
+
+## Features Overview
+- Semantic Headings (Levels 1, 2, 3)
+- High contrast and dynamic font scaling
+- TalkBack 1:1 semantic mapping
+- Neural and System Text-To-Speech
+- Instant bookmarking and search
+
+Enjoy accessible reading without barriers!

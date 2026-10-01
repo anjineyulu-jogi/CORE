@@ -235,7 +235,7 @@ class DocumentViewerViewModel(
                         parserRegistry.parseDocument(meta.mimeType, s)
                     }
                 }
-                val processedNodes = ensurePageBreaks(rawNodes)
+                val processedNodes = ensurePageBreaks(rawNodes, meta)
                 _uiState.value = DocumentUiState.Success(
                     meta = meta,
                     nodes = processedNodes
@@ -249,7 +249,7 @@ class DocumentViewerViewModel(
         }
     }
 
-    private fun ensurePageBreaks(nodes: List<DocumentNode>): List<DocumentNode> {
+    private fun ensurePageBreaks(nodes: List<DocumentNode>, meta: DocumentMeta): List<DocumentNode> {
         if (nodes.isEmpty()) return emptyList()
         val hasExplicitBreaks = nodes.any { it is DocumentNode.PageBreak }
         if (hasExplicitBreaks) {
@@ -267,6 +267,27 @@ class DocumentViewerViewModel(
                     is DocumentNode.Table -> node.copy(readingOrder = currentOrder++)
                 }
             }
+        }
+
+        if (meta.mimeType.contains("pdf", ignoreCase = true)) {
+            // 1-page PDF without explicit break emitted
+            var currentOrder = 0
+            val result = mutableListOf<DocumentNode>()
+            result.add(DocumentNode.PageBreak(readingOrder = currentOrder++, pageNumber = 1, totalPages = 1))
+            nodes.forEach { node ->
+                result.add(
+                    when (node) {
+                        is DocumentNode.PageBreak -> node.copy(readingOrder = currentOrder++, totalPages = 1)
+                        is DocumentNode.Heading -> node.copy(readingOrder = currentOrder++)
+                        is DocumentNode.Paragraph -> node.copy(readingOrder = currentOrder++)
+                        is DocumentNode.ListItem -> node.copy(readingOrder = currentOrder++)
+                        is DocumentNode.Link -> node.copy(readingOrder = currentOrder++)
+                        is DocumentNode.Image -> node.copy(readingOrder = currentOrder++)
+                        is DocumentNode.Table -> node.copy(readingOrder = currentOrder++)
+                    }
+                )
+            }
+            return result
         }
 
         // For DOCX without explicit page breaks: calculate virtual pages (~16 nodes per page)

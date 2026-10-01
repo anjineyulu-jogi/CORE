@@ -15,9 +15,9 @@ This folder contains the production-signed artifacts for **CORE: Accessible Docu
 
 | File | Size | SHA256 Checksum | Purpose |
 |------|------|-----------------|---------|
-| [`app-release.aab`](./app-release.aab) | ~27.1 MB (28,466,336 bytes) | `9D29573BD4167645D0F78E6763738EF0AB825A5D128E039C9887BA40EBF7B0E1` | **Google Play Store App Bundle** (Upload to Google Play Console) |
-| [`app-release.apk`](./app-release.apk) | ~46.7 MB (49,020,439 bytes) | `A70B353572F5E924A8F971613536744454D364679F40FF21A750B3323A211848` | **Direct Installable Signed APK** (Sideloading, enterprise, distribution) |
-| [`mapping.txt`](./mapping.txt) | ~39.8 MB (41,794,725 bytes) | — | **R8 / ProGuard Deobfuscation File** (Upload to Google Play Console under App Bundle > Deobfuscation files) |
+| [`app-release.aab`](./app-release.aab) | ~27.1 MB (28,470,711 bytes) | `C3EFD4890024BEEB95F648B2990262554F7E48A7FC73F051E4B0C87292BB4C4A` | **Google Play Store App Bundle** (Upload to Google Play Console) |
+| [`app-release.apk`](./app-release.apk) | ~46.7 MB (49,022,524 bytes) | `AE84E747D86AC74642B90B627E83E47B3DDA45DE85587C3B2EBCB856B40A85C4` | **Direct Installable Signed APK** (Sideloading, enterprise, distribution) |
+| [`mapping.txt`](./mapping.txt) | ~39.8 MB (41,807,974 bytes) | — | **R8 / ProGuard Deobfuscation File** (Upload to Google Play Console under App Bundle > Deobfuscation files) |
 | [`output-metadata.json`](./output-metadata.json) | 702 bytes | — | AGP release build output metadata |
 
 ## Signing Key Details

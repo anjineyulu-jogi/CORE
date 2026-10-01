@@ -152,8 +152,6 @@ class InAppUpdateManager(
                 }
             }
         } catch (_: Exception) {}
-
-        checkFirebaseAppDistributionUpdates()
     }
 
     fun onDestroy() {

@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * Main Activity orchestrating the CORE engine.
@@ -106,8 +107,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Handle document if opened via external intent (e.g. file manager)
-        intent?.data?.let { uri ->
+        // Handle document if opened via external intent (e.g. file manager or share)
+        extractUriFromIntent(intent)?.let { uri ->
             loadDocumentFromUri(uri)
         }
 
@@ -168,6 +169,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    },
+                    onLoadDemoDocxClick = {
+                        loadDocumentFromAsset("sample_college_paper.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                    },
+                    onLoadDemoPdfClick = {
+                        loadDocumentFromAsset("sample_accessible_guide.pdf", "application/pdf")
                     }
                 )
             }
@@ -177,9 +184,75 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.data?.let { uri ->
+        extractUriFromIntent(intent)?.let { uri ->
             loadDocumentFromUri(uri)
         }
+    }
+
+    private fun extractUriFromIntent(intent: Intent?): Uri? {
+        if (intent == null) return null
+
+        // 1. Direct intent data
+        intent.data?.let { return it }
+
+        // 2. ClipData (common for file managers and Android shares)
+        intent.clipData?.let { clipData ->
+            if (clipData.itemCount > 0) {
+                clipData.getItemAt(0)?.uri?.let { return it }
+            }
+        }
+
+        // 3. EXTRA_STREAM (ACTION_SEND)
+        @Suppress("DEPRECATION")
+        val streamUri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }
+        if (streamUri != null) return streamUri
+
+        return null
+    }
+
+    private fun openInputStreamForUri(uri: Uri): InputStream? {
+        // 1. Direct file access if scheme is "file" or path exists
+        if (uri.scheme == "file" || uri.scheme == null) {
+            val path = uri.path
+            if (!path.isNullOrBlank()) {
+                val f = File(path)
+                if (f.exists() && f.canRead()) {
+                    try {
+                        return FileInputStream(f)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        // 2. Open via ContentResolver
+        try {
+            val stream = contentResolver.openInputStream(uri)
+            if (stream != null) return stream
+        } catch (_: Exception) {}
+
+        // 3. Fallback: try openFileDescriptor (works for some content providers where openInputStream fails)
+        try {
+            val pfd = contentResolver.openFileDescriptor(uri, "r")
+            if (pfd != null) {
+                return FileInputStream(pfd.fileDescriptor)
+            }
+        } catch (_: Exception) {}
+
+        // 4. Fallback for raw paths encoded in uri
+        uri.path?.let { p ->
+            val f = File(p)
+            if (f.exists() && f.canRead()) {
+                try {
+                    return FileInputStream(f)
+                } catch (_: Exception) {}
+            }
+        }
+
+        return null
     }
 
     private fun loadDocumentFromFile(file: File, displayName: String, fallbackMimeType: String, originalId: String? = null) {
@@ -209,6 +282,8 @@ class MainActivity : ComponentActivity() {
             mimeType
         } else if (assetName.endsWith(".pdf", ignoreCase = true)) {
             "application/pdf"
+        } else if (assetName.endsWith(".txt", ignoreCase = true)) {
+            "text/plain"
         } else {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         }
@@ -216,18 +291,24 @@ class MainActivity : ComponentActivity() {
             name = assetName,
             mimeType = safeMime
         )
-        lifecycleScope.launch {
-            historyRepository.recordDocument(
-                id = "asset://$assetName",
-                displayName = assetName,
-                mimeType = safeMime,
-                sizeBytes = 0L,
-                isAsset = true,
-                assetName = assetName
-            )
-        }
-        viewModel.loadDocument(meta) {
-            assets.open(assetName)
+        try {
+            assets.open(assetName).close()
+
+            lifecycleScope.launch {
+                historyRepository.recordDocument(
+                    id = "asset://$assetName",
+                    displayName = assetName,
+                    mimeType = safeMime,
+                    sizeBytes = 0L,
+                    isAsset = true,
+                    assetName = assetName
+                )
+            }
+            viewModel.loadDocument(meta) {
+                assets.open(assetName)
+            }
+        } catch (e: Exception) {
+            viewModel.setError("Sample document '$assetName' is not found in app resources.", e)
         }
     }
 
@@ -266,30 +347,26 @@ class MainActivity : ComponentActivity() {
                 viewModel.loadDocument(finalMeta) {
                     FileInputStream(localFile)
                 }
-            } catch (e: SecurityException) {
-                viewModel.setError("System file access permission has expired for '$displayName'. Please tap 'Open Document' to re-select it.", e)
             } catch (e: Exception) {
                 // If local sandbox copying fails, attempt direct streaming as fallback
                 try {
-                    val fallbackMeta = DocumentMeta(
-                        name = displayName,
-                        mimeType = initialMime,
-                        sizeBytes = sizeBytes
-                    )
-                    historyRepository.recordDocument(
-                        id = originalId ?: uri.toString(),
-                        displayName = displayName,
-                        mimeType = initialMime,
-                        sizeBytes = sizeBytes,
-                        isAsset = false
-                    )
-                    viewModel.loadDocument(fallbackMeta) {
-                        contentResolver.openInputStream(uri)
+                    val canOpen = withContext(Dispatchers.IO) {
+                        openInputStreamForUri(uri)?.use { true } ?: false
                     }
-                } catch (err: SecurityException) {
-                    viewModel.setError("System file access permission has expired for '$displayName'. Please tap 'Open Document' to re-select it.", err)
+                    if (canOpen) {
+                        val fallbackMeta = DocumentMeta(
+                            name = displayName,
+                            mimeType = initialMime,
+                            sizeBytes = sizeBytes
+                        )
+                        viewModel.loadDocument(fallbackMeta) {
+                            openInputStreamForUri(uri)
+                        }
+                    } else {
+                        viewModel.setError("Could not access '$displayName'. The file may have been moved, deleted, or requires permission.", e)
+                    }
                 } catch (err: Exception) {
-                    viewModel.setError("Could not load $displayName: ${err.localizedMessage}", err)
+                    viewModel.setError("Could not load $displayName: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
                 }
             }
         }
@@ -314,7 +391,15 @@ class MainActivity : ComponentActivity() {
         val sandbox = getSandboxFileFor(record.displayName)
         if (sandbox.exists() && sandbox.length() > 0) return sandbox
 
-        // 3. Scan library_docs directory for existing files matching safeBase
+        // 3. Direct file or file:// URI check
+        if (record.id.startsWith("file://")) {
+            val file = File(Uri.parse(record.id).path ?: "")
+            if (file.exists() && file.length() > 0) return file
+        } else if (File(record.id).exists() && File(record.id).length() > 0) {
+            return File(record.id)
+        }
+
+        // 4. Scan library_docs directory for existing files matching safeBase
         val dir = File(filesDir, "library_docs")
         if (dir.exists() && dir.isDirectory) {
             val safeBase = record.displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(30)
@@ -328,11 +413,19 @@ class MainActivity : ComponentActivity() {
     private fun copyUriToInternalStorage(uri: Uri, displayName: String): File {
         val targetFile = getSandboxFileFor(displayName)
 
-        contentResolver.openInputStream(uri)?.use { input ->
+        val stream = openInputStreamForUri(uri)
+            ?: throw IOException("Cannot open input stream for $uri")
+
+        stream.use { input ->
             targetFile.outputStream().use { output ->
                 input.copyTo(output)
             }
-        } ?: throw IOException("Cannot open input stream for $uri")
+        }
+
+        if (!targetFile.exists() || targetFile.length() == 0L) {
+            targetFile.delete()
+            throw IOException("Copied document is empty for $displayName")
+        }
 
         return targetFile
     }
@@ -385,6 +478,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } catch (_: Exception) {}
+
+        if (name.contains("/")) {
+            name = name.substringAfterLast("/")
+        }
+        if (name.isBlank()) {
+            name = "Document"
+        }
 
         return Pair(name, size)
     }
