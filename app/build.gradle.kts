@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -67,17 +67,22 @@ android {
             firebaseAppDistribution {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
-                releaseNotes = "CORE Accessible Reader v1.0.0"
+                releaseNotes = "CORE Accessible Reader v1.0.1-beta"
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }
             }
         }
         debug {
+            signingConfig = if (hasKeystoreProps) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             firebaseAppDistribution {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
-                releaseNotes = "CORE Debug build for accessibility testing"
+                releaseNotes = "CORE Debug build for accessibility testing (v1.0.1-beta)"
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }
