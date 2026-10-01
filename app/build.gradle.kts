@@ -68,7 +68,7 @@ android {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
                 groups = "internal-testers, accessibility-testers"
-                testers = "hello@cocalit.in, core-beta-testers@cocalit.in"
+                testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
                 releaseNotes = """
                     CORE v1.0.2-beta:
                     - Hardened Neural TTS engine (Piper & Kokoro) against crashes and isolated execution safely.
@@ -92,7 +92,7 @@ android {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
                 groups = "internal-testers, accessibility-testers"
-                testers = "hello@cocalit.in, core-beta-testers@cocalit.in"
+                testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
                 releaseNotes = "CORE Debug v1.0.2-beta: Neural TTS & System TTS dual-picker accessibility test build."
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
