@@ -60,8 +60,7 @@
         "Open navigation drawer and navigate to Settings",
         "Select seek jump step (1, 2, 3, or 5 sections)",
         "Select English voice from dropdown",
-        "Tap Test Selected Voice and verify speech output",
-        "Verify Copyright displays CORE, a subsidiary of COCALIT & Company"
+        "Tap Test Selected Voice and verify speech output"
       ],
       "expectedResult": "Preferences persist and apply across the reader and TTS engine."
     },
@@ -149,6 +148,18 @@
         "Verify tester emails and release notes are specified"
       ],
       "expectedResult": "Distribution configuration properly assigns tester groups and release documentation."
+    },
+    {
+      "id": "TC13_RemovalOfLicenseAndTechnicalTags",
+      "title": "UI License and Technical Tag Elimination",
+      "goal": "Verify that all unnecessary proprietary license cards, copyright sections, and technical license badges have been removed from the user interface.",
+      "steps": [
+        "Navigate to Settings screen",
+        "Scroll through all sections from Speech & Audio to Application Updates",
+        "Verify no Engine Architecture & License card or proprietary copyright text is displayed",
+        "Verify no distracting technical license tags appear on voice cards or settings controls"
+      ],
+      "expectedResult": "The user interface is completely clean and free of unnecessary license or copyright disclosures."
     }
   ]
 }

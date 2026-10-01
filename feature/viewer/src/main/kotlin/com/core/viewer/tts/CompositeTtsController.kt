@@ -50,7 +50,7 @@ class CompositeTtsController(
                 val targetEngine = requestedEngine
                 if (targetEngine == TtsEngineType.NEURAL_PIPER || targetEngine == TtsEngineType.NEURAL_KOKORO) {
                     val spec = TtsModelCatalog.getDefaultModelForEngine(targetEngine)
-                    if (spec != null && states[spec.id] is ModelDownloadState.Downloaded && activeEngine != targetEngine) {
+                    if (spec != null && states[spec.id] is ModelDownloadState.Downloaded && (activeController !== neuralController || activeEngine != targetEngine)) {
                         Log.i(TAG, "Model ${spec.id} download completed. Auto-activating $targetEngine.")
                         setEngine(targetEngine, force = true)
                     }
@@ -65,7 +65,7 @@ class CompositeTtsController(
      */
     fun setEngine(engine: String, force: Boolean = false) {
         requestedEngine = engine
-        if (!force && activeEngine == engine && activeController.state.value.isAvailable) return
+        if (!force && activeEngine == engine && activeController === neuralController && activeController.state.value.isAvailable) return
 
         // Stop current engine cleanly before switching
         activeController.stop()
@@ -80,10 +80,10 @@ class CompositeTtsController(
                         activeController = neuralController
                         Log.i(TAG, "Switched to Neural Piper engine")
                     } else {
-                        fallbackToSystem("Neural Piper engine failed to initialize. Using System TTS.")
+                        fallbackToSystem("Neural Piper engine failed to initialize. Using System TTS.", keepEngine = TtsEngineType.NEURAL_PIPER)
                     }
                 } else {
-                    fallbackToSystem("Piper neural voice is not downloaded. Download it in Settings to use on-device neural voice.")
+                    fallbackToSystem("Piper neural voice is not downloaded. Download it in Settings to use on-device neural voice.", keepEngine = TtsEngineType.NEURAL_PIPER)
                 }
             }
             TtsEngineType.NEURAL_KOKORO -> {
@@ -95,10 +95,10 @@ class CompositeTtsController(
                         activeController = neuralController
                         Log.i(TAG, "Switched to Neural Kokoro engine")
                     } else {
-                        fallbackToSystem("Neural Kokoro engine failed to initialize. Using System TTS.")
+                        fallbackToSystem("Neural Kokoro engine failed to initialize. Using System TTS.", keepEngine = TtsEngineType.NEURAL_KOKORO)
                     }
                 } else {
-                    fallbackToSystem("Kokoro neural voice is not downloaded. Download it in Settings to use on-device neural voice.")
+                    fallbackToSystem("Kokoro neural voice is not downloaded. Download it in Settings to use on-device neural voice.", keepEngine = TtsEngineType.NEURAL_KOKORO)
                 }
             }
             else -> {
@@ -111,13 +111,13 @@ class CompositeTtsController(
         observeActiveControllerState()
     }
 
-    private fun fallbackToSystem(reason: String) {
+    private fun fallbackToSystem(reason: String, keepEngine: String? = null) {
         Log.w(TAG, "Falling back to System TTS: $reason")
-        activeEngine = TtsEngineType.SYSTEM
+        activeEngine = keepEngine ?: TtsEngineType.SYSTEM
         activeController = systemController
         _state.value = systemController.state.value.copy(
             errorMessage = reason,
-            currentEngine = TtsEngineType.SYSTEM
+            currentEngine = activeEngine
         )
     }
 

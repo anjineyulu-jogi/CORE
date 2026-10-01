@@ -153,6 +153,13 @@ fun AppNavigationShell(
         }
     }
 
+    // Stop TTS when entering Settings screen
+    LaunchedEffect(showSettings) {
+        if (showSettings) {
+            viewModel.stopTts()
+        }
+    }
+
     // Automatically switch to Reader when a document starts loading, is loaded, or errors
     LaunchedEffect(uiState) {
         if (uiState is DocumentUiState.Loading || uiState is DocumentUiState.Success || uiState is DocumentUiState.Error) {

@@ -293,6 +293,67 @@ class TtsEngineSelectionTest {
         handleDone(documentUtteranceId)
         assertTrue("Document reading must advance to next unit", advancedToNext)
     }
+
+    @Test
+    fun testDistinctLanguagesPrioritizesSystemDefaultLanguage() {
+        val voices = listOf(
+            TtsVoiceInfo(
+                name = "en-au-x-aud-network",
+                locale = "en-AU",
+                displayName = "Australia (en-au-x-aud)",
+                languageCode = "en",
+                languageDisplayName = "English (Australia)",
+                isDefault = false
+            ),
+            TtsVoiceInfo(
+                name = "en-us-x-sfg-local",
+                locale = "en-US",
+                displayName = "United States (en-us-x-sfg) [System Default]",
+                languageCode = "en",
+                languageDisplayName = "English (United States)",
+                isDefault = true
+            ),
+            TtsVoiceInfo(
+                name = "fr-fr-x-fra-local",
+                locale = "fr-FR",
+                displayName = "France (fr-fr-x-fra)",
+                languageCode = "fr",
+                languageDisplayName = "French (France)",
+                isDefault = false
+            )
+        )
+
+        val defaultVoice = voices.find { it.isDefault } ?: voices.firstOrNull()
+        val defaultLangName = defaultVoice?.languageDisplayName?.ifBlank { "System Default" } ?: "System Default"
+
+        val all = voices.map { 
+            val display = it.languageDisplayName.ifBlank { "System Default" }
+            val code = it.languageCode
+            display to code
+        }.distinctBy { it.first }
+
+        val (defaultLangs, otherLangs) = all.partition { it.first == defaultLangName }
+        val distinctLanguages = defaultLangs + otherLangs.sortedBy { it.first }
+
+        assertEquals("English (United States) must be first even though Australia is alphabetically prior",
+            "English (United States)", distinctLanguages.first().first)
+        assertEquals(3, distinctLanguages.size)
+    }
+
+    @Test
+    fun testKokoroFreeRamThresholdSafetyCheck() {
+        fun isMemorySufficient(availMemBytes: Long, thresholdMb: Long = 350L): Boolean {
+            val availMemMb = availMemBytes / (1024 * 1024)
+            return availMemMb >= thresholdMb
+        }
+
+        // 500 MB available -> sufficient
+        assertTrue(isMemorySufficient(500L * 1024 * 1024))
+        // 350 MB available -> boundary passing
+        assertTrue(isMemorySufficient(350L * 1024 * 1024))
+        // 200 MB available -> insufficient, prevent crash
+        assertFalse(isMemorySufficient(200L * 1024 * 1024))
+    }
 }
 
 

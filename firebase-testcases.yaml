@@ -80,7 +80,6 @@ testCases:
       - "Select an available English voice (e.g. en-us or en-gb)."
       - "Tap 'Test Selected Voice' button."
       - "Verify audible speech sample plays using the chosen voice."
-      - "Verify the Copyright footer displays 'CORE, a subsidiary of COCALIT & Company'."
     expectedResult: "Preferences are stored in DataStore and applied immediately across the reader and TTS engine."
 
   - id: "TC06_BugReportingAndSupportContact"
@@ -176,4 +175,16 @@ testCases:
       - "Verify tester email distribution list is assigned."
       - "Verify release notes detail TTS improvements and accessibility fixes."
     expectedResult: "Distribution configuration properly assigns tester groups and release documentation."
+
+  - id: "TC13_RemovalOfLicenseAndTechnicalTags"
+    title: "UI License and Technical Tag Elimination"
+    goal: "Verify that all unnecessary proprietary license cards, copyright sections, and technical license badges have been removed from the user interface."
+    preconditions:
+      - "App is open in Settings screen."
+    steps:
+      - "Navigate to Settings screen."
+      - "Scroll through all sections from Speech & Audio to Application Updates."
+      - "Verify no 'Engine Architecture & License' card or proprietary copyright text is displayed."
+      - "Verify no distracting technical license tags appear on voice cards or settings controls."
+    expectedResult: "The user interface is completely clean and free of unnecessary license or copyright disclosures."
 

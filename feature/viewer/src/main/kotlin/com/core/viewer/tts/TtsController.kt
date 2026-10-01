@@ -83,6 +83,8 @@ class AndroidTtsController(
     private var currentNodes: List<DocumentNode> = emptyList()
     private val readableUnits = mutableListOf<Pair<Int, String>>() // (nodeIndex, textToSpeak)
     private var activeUnitIndex: Int = -1
+    private var isPreviewingSample: Boolean = false
+    private var isDocumentPlaying: Boolean = false
 
     init {
         try {
@@ -138,18 +140,31 @@ class AndroidTtsController(
                 override fun onDone(utteranceId: String?) {
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
-                            // Sample preview complete: stop speaking indicator, DO NOT advance reading cursor
+                            isPreviewingSample = false
                             _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
                         } else if (utteranceId?.startsWith(UTTERANCE_PREFIX) == true) {
-                            // Advance to the next readable unit
-                            advanceToNextUnit(autoPlay = true)
+                            if (!isPreviewingSample && isDocumentPlaying) {
+                                advanceToNextUnit(autoPlay = true)
+                            }
                         }
+                    }
+                }
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    scope.launch(Dispatchers.Main) {
+                        if (utteranceId == "sample_preview") {
+                            isPreviewingSample = false
+                        }
+                        _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
                     }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     scope.launch(Dispatchers.Main) {
+                        if (utteranceId == "sample_preview") {
+                            isPreviewingSample = false
+                        }
                         _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
                     }
                 }
@@ -157,13 +172,16 @@ class AndroidTtsController(
                 override fun onError(utteranceId: String?, errorCode: Int) {
                     Log.w(TAG, "TTS utterance error: $errorCode for $utteranceId")
                     scope.launch(Dispatchers.Main) {
+                        if (utteranceId == "sample_preview") {
+                            isPreviewingSample = false
+                        }
                         _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
                     }
                 }
             })
 
-            val defaultLocale = tts.defaultVoice?.locale ?: Locale.getDefault()
-            val defaultVoiceName = tts.defaultVoice?.name ?: ""
+            val defaultLocale = tts.defaultVoice?.locale ?: tts.voice?.locale ?: tts.language ?: Locale.getDefault()
+            val defaultVoiceName = tts.defaultVoice?.name ?: tts.voice?.name ?: ""
 
             // Query all available voices from the system TTS engine
             val systemVoices = try {
@@ -173,7 +191,7 @@ class AndroidTtsController(
                     val langDisplay = loc.getDisplayName(Locale.getDefault()).ifBlank { loc.displayLanguage }
                     val country = loc.displayCountry.ifBlank { loc.country.ifBlank { "Standard" } }
                     val variant = voice.name.substringAfterLast("-", voice.name)
-                    val isDef = voice.name == defaultVoiceName
+                    val isDef = voice.name == defaultVoiceName || (defaultVoiceName.isBlank() && loc.language.equals(defaultLocale.language, ignoreCase = true) && loc.country.equals(defaultLocale.country, ignoreCase = true))
                     TtsVoiceInfo(
                         name = voice.name,
                         locale = langTag,
@@ -182,8 +200,12 @@ class AndroidTtsController(
                         languageDisplayName = langDisplay,
                         isDefault = isDef
                     )
-                }?.sortedWith(compareByDescending<TtsVoiceInfo> { it.isDefault }.thenBy { it.languageDisplayName }.thenBy { it.displayName })
-                    ?: emptyList()
+                }?.sortedWith(
+                    compareByDescending<TtsVoiceInfo> { it.isDefault }
+                        .thenByDescending { it.languageCode.equals(defaultLocale.language, ignoreCase = true) }
+                        .thenBy { it.languageDisplayName }
+                        .thenBy { it.displayName }
+                ) ?: emptyList()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to load voices from engine", e)
                 emptyList()
@@ -236,11 +258,14 @@ class AndroidTtsController(
 
     override fun play(nodes: List<DocumentNode>, startIndex: Int) {
         if (!_state.value.isAvailable) return
+        isDocumentPlaying = true
+        isPreviewingSample = false
         currentNodes = nodes
         populateReadableUnits(nodes)
 
         if (readableUnits.isEmpty()) {
             _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+            isDocumentPlaying = false
             return
         }
 
@@ -254,6 +279,7 @@ class AndroidTtsController(
     }
 
     override fun pause() {
+        isDocumentPlaying = false
         if (_state.value.isSpeaking) {
             textToSpeech?.stop()
             _state.value = _state.value.copy(isSpeaking = false, isPaused = true)
@@ -261,6 +287,8 @@ class AndroidTtsController(
     }
 
     override fun resume() {
+        isDocumentPlaying = true
+        isPreviewingSample = false
         if (_state.value.isPaused && activeUnitIndex in readableUnits.indices) {
             speakCurrentUnit()
         } else if (readableUnits.isNotEmpty()) {
@@ -270,6 +298,8 @@ class AndroidTtsController(
     }
 
     override fun stop() {
+        isDocumentPlaying = false
+        isPreviewingSample = false
         try {
             textToSpeech?.stop()
         } catch (_: Exception) {}
@@ -323,6 +353,8 @@ class AndroidTtsController(
 
     override fun speakSample(sampleText: String) {
         if (!isInitialized) return
+        isDocumentPlaying = false
+        isPreviewingSample = true
         try {
             textToSpeech?.stop()
         } catch (_: Exception) {}

@@ -267,10 +267,9 @@ fun SettingsScreen(
 
                 // 2. Model Download / Status Card (for Neural Engines)
                 if (ttsEngine != TtsEngineType.SYSTEM) {
-                    val activeSpec = if (ttsEngine == TtsEngineType.NEURAL_PIPER) {
-                        TtsModelCatalog.PIPER_LESSAC
-                    } else {
-                        TtsModelCatalog.KOKORO_MULTI
+                    val activeSpec = remember(ttsEngine, selectedVoiceName) {
+                        val models = TtsModelCatalog.getModelsForEngine(ttsEngine)
+                        models.find { it.id == selectedVoiceName } ?: models.firstOrNull() ?: TtsModelCatalog.PIPER_LESSAC
                     }
                     val downloadStates by (modelManager?.downloadStates ?: MutableStateFlow(emptyMap())).collectAsState()
                     val dlState = downloadStates[activeSpec.id]
@@ -482,15 +481,20 @@ fun SettingsScreen(
 
                 // Dynamic Language and Voice Pickers
                 if (ttsEngine == TtsEngineType.SYSTEM) {
-                    val distinctLanguages = remember(availableVoices) {
-                        availableVoices
+                    val defaultVoice = availableVoices.find { it.isDefault } ?: availableVoices.firstOrNull()
+                    val defaultLangName = defaultVoice?.languageDisplayName?.ifBlank { "System Default" } ?: "System Default"
+
+                    val distinctLanguages = remember(availableVoices, defaultLangName) {
+                        val all = availableVoices
                             .map { 
                                 val display = it.languageDisplayName.ifBlank { "System Default" }
                                 val code = it.languageCode
                                 display to code
                             }
                             .distinctBy { it.first }
-                            .sortedBy { it.first }
+
+                        val (defaultLangs, otherLangs) = all.partition { it.first == defaultLangName }
+                        defaultLangs + otherLangs.sortedBy { it.first }
                     }
 
                     val selectedVoice = availableVoices.find { it.name == selectedVoiceName }
@@ -506,7 +510,9 @@ fun SettingsScreen(
                             it.languageDisplayName == currentLanguage || 
                             (currentLanguage == "System Default" && it.isDefault)
                         }
-                        if (filtered.isNotEmpty()) filtered else availableVoices
+                        if (filtered.isNotEmpty()) {
+                            filtered.sortedWith(compareByDescending<TtsVoiceInfo> { it.isDefault }.thenBy { it.displayName })
+                        } else availableVoices
                     }
 
                     var langMenuExpanded by remember { mutableStateOf(false) }
@@ -559,7 +565,8 @@ fun SettingsScreen(
                                         text = { Text(langName, fontWeight = if (langName == currentLanguage) FontWeight.Bold else FontWeight.Normal) },
                                         onClick = {
                                             langMenuExpanded = false
-                                            val firstVoice = availableVoices.firstOrNull { it.languageDisplayName == langName }
+                                            val firstVoice = availableVoices.firstOrNull { it.languageDisplayName == langName && it.isDefault }
+                                                ?: availableVoices.firstOrNull { it.languageDisplayName == langName }
                                             if (firstVoice != null) {
                                                 onVoiceChange(firstVoice.name)
                                             }
@@ -1017,37 +1024,7 @@ fun SettingsScreen(
             }
         }
 
-        // Section: About & Proprietary License
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = "Engine Architecture & License",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { heading() }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("CORE Proprietary Engine v1.1", fontWeight = FontWeight.Bold)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Copyright (c) 2026 CORE, a subsidiary of COCALIT & Company. All Rights Reserved.\n\nPROPRIETARY AND CONFIDENTIAL: This software and associated architecture is the sole proprietary property of CORE. Unauthorized copying, reverse engineering, or public distribution is strictly prohibited.",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
 
         Spacer(modifier = Modifier.height(32.dp))
     }

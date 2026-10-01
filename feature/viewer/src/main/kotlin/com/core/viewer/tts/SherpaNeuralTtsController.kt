@@ -110,9 +110,16 @@ class SherpaNeuralTtsController(
 
             val modelConfig = when (spec.engineType) {
                 TtsEngineType.NEURAL_KOKORO -> {
+                    val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                    val memInfo = android.app.ActivityManager.MemoryInfo()
+                    actManager?.getMemoryInfo(memInfo)
+                    val availMb = memInfo.availMem / (1024 * 1024)
+                    if (availMb < 350) {
+                        throw IllegalStateException("Low device RAM (${availMb}MB free). Kokoro requires at least 350MB. Falling back to System TTS.")
+                    }
+
                     val voicesFile = modelManager.findKokoroVoicesFile(spec)
                         ?: throw IllegalStateException("Kokoro voices.bin not found")
-                    val dictDir = modelManager.findDictDir(spec)
                     val lexiconFile = modelManager.findLexiconFile(spec)
                     OfflineTtsModelConfig(
                         kokoro = OfflineTtsKokoroModelConfig(
@@ -120,7 +127,7 @@ class SherpaNeuralTtsController(
                             voices = voicesFile.absolutePath,
                             tokens = tokensFile.absolutePath,
                             dataDir = dataDir?.absolutePath ?: "",
-                            dictDir = dictDir?.absolutePath ?: "",
+                            dictDir = "",
                             lexicon = lexiconFile?.absolutePath ?: "",
                             lang = "en-us",
                             lengthScale = 1.0f / _state.value.rate
@@ -292,7 +299,7 @@ class SherpaNeuralTtsController(
 
     override fun setVoice(voiceName: String) {
         val spec = TtsModelCatalog.getModel(voiceName)
-        if (spec != null && spec.id != currentModelSpec.id) {
+        if (spec != null && (spec.id != currentModelSpec.id || !isInitialized)) {
             initializeEngine(spec)
         }
     }
@@ -312,7 +319,7 @@ class SherpaNeuralTtsController(
                     null
                 }
                 if (generated != null && generated.samples.isNotEmpty()) {
-                    playAudioSamples(generated.samples, generated.sampleRate)
+                    playAudioSamples(generated.samples, generated.sampleRate, isPreview = true)
                 }
             } catch (_: CancellationException) {
             } catch (t: Throwable) {
@@ -412,7 +419,11 @@ class SherpaNeuralTtsController(
         }
     }
 
-    private suspend fun playAudioSamples(samples: FloatArray, sampleRate: Int) = withContext(Dispatchers.IO) {
+    private suspend fun playAudioSamples(
+        samples: FloatArray,
+        sampleRate: Int,
+        isPreview: Boolean = false
+    ) = withContext(Dispatchers.IO) {
         if (samples.isEmpty()) return@withContext
 
         val minBufSize = AudioTrack.getMinBufferSize(
@@ -459,10 +470,9 @@ class SherpaNeuralTtsController(
             return@withContext
         }
 
-
         // Write float samples
         var offset = 0
-        while (offset < samples.size && isPlaying) {
+        while (offset < samples.size && (isPlaying || isPreview)) {
             val toWrite = minOf(4096, samples.size - offset)
             val written = track.write(samples, offset, toWrite, AudioTrack.WRITE_BLOCKING)
             if (written > 0) {
@@ -471,6 +481,10 @@ class SherpaNeuralTtsController(
                 break
             }
         }
+
+        // Crucial: Wait for the written audio buffer to actually finish playing through hardware speakers
+        val playDurationMs = ((samples.size.toDouble() / sampleRate) * 1000).toLong()
+        kotlinx.coroutines.delay(playDurationMs.coerceAtLeast(100L))
 
         // Wait for buffer to drain
         try {

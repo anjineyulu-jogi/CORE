@@ -108,7 +108,11 @@ class TtsModelManager(
 
     fun findLexiconFile(spec: TtsModelSpec): File? {
         val dir = spec.getModelDir(context)
-        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isFile && it.name.startsWith("lexicon", ignoreCase = true) } else null
+        if (!dir.exists()) return null
+        val lexiconFiles = dir.walkTopDown().filter { it.isFile && it.name.startsWith("lexicon", ignoreCase = true) }.toList()
+        return lexiconFiles.firstOrNull { it.name.contains("us-en", ignoreCase = true) }
+            ?: lexiconFiles.firstOrNull { it.name.contains("en", ignoreCase = true) }
+            ?: lexiconFiles.firstOrNull()
     }
 
     fun downloadModel(spec: TtsModelSpec) {
@@ -127,18 +131,36 @@ class TtsModelManager(
                     throw IllegalStateException("Insufficient disk space. Needed ~${spec.estimatedSizeText}, but only ${usableSpace / (1024 * 1024)} MB available.")
                 }
 
-                // Download archive
-                val url = URL(spec.downloadUrl)
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15000
-                    readTimeout = 60000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "CORE-Accessible-Reader-Android")
-                }
+                // Download archive with redirect handling
+                var currentUrl = spec.downloadUrl
+                var connection: HttpURLConnection
+                var redirects = 0
+                val maxRedirects = 5
 
-                val responseCode = connection.responseCode
-                if (responseCode !in 200..299) {
-                    throw IllegalStateException("Server returned HTTP $responseCode")
+                while (true) {
+                    val url = URL(currentUrl)
+                    connection = (url.openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15000
+                        readTimeout = 60000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "CORE-Accessible-Reader-Android")
+                    }
+
+                    val code = connection.responseCode
+                    if (code in 300..399 && redirects < maxRedirects) {
+                        val newLocation = connection.getHeaderField("Location")
+                        if (!newLocation.isNullOrBlank()) {
+                            currentUrl = newLocation
+                            redirects++
+                            connection.disconnect()
+                            continue
+                        }
+                    }
+
+                    if (code !in 200..299) {
+                        throw IllegalStateException("Server returned HTTP $code")
+                    }
+                    break
                 }
 
                 val totalLength = if (connection.contentLengthLong > 0) connection.contentLengthLong else spec.sizeBytes
