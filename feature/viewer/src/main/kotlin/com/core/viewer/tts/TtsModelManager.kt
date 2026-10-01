@@ -69,11 +69,16 @@ class TtsModelManager(
         val modelDir = spec.getModelDir(context)
         if (!modelDir.exists() || !modelDir.isDirectory) return false
 
-        // Check if an ONNX model file and tokens file exist
-        val hasOnnx = modelDir.walkTopDown().any { it.isFile && it.extension.equals("onnx", ignoreCase = true) }
-        val hasTokens = modelDir.walkTopDown().any { it.isFile && it.name.equals("tokens.txt", ignoreCase = true) }
+        val hasOnnx = findModelFile(spec) != null
+        val hasTokens = findTokensFile(spec) != null
+        val hasDataDir = findDataDir(spec) != null
 
-        return hasOnnx && hasTokens
+        return if (spec.engineType == TtsEngineType.NEURAL_KOKORO) {
+            val hasVoices = findKokoroVoicesFile(spec) != null
+            hasOnnx && hasTokens && hasVoices && hasDataDir
+        } else {
+            hasOnnx && hasTokens && hasDataDir
+        }
     }
 
     fun findModelFile(spec: TtsModelSpec): File? {
@@ -93,7 +98,17 @@ class TtsModelManager(
 
     fun findKokoroVoicesFile(spec: TtsModelSpec): File? {
         val dir = spec.getModelDir(context)
-        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isFile && (it.name.equals("voices.bin", ignoreCase = true) || it.name.endsWith(".bin")) } else null
+        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isFile && (it.name.equals("voices.bin", ignoreCase = true) || it.name.endsWith(".bin", ignoreCase = true)) } else null
+    }
+
+    fun findDictDir(spec: TtsModelSpec): File? {
+        val dir = spec.getModelDir(context)
+        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("dict", ignoreCase = true) } else null
+    }
+
+    fun findLexiconFile(spec: TtsModelSpec): File? {
+        val dir = spec.getModelDir(context)
+        return if (dir.exists()) dir.walkTopDown().firstOrNull { it.isFile && it.name.startsWith("lexicon", ignoreCase = true) } else null
     }
 
     fun downloadModel(spec: TtsModelSpec) {
@@ -195,19 +210,18 @@ class TtsModelManager(
 
     private fun extractTarBz2(archiveFile: File, targetDir: File) {
         val canonicalDest = targetDir.canonicalFile
+        if (!canonicalDest.exists()) {
+            canonicalDest.mkdirs()
+        }
+
         FileInputStream(archiveFile).use { fileIn ->
             BufferedInputStream(fileIn).use { bufferedIn ->
                 BZip2CompressorInputStream(bufferedIn).use { bzIn ->
                     TarArchiveInputStream(bzIn).use { tarIn ->
                         var entry = tarIn.nextEntry
                         while (entry != null) {
-                            // Strip top-level directory if present to normalize paths
-                            val entryPath = entry.name.replace('\\', '/')
-                            val normalizedRelativePath = if (entryPath.contains('/')) {
-                                entryPath.substringAfter('/')
-                            } else {
-                                entryPath
-                            }
+                            val cleanName = entry.name.replace('\\', '/').trimStart('/')
+                            val normalizedRelativePath = normalizeArchiveEntryPath(cleanName)
 
                             if (normalizedRelativePath.isNotBlank()) {
                                 val outputFile = File(canonicalDest, normalizedRelativePath)
@@ -215,7 +229,7 @@ class TtsModelManager(
                                     throw SecurityException("Zip slip detected in archive: ${entry.name}")
                                 }
 
-                                if (entry.isDirectory) {
+                                if (entry.isDirectory || cleanName.endsWith("/")) {
                                     outputFile.mkdirs()
                                 } else {
                                     outputFile.parentFile?.mkdirs()
@@ -235,6 +249,21 @@ class TtsModelManager(
             }
         }
     }
+
+    private fun normalizeArchiveEntryPath(rawName: String): String {
+        val clean = rawName.replace('\\', '/').trimStart('/')
+        val firstSlash = clean.indexOf('/')
+        if (firstSlash != -1) {
+            val firstSegment = clean.substring(0, firstSlash)
+            if (firstSegment.startsWith("vits-") || firstSegment.startsWith("kokoro-") || firstSegment.contains("piper")) {
+                return clean.substring(firstSlash + 1)
+            }
+        } else if (clean.startsWith("vits-") || clean.startsWith("kokoro-") || clean.contains("piper")) {
+            return "" // Root archive folder itself
+        }
+        return clean
+    }
+
 
     private fun updateState(specId: String, state: ModelDownloadState) {
         val current = _downloadStates.value.toMutableMap()

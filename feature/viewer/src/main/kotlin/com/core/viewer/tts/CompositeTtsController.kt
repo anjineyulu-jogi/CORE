@@ -28,8 +28,10 @@ class CompositeTtsController(
     }
 
     private var activeEngine: String = TtsEngineType.SYSTEM
+    private var requestedEngine: String = TtsEngineType.SYSTEM
     private var activeController: TtsController = systemController
     private var stateObservationJob: Job? = null
+    private var downloadObservationJob: Job? = null
 
     private val _state = MutableStateFlow(
         TtsUiState(currentEngine = TtsEngineType.SYSTEM)
@@ -38,14 +40,32 @@ class CompositeTtsController(
 
     init {
         observeActiveControllerState()
+        observeModelDownloads()
+    }
+
+    private fun observeModelDownloads() {
+        downloadObservationJob?.cancel()
+        downloadObservationJob = scope.launch {
+            modelManager.downloadStates.collect { states ->
+                val targetEngine = requestedEngine
+                if (targetEngine == TtsEngineType.NEURAL_PIPER || targetEngine == TtsEngineType.NEURAL_KOKORO) {
+                    val spec = TtsModelCatalog.getDefaultModelForEngine(targetEngine)
+                    if (spec != null && states[spec.id] is ModelDownloadState.Downloaded && activeEngine != targetEngine) {
+                        Log.i(TAG, "Model ${spec.id} download completed. Auto-activating $targetEngine.")
+                        setEngine(targetEngine, force = true)
+                    }
+                }
+            }
+        }
     }
 
     /**
      * Selects and activates the desired TTS engine.
      * If neural engine model files are missing or initialization fails, falls back cleanly to System.
      */
-    fun setEngine(engine: String) {
-        if (activeEngine == engine && activeController.state.value.isAvailable) return
+    fun setEngine(engine: String, force: Boolean = false) {
+        requestedEngine = engine
+        if (!force && activeEngine == engine && activeController.state.value.isAvailable) return
 
         // Stop current engine cleanly before switching
         activeController.stop()
@@ -115,7 +135,13 @@ class CompositeTtsController(
     }
 
     override fun play(nodes: List<DocumentNode>, startIndex: Int) {
-        activeController.play(nodes, startIndex)
+        try {
+            activeController.play(nodes, startIndex)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Active controller playback failed. Falling back to System TTS.", t)
+            fallbackToSystem("Playback failed with active engine. Switched to System TTS.")
+            systemController.play(nodes, startIndex)
+        }
     }
 
     override fun pause() {
@@ -161,7 +187,13 @@ class CompositeTtsController(
     }
 
     override fun speakSample(sampleText: String) {
-        activeController.speakSample(sampleText)
+        try {
+            activeController.speakSample(sampleText)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Active controller speakSample failed. Falling back to System TTS.", t)
+            fallbackToSystem("Voice preview failed with active engine. Switched to System TTS.")
+            systemController.speakSample(sampleText)
+        }
     }
 
     override fun configureStructureAnnouncements(
@@ -174,6 +206,7 @@ class CompositeTtsController(
     }
 
     override fun release() {
+        downloadObservationJob?.cancel()
         stateObservationJob?.cancel()
         systemController.release()
         neuralController.release()

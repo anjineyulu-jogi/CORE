@@ -307,12 +307,6 @@ fun SettingsScreen(
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "License: ${activeSpec.license}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.outline
-                            )
                             Spacer(modifier = Modifier.height(8.dp))
 
                             when (val state = dlState) {
@@ -486,65 +480,206 @@ fun SettingsScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Voice Selector Combo Box
-                var voiceMenuExpanded by remember { mutableStateOf(false) }
-                val selectedVoice = availableVoices.find { it.name == selectedVoiceName } ?: availableVoices.firstOrNull()
+                // Dynamic Language and Voice Pickers
+                if (ttsEngine == TtsEngineType.SYSTEM) {
+                    val distinctLanguages = remember(availableVoices) {
+                        availableVoices
+                            .map { 
+                                val display = it.languageDisplayName.ifBlank { "System Default" }
+                                val code = it.languageCode
+                                display to code
+                            }
+                            .distinctBy { it.first }
+                            .sortedBy { it.first }
+                    }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("English Voice Selection", fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
+                    val selectedVoice = availableVoices.find { it.name == selectedVoiceName }
+                        ?: availableVoices.find { it.isDefault }
+                        ?: availableVoices.firstOrNull()
 
-                ExposedDropdownMenuBox(
-                    expanded = voiceMenuExpanded,
-                    onExpandedChange = { voiceMenuExpanded = it },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = selectedVoice?.displayName ?: if (availableVoices.isEmpty()) "Default System Voice" else "Select Voice",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("TTS Voice Engine") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = voiceMenuExpanded,
-                        onDismissRequest = { voiceMenuExpanded = false }
+                    val currentLanguage = selectedVoice?.languageDisplayName?.ifBlank {
+                        distinctLanguages.firstOrNull()?.first ?: "System Default"
+                    } ?: (distinctLanguages.firstOrNull()?.first ?: "System Default")
+
+                    val voicesInCurrentLanguage = remember(availableVoices, currentLanguage) {
+                        val filtered = availableVoices.filter { 
+                            it.languageDisplayName == currentLanguage || 
+                            (currentLanguage == "System Default" && it.isDefault)
+                        }
+                        if (filtered.isNotEmpty()) filtered else availableVoices
+                    }
+
+                    var langMenuExpanded by remember { mutableStateOf(false) }
+                    var voiceMenuExpanded by remember { mutableStateOf(false) }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (availableVoices.isEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("Default System Voice") },
-                                onClick = {
-                                    onVoiceChange("")
-                                    voiceMenuExpanded = false
+                        Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("System Language & Voice Selection", fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Languages and voices loaded from your device's default Text-To-Speech engine. Defaults to your active system voice.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Combo Box 1: Language Selection
+                    ExposedDropdownMenuBox(
+                        expanded = langMenuExpanded,
+                        onExpandedChange = { langMenuExpanded = it },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = currentLanguage,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("TTS Language") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = langMenuExpanded) },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = langMenuExpanded,
+                            onDismissRequest = { langMenuExpanded = false }
+                        ) {
+                            if (distinctLanguages.isEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("System Default Language") },
+                                    onClick = { langMenuExpanded = false }
+                                )
+                            } else {
+                                distinctLanguages.forEach { (langName, _) ->
+                                    DropdownMenuItem(
+                                        text = { Text(langName, fontWeight = if (langName == currentLanguage) FontWeight.Bold else FontWeight.Normal) },
+                                        onClick = {
+                                            langMenuExpanded = false
+                                            val firstVoice = availableVoices.firstOrNull { it.languageDisplayName == langName }
+                                            if (firstVoice != null) {
+                                                onVoiceChange(firstVoice.name)
+                                            }
+                                        }
+                                    )
                                 }
-                            )
-                        } else {
-                            availableVoices.forEach { voice ->
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Combo Box 2: Voice Selection
+                    ExposedDropdownMenuBox(
+                        expanded = voiceMenuExpanded,
+                        onExpandedChange = { voiceMenuExpanded = it },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = selectedVoice?.displayName ?: if (voicesInCurrentLanguage.isEmpty()) "Default System Voice" else "Select Voice",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("TTS Voice") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = voiceMenuExpanded,
+                            onDismissRequest = { voiceMenuExpanded = false }
+                        ) {
+                            if (voicesInCurrentLanguage.isEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Default System Voice") },
+                                    onClick = {
+                                        onVoiceChange("")
+                                        voiceMenuExpanded = false
+                                    }
+                                )
+                            } else {
+                                voicesInCurrentLanguage.forEach { voice ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    voice.displayName,
+                                                    fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                                Text(voice.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        },
+                                        onClick = {
+                                            onVoiceChange(voice.name)
+                                            voiceMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Neural Voice Selection (Piper or Kokoro)
+                    var neuralVoiceMenuExpanded by remember { mutableStateOf(false) }
+                    val neuralVoices = remember(ttsEngine, availableVoices) {
+                        if (availableVoices.isNotEmpty()) availableVoices else {
+                            TtsModelCatalog.getModelsForEngine(ttsEngine).map {
+                                TtsVoiceInfo(name = it.id, locale = "en-US", displayName = it.displayName)
+                            }
+                        }
+                    }
+                    val selectedNeuralVoice = neuralVoices.find { it.name == selectedVoiceName } ?: neuralVoices.firstOrNull()
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Neural Voice Selection", fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    ExposedDropdownMenuBox(
+                        expanded = neuralVoiceMenuExpanded,
+                        onExpandedChange = { neuralVoiceMenuExpanded = it },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = selectedNeuralVoice?.displayName ?: "Select Neural Voice",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("On-Device Neural Voice") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = neuralVoiceMenuExpanded) },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = neuralVoiceMenuExpanded,
+                            onDismissRequest = { neuralVoiceMenuExpanded = false }
+                        ) {
+                            neuralVoices.forEach { voice ->
                                 DropdownMenuItem(
                                     text = {
                                         Column {
-                                            Text(voice.displayName, fontWeight = FontWeight.Medium)
+                                            Text(voice.displayName, fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium)
                                             Text(voice.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     },
                                     onClick = {
                                         onVoiceChange(voice.name)
-                                        voiceMenuExpanded = false
+                                        neuralVoiceMenuExpanded = false
                                     }
                                 )
                             }
                         }
                     }
                 }
+
 
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(

@@ -14,13 +14,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/**
- * Data class describing an available TTS voice on the device.
- */
 data class TtsVoiceInfo(
     val name: String,
     val locale: String,
-    val displayName: String
+    val displayName: String,
+    val languageCode: String = "",
+    val languageDisplayName: String = "",
+    val isDefault: Boolean = false
 )
 
 /**
@@ -123,18 +123,27 @@ class AndroidTtsController(
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     scope.launch(Dispatchers.Main) {
-                        _state.value = _state.value.copy(
-                            isSpeaking = true,
-                            isPaused = false,
-                            currentReadingIndex = activeUnitIndex
-                        )
+                        if (utteranceId == "sample_preview") {
+                            _state.value = _state.value.copy(isSpeaking = true, isPaused = false)
+                        } else {
+                            _state.value = _state.value.copy(
+                                isSpeaking = true,
+                                isPaused = false,
+                                currentReadingIndex = activeUnitIndex
+                            )
+                        }
                     }
                 }
 
                 override fun onDone(utteranceId: String?) {
                     scope.launch(Dispatchers.Main) {
-                        // Advance to the next readable unit
-                        advanceToNextUnit(autoPlay = true)
+                        if (utteranceId == "sample_preview") {
+                            // Sample preview complete: stop speaking indicator, DO NOT advance reading cursor
+                            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                        } else if (utteranceId?.startsWith(UTTERANCE_PREFIX) == true) {
+                            // Advance to the next readable unit
+                            advanceToNextUnit(autoPlay = true)
+                        }
                     }
                 }
 
@@ -153,36 +162,68 @@ class AndroidTtsController(
                 }
             })
 
-            // Query available English voices from the phone
-            val englishVoices = try {
-                tts.voices?.filter { voice ->
-                    voice.locale?.language?.equals("en", ignoreCase = true) == true
-                }?.map { voice ->
-                    val country = voice.locale?.displayCountry.takeIf { !it.isNullOrBlank() } ?: "English"
+            val defaultLocale = tts.defaultVoice?.locale ?: Locale.getDefault()
+            val defaultVoiceName = tts.defaultVoice?.name ?: ""
+
+            // Query all available voices from the system TTS engine
+            val systemVoices = try {
+                tts.voices?.map { voice ->
+                    val loc = voice.locale ?: Locale.getDefault()
+                    val langTag = loc.toLanguageTag()
+                    val langDisplay = loc.getDisplayName(Locale.getDefault()).ifBlank { loc.displayLanguage }
+                    val country = loc.displayCountry.ifBlank { loc.country.ifBlank { "Standard" } }
                     val variant = voice.name.substringAfterLast("-", voice.name)
+                    val isDef = voice.name == defaultVoiceName
                     TtsVoiceInfo(
                         name = voice.name,
-                        locale = voice.locale.toLanguageTag(),
-                        displayName = "$country ($variant)"
+                        locale = langTag,
+                        displayName = if (isDef) "$country ($variant) [System Default]" else "$country ($variant)",
+                        languageCode = loc.language,
+                        languageDisplayName = langDisplay,
+                        isDefault = isDef
                     )
-                }?.sortedBy { it.displayName } ?: emptyList()
+                }?.sortedWith(compareByDescending<TtsVoiceInfo> { it.isDefault }.thenBy { it.languageDisplayName }.thenBy { it.displayName })
+                    ?: emptyList()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to load voices from engine", e)
                 emptyList()
             }
 
+            val finalVoices = if (systemVoices.isNotEmpty()) {
+                systemVoices
+            } else {
+                listOf(
+                    TtsVoiceInfo(
+                        name = "",
+                        locale = defaultLocale.toLanguageTag(),
+                        displayName = "Default System Voice",
+                        languageCode = defaultLocale.language,
+                        languageDisplayName = defaultLocale.getDisplayName(Locale.getDefault()),
+                        isDefault = true
+                    )
+                )
+            }
+
+            val initialVoice = if (_state.value.selectedVoiceName.isNotBlank() && finalVoices.any { it.name == _state.value.selectedVoiceName }) {
+                _state.value.selectedVoiceName
+            } else {
+                defaultVoiceName.ifBlank { finalVoices.firstOrNull()?.name ?: "" }
+            }
+
             isInitialized = true
             _state.value = _state.value.copy(
                 isAvailable = true,
-                availableVoices = englishVoices
+                availableVoices = finalVoices,
+                selectedVoiceName = initialVoice
             )
-            Log.i(TAG, "TextToSpeech engine initialized successfully with ${englishVoices.size} English voices.")
+            Log.i(TAG, "TextToSpeech engine initialized successfully with ${finalVoices.size} voices (default: $initialVoice).")
         } else {
             Log.e(TAG, "TextToSpeech initialization failed with status: $status")
             _state.value = _state.value.copy(
                 isAvailable = false,
                 errorMessage = "TextToSpeech engine failed to initialize."
             )
+
         }
     }
 
@@ -271,7 +312,8 @@ class AndroidTtsController(
                 val voice = textToSpeech?.voices?.firstOrNull { it.name == voiceName }
                 if (voice != null) {
                     textToSpeech?.voice = voice
-                    Log.i(TAG, "TTS voice set to: ${voice.name}")
+                    textToSpeech?.language = voice.locale
+                    Log.i(TAG, "TTS voice set to: ${voice.name} (${voice.locale})")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to set TTS voice: $voiceName", e)
@@ -281,11 +323,15 @@ class AndroidTtsController(
 
     override fun speakSample(sampleText: String) {
         if (!isInitialized) return
+        try {
+            textToSpeech?.stop()
+        } catch (_: Exception) {}
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
         textToSpeech?.speak(sampleText, TextToSpeech.QUEUE_FLUSH, params, "sample_preview")
     }
+
 
     override fun setRate(rate: Float) {
         val safeRate = rate.coerceIn(0.75f, 2.0f)

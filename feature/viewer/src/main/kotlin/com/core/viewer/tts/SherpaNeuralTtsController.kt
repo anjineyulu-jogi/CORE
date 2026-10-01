@@ -112,12 +112,17 @@ class SherpaNeuralTtsController(
                 TtsEngineType.NEURAL_KOKORO -> {
                     val voicesFile = modelManager.findKokoroVoicesFile(spec)
                         ?: throw IllegalStateException("Kokoro voices.bin not found")
+                    val dictDir = modelManager.findDictDir(spec)
+                    val lexiconFile = modelManager.findLexiconFile(spec)
                     OfflineTtsModelConfig(
                         kokoro = OfflineTtsKokoroModelConfig(
                             model = modelFile.absolutePath,
                             voices = voicesFile.absolutePath,
                             tokens = tokensFile.absolutePath,
                             dataDir = dataDir?.absolutePath ?: "",
+                            dictDir = dictDir?.absolutePath ?: "",
+                            lexicon = lexiconFile?.absolutePath ?: "",
+                            lang = "en-us",
                             lengthScale = 1.0f / _state.value.rate
                         ),
                         numThreads = 2,
@@ -149,13 +154,20 @@ class SherpaNeuralTtsController(
                 errorMessage = null,
                 selectedVoiceName = spec.id,
                 availableVoices = listOf(
-                    TtsVoiceInfo(name = spec.id, locale = "en-US", displayName = spec.displayName)
+                    TtsVoiceInfo(
+                        name = spec.id,
+                        locale = "en-US",
+                        displayName = spec.displayName,
+                        languageCode = "en",
+                        languageDisplayName = "English (On-Device Neural)"
+                    )
                 )
             )
             Log.i(TAG, "Initialized Sherpa ONNX TTS successfully with ${spec.id}")
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to load Sherpa ONNX native engine", t)
             isInitialized = false
+            offlineTts = null
             _state.value = _state.value.copy(
                 isAvailable = false,
                 errorMessage = "Neural TTS engine unavailable: ${t.localizedMessage ?: "Native init failed"}"
@@ -293,8 +305,15 @@ class SherpaNeuralTtsController(
             try {
                 _state.value = _state.value.copy(isSpeaking = true, isPaused = false)
                 val tts = offlineTts ?: return@launch
-                val generated = tts.generate(sampleText, currentModelSpec.speakerId, _state.value.rate)
-                playAudioSamples(generated.samples, generated.sampleRate)
+                val generated = try {
+                    tts.generate(sampleText, currentModelSpec.speakerId, _state.value.rate)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Sample speech generation failed", t)
+                    null
+                }
+                if (generated != null && generated.samples.isNotEmpty()) {
+                    playAudioSamples(generated.samples, generated.sampleRate)
+                }
             } catch (_: CancellationException) {
             } catch (t: Throwable) {
                 Log.e(TAG, "Sample speech failed", t)
@@ -303,6 +322,7 @@ class SherpaNeuralTtsController(
             }
         }
     }
+
 
     override fun configureStructureAnnouncements(
         announceHeadings: Boolean,
@@ -358,14 +378,21 @@ class SherpaNeuralTtsController(
                     }
 
                     val tts = offlineTts ?: break
-                    // Generate audio in background
-                    val audio = tts.generate(
-                        text = unit.second,
-                        sid = currentModelSpec.speakerId,
-                        speed = _state.value.rate
-                    )
+                    // Generate audio in background safely
+                    val audio = try {
+                        tts.generate(
+                            text = unit.second,
+                            sid = currentModelSpec.speakerId,
+                            speed = _state.value.rate
+                        )
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Audio generation failed for '${unit.second}'", t)
+                        null
+                    }
 
-                    playAudioSamples(audio.samples, audio.sampleRate)
+                    if (audio != null && audio.samples.isNotEmpty()) {
+                        playAudioSamples(audio.samples, audio.sampleRate)
+                    }
 
                     activeUnitIndex++
                 }
@@ -393,27 +420,45 @@ class SherpaNeuralTtsController(
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_FLOAT
         )
+        if (minBufSize <= 0) return@withContext
 
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBufSize.coerceAtLeast(samples.size * 4))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        val track = try {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBufSize.coerceAtLeast(samples.size * 4))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to build AudioTrack", e)
+            return@withContext
+        }
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            try { track.release() } catch (_: Exception) {}
+            return@withContext
+        }
 
         audioTrack = track
-        track.play()
+        try {
+            track.play()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start AudioTrack playback", e)
+            try { track.release() } catch (_: Exception) {}
+            return@withContext
+        }
+
 
         // Write float samples
         var offset = 0

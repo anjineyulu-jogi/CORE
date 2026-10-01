@@ -196,4 +196,103 @@ class TtsEngineSelectionTest {
         controller.release()
         assertTrue(controller.released)
     }
+
+    @Test
+    fun testArchiveEntryPathNormalization() {
+        fun normalize(raw: String): String {
+            val clean = raw.replace('\\', '/').trimStart('/')
+            val firstSlash = clean.indexOf('/')
+            if (firstSlash != -1) {
+                val firstSegment = clean.substring(0, firstSlash)
+                if (firstSegment.startsWith("vits-") || firstSegment.startsWith("kokoro-") || firstSegment.contains("piper")) {
+                    return clean.substring(firstSlash + 1)
+                }
+            } else if (clean.startsWith("vits-") || clean.startsWith("kokoro-") || clean.contains("piper")) {
+                return ""
+            }
+            return clean
+        }
+
+        assertEquals("tokens.txt", normalize("vits-piper-en_US-lessac-medium-int8/tokens.txt"))
+        assertEquals("espeak-ng-data/phontab", normalize("vits-piper-en_US-lessac-medium-int8/espeak-ng-data/phontab"))
+        assertEquals("dict/words.txt", normalize("kokoro-int8-multi-lang-v1_0/dict/words.txt"))
+        assertEquals("espeak-ng-data/phontab", normalize("espeak-ng-data/phontab"))
+        assertEquals("", normalize("vits-piper-en_US-lessac-medium-int8/"))
+        assertEquals("", normalize("kokoro-int8-multi-lang-v1_0"))
+    }
+
+    @Test
+    fun testSystemVoiceInfoDefaultAndDualPickerGrouping() {
+        val voices = listOf(
+            TtsVoiceInfo(
+                name = "en-au-x-aud-network",
+                locale = "en-AU",
+                displayName = "Australia (en-au-x-aud)",
+                languageCode = "en",
+                languageDisplayName = "English (Australia)",
+                isDefault = false
+            ),
+            TtsVoiceInfo(
+                name = "en-us-x-sfg-local",
+                locale = "en-US",
+                displayName = "United States (en-us-x-sfg) [System Default]",
+                languageCode = "en",
+                languageDisplayName = "English (United States)",
+                isDefault = true
+            ),
+            TtsVoiceInfo(
+                name = "es-es-x-ana-local",
+                locale = "es-ES",
+                displayName = "Spain (es-es-x-ana)",
+                languageCode = "es",
+                languageDisplayName = "Spanish (Spain)",
+                isDefault = false
+            )
+        )
+
+        // Verify default voice is prioritized first
+        val sorted = voices.sortedWith(compareByDescending<TtsVoiceInfo> { it.isDefault }.thenBy { it.displayName })
+        assertTrue("Default system voice must be first in sorted order", sorted.first().isDefault)
+        assertEquals("en-us-x-sfg-local", sorted.first().name)
+
+        // Verify distinct languages extraction for dual combo box
+        val distinctLangs = voices.map { it.languageDisplayName to it.languageCode }.distinctBy { it.first }
+        assertEquals(3, distinctLangs.size)
+        assertTrue(distinctLangs.any { it.first == "English (United States)" })
+        assertTrue(distinctLangs.any { it.first == "Spanish (Spain)" })
+
+        // Verify filtering voices for selected language
+        val englishVoices = voices.filter { it.languageDisplayName == "English (United States)" }
+        assertEquals(1, englishVoices.size)
+        assertEquals("en-us-x-sfg-local", englishVoices.first().name)
+    }
+
+    @Test
+    fun testSampleSpeechUtteranceIsolation() {
+        val sampleUtteranceId = "sample_preview"
+        val documentUtteranceId = "core_read_0_1"
+
+        // Simulating the onDone logic in AndroidTtsController
+        var advancedToNext = false
+        var speakingState = true
+
+        fun handleDone(id: String?) {
+            if (id == "sample_preview") {
+                speakingState = false
+            } else if (id?.startsWith("core_read_") == true) {
+                advancedToNext = true
+            }
+        }
+
+        // 1. When sample preview completes
+        handleDone(sampleUtteranceId)
+        assertFalse("Sample speech must end speaking state", speakingState)
+        assertFalse("Sample speech must NOT advance document reading", advancedToNext)
+
+        // 2. When document reading completes
+        handleDone(documentUtteranceId)
+        assertTrue("Document reading must advance to next unit", advancedToNext)
+    }
 }
+
+

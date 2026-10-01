@@ -87,6 +87,68 @@
         "Verify update status resolves to Up to date or prompts for update download"
       ],
       "expectedResult": "Update check completes asynchronously without errors."
+    },
+    {
+      "id": "TC08_NeuralTtsPiperSynthesis",
+      "title": "Neural TTS Piper Synthesis & Document Playback",
+      "goal": "Verify downloading Piper neural voice pack, activating Piper engine, and reading documents using high-clarity on-device neural voice without falling back to TalkBack voice.",
+      "steps": [
+        "Navigate to Speech & Audio (TTS) in Settings",
+        "Select Piper engine chip",
+        "Tap Download Voice Pack and wait for completion",
+        "Open a document in Document Viewer",
+        "Tap Play on TTS bar and verify Piper Lessac speech"
+      ],
+      "expectedResult": "Document text reads fluently with Piper neural voice model without stutter or fallback to system voice."
+    },
+    {
+      "id": "TC09_NeuralTtsKokoroSafety",
+      "title": "Neural TTS Kokoro Safety and Crash Isolation",
+      "goal": "Verify downloading Kokoro neural model and opening documents without crashes, confirming robust crash isolation and safe memory handling.",
+      "steps": [
+        "Select Kokoro engine chip in Settings",
+        "Tap Download Voice Pack",
+        "Open any multi-page PDF or DOCX document",
+        "Verify app opens document smoothly without native crash or freeze",
+        "Verify safe fallback behavior if system memory limits occur"
+      ],
+      "expectedResult": "Document reader remains fully stable and never terminates abruptly."
+    },
+    {
+      "id": "TC10_SystemTtsDualComboPickers",
+      "title": "System TTS Dual Combo Language and Voice Pickers",
+      "goal": "Verify System TTS language and voice selection uses two separate combo boxes loaded dynamically from system default TTS rather than a hardcoded Australian edit box.",
+      "steps": [
+        "Select System TTS in Settings",
+        "Verify distinct TTS Language and TTS Voice combo boxes",
+        "Verify language defaults to active device locale/language",
+        "Change language and verify voice list updates",
+        "Select a voice and verify it persists"
+      ],
+      "expectedResult": "Languages and voices load dynamically according to device engine capabilities."
+    },
+    {
+      "id": "TC11_VoiceSampleTestingIsolation",
+      "title": "Voice Sample Testing Audio Isolation",
+      "goal": "Verify clicking 'Test Selected Voice' plays the preview phrase and cleanly terminates without resuming or interrupting in-progress document playback.",
+      "steps": [
+        "Tap Test Selected Voice button",
+        "Verify sample preview phrase is spoken aloud",
+        "Verify speech completes and stops",
+        "Verify document reading does not resume automatically"
+      ],
+      "expectedResult": "Sample voice test executes in complete isolation without triggering document playback."
+    },
+    {
+      "id": "TC12_FirebaseDistributionTesterGroups",
+      "title": "Firebase App Distribution Tester Groups Configuration",
+      "goal": "Verify beta release builds include internal testers and accessibility tester groups configured for distribution.",
+      "steps": [
+        "Inspect build.gradle.kts configuration",
+        "Verify internal-testers and accessibility-testers groups are configured",
+        "Verify tester emails and release notes are specified"
+      ],
+      "expectedResult": "Distribution configuration properly assigns tester groups and release documentation."
     }
   ]
 }

@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1-beta"
+        versionCode = 3
+        versionName = "1.0.2-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -67,7 +67,16 @@ android {
             firebaseAppDistribution {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
-                releaseNotes = "CORE Accessible Reader v1.0.1-beta"
+                groups = "internal-testers, accessibility-testers"
+                testers = "hello@cocalit.in, core-beta-testers@cocalit.in"
+                releaseNotes = """
+                    CORE v1.0.2-beta:
+                    - Hardened Neural TTS engine (Piper & Kokoro) against crashes and isolated execution safely.
+                    - Fixed Piper Neural TTS so on-device voices speak document text directly instead of reverting to TalkBack/System TTS.
+                    - Fixed Voice Preview test speech so it does not resume or interrupt document playback.
+                    - Added separate System TTS language and voice combo boxes defaulting to device system voice.
+                    - Cleaned UI by removing unnecessary license tags from voice cards.
+                """.trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }
@@ -82,13 +91,16 @@ android {
             firebaseAppDistribution {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
-                releaseNotes = "CORE Debug build for accessibility testing (v1.0.1-beta)"
+                groups = "internal-testers, accessibility-testers"
+                testers = "hello@cocalit.in, core-beta-testers@cocalit.in"
+                releaseNotes = "CORE Debug v1.0.2-beta: Neural TTS & System TTS dual-picker accessibility test build."
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }
             }
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
