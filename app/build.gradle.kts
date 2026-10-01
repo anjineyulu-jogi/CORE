@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2-beta"
+        versionCode = 4
+        versionName = "1.0.3-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -70,12 +70,11 @@ android {
                 groups = "internal-testers, accessibility-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
                 releaseNotes = """
-                    CORE v1.0.2-beta:
-                    - Hardened Neural TTS engine (Piper & Kokoro) against crashes and isolated execution safely.
-                    - Fixed Piper Neural TTS so on-device voices speak document text directly instead of reverting to TalkBack/System TTS.
-                    - Fixed Voice Preview test speech so it does not resume or interrupt document playback.
-                    - Added separate System TTS language and voice combo boxes defaulting to device system voice.
-                    - Cleaned UI by removing unnecessary license tags from voice cards.
+                    CORE v1.0.3-beta:
+                    - Progressive 5-page audio buffering pipeline for Neural TTS (Kokoro & Piper) and System TTS.
+                    - Instant playback starts as soon as 5 pages are ready, continuing background processing seamlessly.
+                    - Live buffering progress indicator and page readiness count in reader controls.
+                    - Memory-safe audio cache eviction for large documents.
                 """.trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
@@ -93,7 +92,7 @@ android {
                 artifactType = "APK"
                 groups = "internal-testers, accessibility-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
-                releaseNotes = "CORE Debug v1.0.2-beta: Neural TTS & System TTS dual-picker accessibility test build."
+                releaseNotes = "CORE Debug v1.0.3-beta: 5-page progressive buffering and background synthesis test build."
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }

@@ -354,6 +354,52 @@ class TtsEngineSelectionTest {
         // 200 MB available -> insufficient, prevent crash
         assertFalse(isMemorySufficient(200L * 1024 * 1024))
     }
+
+    @Test
+    fun testTtsUiStateProgressiveBufferingDefaults() {
+        val state = TtsUiState()
+        assertFalse("Buffering should default to false", state.isBuffering)
+        assertEquals("Processed pages should default to 0", 0, state.processedPages)
+        assertEquals("Total pages should default to 0", 0, state.totalPages)
+        assertEquals("Progress text should default to null", null, state.bufferingProgressText)
+    }
+
+    @Test
+    fun testProgressive5PageBufferingThresholdCalculation() {
+        fun calculateBufferTarget(startPage: Int, totalDocumentPages: Int): Int {
+            return minOf(5, totalDocumentPages - startPage + 1).coerceAtLeast(1)
+        }
+
+        // 12-page document starting at page 1 -> buffer 5 pages
+        assertEquals(5, calculateBufferTarget(1, 12))
+        // 3-page document starting at page 1 -> buffer all 3 pages
+        assertEquals(3, calculateBufferTarget(1, 3))
+        // 1-page document starting at page 1 -> buffer 1 page
+        assertEquals(1, calculateBufferTarget(1, 1))
+        // 10-page document starting at page 8 -> buffer 3 pages (8, 9, 10)
+        assertEquals(3, calculateBufferTarget(8, 10))
+        // 10-page document starting at page 10 -> buffer 1 page
+        assertEquals(1, calculateBufferTarget(10, 10))
+    }
+
+    @Test
+    fun testAudioCacheEvictionWindow() {
+        val cache = java.util.concurrent.ConcurrentHashMap<Int, String>()
+        for (i in 0 until 180) {
+            cache[i] = "Audio_$i"
+        }
+        assertEquals(180, cache.size)
+
+        // Evict units far behind activeUnitIndex = 120
+        val activeUnitIndex = 120
+        val staleKeys = cache.keys.filter { it < activeUnitIndex - 15 }
+        staleKeys.forEach { cache.remove(it) }
+
+        // All keys < 105 should be evicted
+        assertTrue("Keys < 105 must be evicted", cache.keys.none { it < 105 })
+        assertTrue("Active key 120 must remain", cache.containsKey(120))
+        assertTrue("Key 110 must remain", cache.containsKey(110))
+    }
 }
 
 

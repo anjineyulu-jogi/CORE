@@ -160,6 +160,20 @@
         "Verify no distracting technical license tags appear on voice cards or settings controls"
       ],
       "expectedResult": "The user interface is completely clean and free of unnecessary license or copyright disclosures."
+    },
+    {
+      "id": "TC14_Progressive5PageAudioBuffering",
+      "title": "Progressive 5-Page Pre-Buffering and Background Synthesis",
+      "goal": "Verify that document reading with Kokoro, Piper, and System TTS buffers 5 pages (or available pages) before starting instant playback, while seamlessly continuing background processing for remaining pages.",
+      "steps": [
+        "Tap Play button in TTS floating bar",
+        "Verify player indicates live buffering state with progress counter (e.g. Processing audio: X of 5 pages ready)",
+        "Verify audio playback starts immediately once 5 pages are buffered, without waiting for entire document",
+        "Verify background synthesis continues processing remaining pages while audio plays",
+        "Verify page badge and buffering banner update with live buffered count",
+        "Verify zero stutter or lag when transitioning across paragraphs and pages"
+      ],
+      "expectedResult": "Playback begins as soon as 5 pages are buffered, and background synthesis processes the remaining document smoothly."
     }
   ]
 }

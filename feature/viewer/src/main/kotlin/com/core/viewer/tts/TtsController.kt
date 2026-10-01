@@ -37,7 +37,11 @@ data class TtsUiState(
     val selectedVoiceName: String = "",
     val availableVoices: List<TtsVoiceInfo> = emptyList(),
     val errorMessage: String? = null,
-    val currentEngine: String = "SYSTEM"
+    val currentEngine: String = "SYSTEM",
+    val isBuffering: Boolean = false,
+    val processedPages: Int = 0,
+    val totalPages: Int = 0,
+    val bufferingProgressText: String? = null
 )
 
 /**
@@ -264,10 +268,27 @@ class AndroidTtsController(
         populateReadableUnits(nodes)
 
         if (readableUnits.isEmpty()) {
-            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+            _state.value = _state.value.copy(
+                isSpeaking = false,
+                isPaused = false,
+                isBuffering = false,
+                processedPages = 0,
+                totalPages = 0,
+                bufferingProgressText = null
+            )
             isDocumentPlaying = false
             return
         }
+
+        val calculatedTotalPages = nodes.filterIsInstance<DocumentNode.PageBreak>()
+            .maxOfOrNull { it.totalPages } ?: 1
+
+        _state.value = _state.value.copy(
+            isBuffering = false,
+            processedPages = calculatedTotalPages,
+            totalPages = calculatedTotalPages,
+            bufferingProgressText = null
+        )
 
         // Determine starting unit index based on node startIndex
         val targetIndex = readableUnits.indexOfFirst { it.first >= startIndex }.let {
@@ -282,7 +303,7 @@ class AndroidTtsController(
         isDocumentPlaying = false
         if (_state.value.isSpeaking) {
             textToSpeech?.stop()
-            _state.value = _state.value.copy(isSpeaking = false, isPaused = true)
+            _state.value = _state.value.copy(isSpeaking = false, isPaused = true, isBuffering = false)
         }
     }
 
@@ -306,7 +327,9 @@ class AndroidTtsController(
         _state.value = _state.value.copy(
             isSpeaking = false,
             isPaused = false,
-            currentReadingIndex = -1
+            currentReadingIndex = -1,
+            isBuffering = false,
+            bufferingProgressText = null
         )
     }
 

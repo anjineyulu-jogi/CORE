@@ -3,6 +3,7 @@ package com.core.viewer.ui.navigation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -73,186 +75,234 @@ fun TtsBottomBar(
             .testTag("tts_bar")
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
-            // 1. Previous Page
-            if (totalPages > 1) {
-                FilledTonalIconButton(
-                    onClick = onPrevPageClick,
-                    enabled = currentPage > 1,
+            // Live progressive buffering indicator banner
+            if (ttsState.isBuffering || ttsState.bufferingProgressText != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("tts_prev_page")
+                        .padding(top = 2.dp, bottom = 2.dp)
                         .clearAndSetSemantics {
-                            contentDescription = if (currentPage > 1) "Previous page, page ${currentPage - 1}" else "At first page"
+                            contentDescription = ttsState.bufferingProgressText ?: "Processing audio..."
                         }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-
-            // 2. Rewind / Seek Back
-            FilledTonalIconButton(
-                onClick = {
-                    onRewindClick()
-                    onPrevUnitClick()
-                },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("tts_rewind")
-                    .testTag("tts_prev_unit")
-                    .clearAndSetSemantics {
-                        contentDescription = "Rewind $seekStep section"
+                    if (ttsState.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                     }
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FastRewind,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // 3. Play / Pause (Prominent center player button)
-            FilledIconButton(
-                onClick = onPlayPauseClick,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .size(54.dp)
-                    .testTag("tts_play_pause")
-                    .clearAndSetSemantics {
-                        contentDescription = if (ttsState.isSpeaking) "Pause speech" else "Play speech"
-                    }
-            ) {
-                Icon(
-                    imageVector = if (ttsState.isSpeaking) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // 4. Fast-Forward / Seek Ahead
-            FilledTonalIconButton(
-                onClick = {
-                    onFastForwardClick()
-                    onNextUnitClick()
-                },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("tts_fast_forward")
-                    .testTag("tts_next_unit")
-                    .clearAndSetSemantics {
-                        contentDescription = "Fast forward $seekStep section"
-                    }
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FastForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            // 5. Next Page
-            if (totalPages > 1) {
-                Spacer(modifier = Modifier.width(4.dp))
-                FilledTonalIconButton(
-                    onClick = onNextPageClick,
-                    enabled = currentPage < totalPages,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("tts_next_page")
-                        .clearAndSetSemantics {
-                            contentDescription = if (currentPage < totalPages) "Next page, page ${currentPage + 1}" else "At last page"
-                        }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
+                    Text(
+                        text = ttsState.bufferingProgressText ?: "Processing audio...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ttsState.isBuffering) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // 6. Stop
-            FilledTonalIconButton(
-                onClick = onStopClick,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("tts_stop")
-                    .clearAndSetSemantics {
-                        contentDescription = "Stop speech"
-                    }
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // 7. Speed Pill
-            val rateFormatted = "%.2f".format(ttsState.rate).trimEnd('0').trimEnd('.') + "x"
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onCycleRateClick() }
-                    .testTag("tts_speed")
-                    .clearAndSetSemantics {
-                        contentDescription = "Speech rate: $rateFormatted, double tap to change"
+                // 1. Previous Page
+                if (totalPages > 1) {
+                    FilledTonalIconButton(
+                        onClick = onPrevPageClick,
+                        enabled = currentPage > 1,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("tts_prev_page")
+                            .clearAndSetSemantics {
+                                contentDescription = if (currentPage > 1) "Previous page, page ${currentPage - 1}" else "At first page"
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
-            ) {
-                Text(
-                    text = rateFormatted,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                )
-            }
 
-            // 8. Page Indicator Badge inside player
-            if (totalPages > 1) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+
+                // 2. Rewind / Seek Back
+                FilledTonalIconButton(
+                    onClick = {
+                        onRewindClick()
+                        onPrevUnitClick()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("tts_rewind")
+                        .testTag("tts_prev_unit")
+                        .clearAndSetSemantics {
+                            contentDescription = "Rewind $seekStep section"
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastRewind,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
                 Spacer(modifier = Modifier.width(6.dp))
+
+                // 3. Play / Pause (Prominent center player button with live buffering spinner)
+                FilledIconButton(
+                    onClick = onPlayPauseClick,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("tts_play_pause")
+                        .clearAndSetSemantics {
+                            contentDescription = when {
+                                ttsState.isBuffering -> "Buffering speech. ${ttsState.bufferingProgressText ?: "Processing"}"
+                                ttsState.isSpeaking -> "Pause speech"
+                                else -> "Play speech"
+                            }
+                        }
+                ) {
+                    if (ttsState.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.5.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (ttsState.isSpeaking) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // 4. Fast-Forward / Seek Ahead
+                FilledTonalIconButton(
+                    onClick = {
+                        onFastForwardClick()
+                        onNextUnitClick()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("tts_fast_forward")
+                        .testTag("tts_next_unit")
+                        .clearAndSetSemantics {
+                            contentDescription = "Fast forward $seekStep section"
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                // 5. Next Page
+                if (totalPages > 1) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    FilledTonalIconButton(
+                        onClick = onNextPageClick,
+                        enabled = currentPage < totalPages,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("tts_next_page")
+                            .clearAndSetSemantics {
+                                contentDescription = if (currentPage < totalPages) "Next page, page ${currentPage + 1}" else "At last page"
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // 6. Stop
+                FilledTonalIconButton(
+                    onClick = onStopClick,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("tts_stop")
+                        .clearAndSetSemantics {
+                            contentDescription = "Stop speech"
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // 7. Speed Pill
+                val rateFormatted = "%.2f".format(ttsState.rate).trimEnd('0').trimEnd('.') + "x"
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onPageBadgeClick() }
+                        .clickable { onCycleRateClick() }
+                        .testTag("tts_speed")
                         .clearAndSetSemantics {
-                            contentDescription = "Page $currentPage of $totalPages, double tap to choose page"
+                            contentDescription = "Speech rate: $rateFormatted, double tap to change"
                         }
                 ) {
                     Text(
-                        text = "$currentPage/$totalPages",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = rateFormatted,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     )
+                }
+
+                // 8. Page Indicator Badge inside player with ready count
+                if (totalPages > 1) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val bufferSuffix = if (ttsState.processedPages > 0 && ttsState.processedPages < totalPages) {
+                        " (${ttsState.processedPages}/$totalPages ready)"
+                    } else ""
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onPageBadgeClick() }
+                            .clearAndSetSemantics {
+                                contentDescription = "Page $currentPage of $totalPages$bufferSuffix, double tap to choose page"
+                            }
+                    ) {
+                        Text(
+                            text = "$currentPage/$totalPages$bufferSuffix",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
         }
