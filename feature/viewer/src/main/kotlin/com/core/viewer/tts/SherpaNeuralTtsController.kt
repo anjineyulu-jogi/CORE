@@ -2,8 +2,11 @@ package com.core.viewer.tts
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import android.util.Log
 import com.core.model.DocumentNode
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -24,8 +27,9 @@ import kotlinx.coroutines.withContext
 /**
  * Production implementation of [TtsController] leveraging sherpa-onnx for on-device neural synthesis.
  * Supports both Piper (VITS) and Kokoro architectures.
- * - Thread-safe background synthesis on [Dispatchers.Default]
- * - Low-latency streaming playback via [AudioTrack]
+ * - Thread-safe background synthesis on [Dispatchers.Default] synchronized with native lock
+ * - Low-latency streaming playback via persistent [AudioTrack] with USAGE_MEDIA
+ * - Audio focus management with transient ducking for seamless screen reader (TalkBack) coexistence
  * - Graceful fallback on missing models or native failure without crashing
  */
 class SherpaNeuralTtsController(
@@ -56,9 +60,18 @@ class SherpaNeuralTtsController(
     )
     override val state: StateFlow<TtsUiState> = _state.asStateFlow()
 
+    private val nativeLock = Any()
     private var offlineTts: OfflineTts? = null
-    private var audioTrack: AudioTrack? = null
-    private var isInitialized = false
+    @Volatile private var isInitialized = false
+    @Volatile private var isInitializing = false
+    private var pendingPlayStartIndex: Int? = null
+
+    private val audioTrackLock = Any()
+    private var activeAudioTrack: AudioTrack? = null
+    private var currentSampleRate: Int = 0
+
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
 
     data class NeuralSpeechUnit(
         val unitIndex: Int,
@@ -77,12 +90,12 @@ class SherpaNeuralTtsController(
     private val speechUnits = mutableListOf<NeuralSpeechUnit>()
     private val audioCache = java.util.concurrent.ConcurrentHashMap<Int, GeneratedAudio>()
     private var totalDocumentPages: Int = 1
-    private var activeUnitIndex: Int = -1
+    @Volatile private var activeUnitIndex: Int = -1
 
     private var playbackJob: Job? = null
     private var synthesisJob: Job? = null
-    private var isPlaying = false
-    private var isPaused = false
+    @Volatile private var isPlaying = false
+    @Volatile private var isPaused = false
 
     private var announceHeadings: Boolean = true
     private var announcePageBreaks: Boolean = true
@@ -92,18 +105,58 @@ class SherpaNeuralTtsController(
         initializeEngine(currentModelSpec)
     }
 
+    private fun requestAudioFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setOnAudioFocusChangeListener { focusChange ->
+                            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                                stop()
+                            }
+                        }
+                        .build()
+                }
+                audioFocusRequest?.let { audioManager?.requestAudioFocus(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to request audio focus", e)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.abandonAudioFocus(null)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to abandon audio focus", e)
+        }
+    }
+
     /**
      * Initializes the native Sherpa ONNX engine for the provided model specification.
+     * Executes non-blocking initialization on Dispatchers.Default.
      */
-    fun initializeEngine(spec: TtsModelSpec) {
+    fun initializeEngine(spec: TtsModelSpec, onComplete: (() -> Unit)? = null) {
         currentModelSpec = spec
         stop()
-
-        try {
-            offlineTts?.release()
-        } catch (_: Exception) {}
-        offlineTts = null
-        isInitialized = false
 
         if (!modelManager.isModelDownloaded(spec)) {
             _state.value = _state.value.copy(
@@ -117,84 +170,116 @@ class SherpaNeuralTtsController(
             return
         }
 
-        try {
-            val modelFile = modelManager.findModelFile(spec)
-                ?: throw IllegalStateException("Model .onnx file not found in ${spec.getModelDir(context).path}")
-            val tokensFile = modelManager.findTokensFile(spec)
-                ?: throw IllegalStateException("tokens.txt file not found in ${spec.getModelDir(context).path}")
-            val dataDir = modelManager.findDataDir(spec)
-
-            val modelConfig = when (spec.engineType) {
-                TtsEngineType.NEURAL_KOKORO -> {
-                    val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-                    val memInfo = android.app.ActivityManager.MemoryInfo()
-                    actManager?.getMemoryInfo(memInfo)
-                    val availMb = memInfo.availMem / (1024 * 1024)
-                    if (availMb < 350) {
-                        throw IllegalStateException("Low device RAM (${availMb}MB free). Kokoro requires at least 350MB. Falling back to System TTS.")
-                    }
-
-                    val voicesFile = modelManager.findKokoroVoicesFile(spec)
-                        ?: throw IllegalStateException("Kokoro voices.bin not found")
-                    val lexiconFile = modelManager.findLexiconFile(spec)
-                    OfflineTtsModelConfig(
-                        kokoro = OfflineTtsKokoroModelConfig(
-                            model = modelFile.absolutePath,
-                            voices = voicesFile.absolutePath,
-                            tokens = tokensFile.absolutePath,
-                            dataDir = dataDir?.absolutePath ?: "",
-                            dictDir = "",
-                            lexicon = lexiconFile?.absolutePath ?: "",
-                            lang = "en-us",
-                            lengthScale = 1.0f / _state.value.rate
-                        ),
-                        numThreads = 2,
-                        debug = false,
-                        provider = "cpu"
-                    )
-                }
-                else -> { // NEURAL_PIPER (VITS)
-                    OfflineTtsModelConfig(
-                        vits = OfflineTtsVitsModelConfig(
-                            model = modelFile.absolutePath,
-                            tokens = tokensFile.absolutePath,
-                            dataDir = dataDir?.absolutePath ?: "",
-                            lengthScale = 1.0f / _state.value.rate
-                        ),
-                        numThreads = 2,
-                        debug = false,
-                        provider = "cpu"
-                    )
-                }
+        isInitializing = true
+        scope.launch(Dispatchers.Default) {
+            synchronized(nativeLock) {
+                try {
+                    offlineTts?.release()
+                } catch (_: Exception) {}
+                offlineTts = null
+                isInitialized = false
             }
 
-            val ttsConfig = OfflineTtsConfig(model = modelConfig)
-            offlineTts = OfflineTts(assetManager = null, config = ttsConfig)
-            isInitialized = true
+            try {
+                val modelFile = modelManager.findModelFile(spec)
+                    ?: throw IllegalStateException("Model .onnx file not found in ${spec.getModelDir(context).path}")
+                val tokensFile = modelManager.findTokensFile(spec)
+                    ?: throw IllegalStateException("tokens.txt file not found in ${spec.getModelDir(context).path}")
+                val dataDir = modelManager.findDataDir(spec)
 
-            _state.value = _state.value.copy(
-                isAvailable = true,
-                errorMessage = null,
-                selectedVoiceName = spec.id,
-                availableVoices = listOf(
-                    TtsVoiceInfo(
-                        name = spec.id,
-                        locale = "en-US",
-                        displayName = spec.displayName,
-                        languageCode = "en",
-                        languageDisplayName = "English (On-Device Neural)"
+                val modelConfig = when (spec.engineType) {
+                    TtsEngineType.NEURAL_KOKORO -> {
+                        val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                        val memInfo = android.app.ActivityManager.MemoryInfo()
+                        actManager?.getMemoryInfo(memInfo)
+                        val availMb = memInfo.availMem / (1024 * 1024)
+                        if (availMb < 350) {
+                            throw IllegalStateException("Low device RAM (${availMb}MB free). Kokoro requires at least 350MB. Falling back to System TTS.")
+                        }
+
+                        val voicesFile = modelManager.findKokoroVoicesFile(spec)
+                            ?: throw IllegalStateException("Kokoro voices.bin not found")
+                        val lexiconFile = modelManager.findLexiconFile(spec)
+                        val dictDir = modelManager.findDictDir(spec)
+                        OfflineTtsModelConfig(
+                            kokoro = OfflineTtsKokoroModelConfig(
+                                model = modelFile.absolutePath,
+                                voices = voicesFile.absolutePath,
+                                tokens = tokensFile.absolutePath,
+                                dataDir = dataDir?.absolutePath ?: "",
+                                dictDir = dictDir?.absolutePath ?: "",
+                                lexicon = lexiconFile?.absolutePath ?: "",
+                                lang = "en-us",
+                                lengthScale = 1.0f / _state.value.rate
+                            ),
+                            numThreads = 2,
+                            debug = false,
+                            provider = "cpu"
+                        )
+                    }
+                    else -> { // NEURAL_PIPER (VITS)
+                        OfflineTtsModelConfig(
+                            vits = OfflineTtsVitsModelConfig(
+                                model = modelFile.absolutePath,
+                                tokens = tokensFile.absolutePath,
+                                dataDir = dataDir?.absolutePath ?: "",
+                                lengthScale = 1.0f / _state.value.rate
+                            ),
+                            numThreads = 2,
+                            debug = false,
+                            provider = "cpu"
+                        )
+                    }
+                }
+
+                val ttsConfig = OfflineTtsConfig(model = modelConfig)
+                synchronized(nativeLock) {
+                    offlineTts = OfflineTts(assetManager = null, config = ttsConfig)
+                    isInitialized = true
+                }
+
+                withContext(Dispatchers.Main) {
+                    _state.value = _state.value.copy(
+                        isAvailable = true,
+                        errorMessage = null,
+                        selectedVoiceName = spec.id,
+                        availableVoices = listOf(
+                            TtsVoiceInfo(
+                                name = spec.id,
+                                locale = "en-US",
+                                displayName = spec.displayName,
+                                languageCode = "en",
+                                languageDisplayName = "English (On-Device Neural)"
+                            )
+                        )
                     )
-                )
-            )
-            Log.i(TAG, "Initialized Sherpa ONNX TTS successfully with ${spec.id}")
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to load Sherpa ONNX native engine", t)
-            isInitialized = false
-            offlineTts = null
-            _state.value = _state.value.copy(
-                isAvailable = false,
-                errorMessage = "Neural TTS engine unavailable: ${t.localizedMessage ?: "Native init failed"}"
-            )
+                }
+                Log.i(TAG, "Initialized Sherpa ONNX TTS successfully with ${spec.id}")
+
+                val pendingIdx = pendingPlayStartIndex
+                if (pendingIdx != null && currentNodes.isNotEmpty()) {
+                    pendingPlayStartIndex = null
+                    withContext(Dispatchers.Main) {
+                        play(currentNodes, pendingIdx)
+                    }
+                }
+                onComplete?.invoke()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to load Sherpa ONNX native engine", t)
+                synchronized(nativeLock) {
+                    isInitialized = false
+                    offlineTts = null
+                }
+                withContext(Dispatchers.Main) {
+                    _state.value = _state.value.copy(
+                        isAvailable = false,
+                        isBuffering = false,
+                        errorMessage = "Neural TTS engine unavailable: ${t.localizedMessage ?: "Native init failed"}"
+                    )
+                }
+            } finally {
+                isInitializing = false
+            }
         }
     }
 
@@ -206,8 +291,27 @@ class SherpaNeuralTtsController(
     }
 
     override fun play(nodes: List<DocumentNode>, startIndex: Int) {
-        if (!_state.value.isAvailable || !isInitialized) return
         currentNodes = nodes
+        if (!_state.value.isAvailable || !isInitialized) {
+            if (modelManager.isModelDownloaded(currentModelSpec)) {
+                pendingPlayStartIndex = startIndex
+                _state.value = _state.value.copy(
+                    isBuffering = true,
+                    bufferingProgressText = "Preparing neural voice..."
+                )
+                if (!isInitializing) {
+                    initializeEngine(currentModelSpec)
+                }
+                return
+            }
+            return
+        }
+        synthesisJob?.cancel()
+        synthesisJob = null
+        playbackJob?.cancel()
+        playbackJob = null
+        stopAudioTrack()
+
         populateReadableUnits(nodes)
 
         if (speechUnits.isEmpty()) {
@@ -231,25 +335,26 @@ class SherpaNeuralTtsController(
     }
 
     override fun pause() {
-        if (isPlaying) {
+        if (isPlaying || _state.value.isBuffering) {
+            synthesisJob?.cancel()
+            synthesisJob = null
             playbackJob?.cancel()
             playbackJob = null
-            try {
-                audioTrack?.pause()
-                audioTrack?.flush()
-            } catch (_: Exception) {}
+            stopAudioTrack()
             isPlaying = false
             isPaused = true
-            _state.value = _state.value.copy(isSpeaking = false, isPaused = true, isBuffering = false)
+            _state.value = _state.value.copy(
+                isSpeaking = false,
+                isPaused = true,
+                isBuffering = false,
+                bufferingProgressText = null
+            )
         }
     }
 
     override fun resume() {
         if (isPaused && activeUnitIndex in speechUnits.indices) {
-            isPlaying = true
-            isPaused = false
-            launchPlaybackLoop()
-            launchBackgroundSynthesis(fromUnitIndex = activeUnitIndex + 1)
+            startPipelinedPlayback(activeUnitIndex)
         } else if (speechUnits.isNotEmpty()) {
             activeUnitIndex = 0
             startPipelinedPlayback(0)
@@ -261,12 +366,8 @@ class SherpaNeuralTtsController(
         synthesisJob = null
         playbackJob?.cancel()
         playbackJob = null
-        try {
-            audioTrack?.stop()
-            audioTrack?.flush()
-            audioTrack?.release()
-        } catch (_: Exception) {}
-        audioTrack = null
+        stopAudioTrack()
+        abandonAudioFocus()
         isPlaying = false
         isPaused = false
 
@@ -317,10 +418,6 @@ class SherpaNeuralTtsController(
         val clampedRate = rate.coerceIn(0.75f, 2.0f)
         _state.value = _state.value.copy(rate = clampedRate)
         audioCache.clear()
-        // If engine is initialized, reload configuration with new rate
-        if (isInitialized) {
-            initializeEngine(currentModelSpec)
-        }
     }
 
     override fun setPitch(pitch: Float) {
@@ -339,16 +436,19 @@ class SherpaNeuralTtsController(
     override fun speakSample(sampleText: String) {
         if (!_state.value.isAvailable || !isInitialized) return
         stop()
+        requestAudioFocus()
 
         playbackJob = scope.launch(Dispatchers.Default) {
             try {
                 _state.value = _state.value.copy(isSpeaking = true, isPaused = false, isBuffering = false)
-                val tts = offlineTts ?: return@launch
-                val generated = try {
-                    tts.generate(sampleText, currentModelSpec.speakerId, _state.value.rate)
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Sample speech generation failed", t)
-                    null
+                val generated = synchronized(nativeLock) {
+                    val tts = offlineTts ?: return@synchronized null
+                    try {
+                        tts.generate(sampleText, currentModelSpec.speakerId, _state.value.rate)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Sample speech generation failed", t)
+                        null
+                    }
                 }
                 if (generated != null && generated.samples.isNotEmpty()) {
                     playAudioSamples(generated.samples, generated.sampleRate, isPreview = true)
@@ -358,6 +458,7 @@ class SherpaNeuralTtsController(
                 Log.e(TAG, "Sample speech failed", t)
             } finally {
                 _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                abandonAudioFocus()
             }
         }
     }
@@ -380,12 +481,15 @@ class SherpaNeuralTtsController(
 
     override fun release() {
         stop()
-        try {
-            offlineTts?.release()
-        } catch (_: Exception) {}
-        offlineTts = null
-        isInitialized = false
+        synchronized(nativeLock) {
+            try {
+                offlineTts?.release()
+            } catch (_: Exception) {}
+            offlineTts = null
+            isInitialized = false
+        }
         audioCache.clear()
+        releaseAudioTrack()
     }
 
     private fun countProcessedPages(): Int {
@@ -455,199 +559,83 @@ class SherpaNeuralTtsController(
         playbackJob?.cancel()
         isPlaying = true
         isPaused = false
+        activeUnitIndex = startUnitIndex
+        requestAudioFocus()
 
-        val startPage = speechUnits.getOrNull(startUnitIndex)?.pageNumber ?: 1
-        val bufferTargetPages = minOf(5, totalDocumentPages - startPage + 1).coerceAtLeast(1)
-        val targetReadyPage = startPage + bufferTargetPages - 1
+        val currentUnit = speechUnits.getOrNull(startUnitIndex)
+        if (currentUnit == null) {
+            stop()
+            return
+        }
 
-        val initialUnitsRequired = speechUnits.filter { it.pageNumber in startPage..targetReadyPage }
-        val alreadyBuffered = initialUnitsRequired.isNotEmpty() && initialUnitsRequired.all { audioCache.containsKey(it.unitIndex) }
+        val isFirstUnitReady = audioCache.containsKey(currentUnit.unitIndex)
 
-        if (alreadyBuffered) {
-            _state.value = _state.value.copy(
-                isBuffering = false,
-                isSpeaking = true,
-                isPaused = false,
-                processedPages = countProcessedPages(),
-                totalPages = totalDocumentPages,
-                bufferingProgressText = if (countProcessedPages() < totalDocumentPages) {
-                    "Buffered ${countProcessedPages()} of $totalDocumentPages pages"
-                } else null
-            )
-            launchPlaybackLoop()
-            launchBackgroundSynthesis(fromUnitIndex = (initialUnitsRequired.lastOrNull()?.unitIndex ?: startUnitIndex) + 1)
-        } else {
-            _state.value = _state.value.copy(
-                isBuffering = true,
-                isSpeaking = false,
-                isPaused = false,
-                processedPages = countProcessedPages(),
-                totalPages = totalDocumentPages,
-                bufferingProgressText = "Processing audio (${countProcessedPages()} of $bufferTargetPages pages ready)..."
-            )
+        _state.value = _state.value.copy(
+            isBuffering = !isFirstUnitReady,
+            isSpeaking = isFirstUnitReady,
+            isPaused = false,
+            currentReadingIndex = currentUnit.nodeIndex,
+            processedPages = countProcessedPages(),
+            totalPages = totalDocumentPages,
+            bufferingProgressText = if (isFirstUnitReady) null else "Preparing speech..."
+        )
 
-            synthesisJob = scope.launch(Dispatchers.Default) {
-                try {
-                    // Phase 1: Synthesize up to targetReadyPage (5 pages threshold)
-                    var currentSynthesizedPage = -1
-                    for (unit in speechUnits) {
-                        if (!isPlaying) break
-                        if (unit.pageNumber > targetReadyPage) break
+        launchSynthesisWorker(startUnitIndex)
+        launchPlaybackLoop()
+    }
 
-                        if (!audioCache.containsKey(unit.unitIndex)) {
-                            val tts = offlineTts ?: break
-                            val audio = try {
-                                tts.generate(
-                                    text = unit.text,
-                                    sid = currentModelSpec.speakerId,
-                                    speed = _state.value.rate
-                                )
-                            } catch (t: Throwable) {
-                                Log.e(TAG, "Synthesis failed for unit ${unit.unitIndex}", t)
-                                null
-                            }
-                            if (audio != null && audio.samples.isNotEmpty()) {
-                                audioCache[unit.unitIndex] = GeneratedAudio(audio.samples, audio.sampleRate)
-                            }
-                        }
-
-                        if (unit.pageNumber != currentSynthesizedPage) {
-                            currentSynthesizedPage = unit.pageNumber
-                            val readyCount = countProcessedPages()
-                            withContext(Dispatchers.Main) {
-                                if (_state.value.isBuffering) {
-                                    _state.value = _state.value.copy(
-                                        processedPages = readyCount,
-                                        totalPages = totalDocumentPages,
-                                        bufferingProgressText = "Processing audio ($readyCount of $bufferTargetPages pages ready)..."
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Phase 1 complete: 5 pages ready! Start audio playback immediately!
-                    withContext(Dispatchers.Main) {
-                        if (isPlaying) {
-                            val readyCount = countProcessedPages()
-                            _state.value = _state.value.copy(
-                                isBuffering = false,
-                                isSpeaking = true,
-                                isPaused = false,
-                                processedPages = readyCount,
-                                totalPages = totalDocumentPages,
-                                bufferingProgressText = if (readyCount < totalDocumentPages) {
-                                    "Playing • $readyCount of $totalDocumentPages pages buffered"
-                                } else null
-                            )
-                            launchPlaybackLoop()
-                        }
-                    }
-
-                    // Phase 2: In background, continue synthesizing the rest of the document!
-                    val remainingUnits = speechUnits.filter { it.pageNumber > targetReadyPage }
-                    for (unit in remainingUnits) {
-                        if (!isPlaying && !isPaused) break
-                        if (!audioCache.containsKey(unit.unitIndex)) {
-                            val tts = offlineTts ?: break
-                            val audio = try {
-                                tts.generate(
-                                    text = unit.text,
-                                    sid = currentModelSpec.speakerId,
-                                    speed = _state.value.rate
-                                )
-                            } catch (t: Throwable) {
-                                Log.e(TAG, "Background synthesis failed for unit ${unit.unitIndex}", t)
-                                null
-                            }
-                            if (audio != null && audio.samples.isNotEmpty()) {
-                                audioCache[unit.unitIndex] = GeneratedAudio(audio.samples, audio.sampleRate)
-                            }
-                        }
-
-                        if (unit.pageNumber != currentSynthesizedPage) {
-                            currentSynthesizedPage = unit.pageNumber
-                            val totalReady = countProcessedPages()
-                            withContext(Dispatchers.Main) {
-                                _state.value = _state.value.copy(
-                                    processedPages = totalReady,
-                                    totalPages = totalDocumentPages,
-                                    bufferingProgressText = if (totalReady < totalDocumentPages) {
-                                        "Buffered $totalReady of $totalDocumentPages pages"
-                                    } else null
-                                )
-                            }
-                        }
-                    }
-
-                    withContext(Dispatchers.Main) {
-                        _state.value = _state.value.copy(
-                            processedPages = totalDocumentPages,
-                            totalPages = totalDocumentPages,
-                            bufferingProgressText = null
-                        )
-                    }
-                } catch (_: CancellationException) {
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Error in pipelined synthesis", t)
-                    withContext(Dispatchers.Main) {
-                        _state.value = _state.value.copy(isBuffering = false)
-                    }
-                }
+    private fun generateUnitAudio(unit: NeuralSpeechUnit) {
+        if (audioCache.containsKey(unit.unitIndex)) return
+        val audio = synchronized(nativeLock) {
+            val tts = offlineTts ?: return@synchronized null
+            try {
+                tts.generate(
+                    text = unit.text,
+                    sid = currentModelSpec.speakerId,
+                    speed = _state.value.rate
+                )
+            } catch (t: Throwable) {
+                Log.e(TAG, "Synthesis failed for unit ${unit.unitIndex}", t)
+                null
             }
+        }
+        if (audio != null && audio.samples.isNotEmpty()) {
+            audioCache[unit.unitIndex] = GeneratedAudio(audio.samples, audio.sampleRate)
+        } else {
+            // Stub empty audio so playback never stalls infinitely on a failed unit
+            audioCache[unit.unitIndex] = GeneratedAudio(FloatArray(0), 22050)
         }
     }
 
-    private fun launchBackgroundSynthesis(fromUnitIndex: Int) {
-        if (fromUnitIndex >= speechUnits.size) return
+    private fun launchSynthesisWorker(fromUnitIndex: Int) {
         synthesisJob?.cancel()
         synthesisJob = scope.launch(Dispatchers.Default) {
             try {
-                var currentSynthesizedPage = -1
-                for (i in fromUnitIndex until speechUnits.size) {
-                    if (!isPlaying && !isPaused) break
-                    val unit = speechUnits[i]
-                    if (!audioCache.containsKey(unit.unitIndex)) {
-                        val tts = offlineTts ?: break
-                        val audio = try {
-                            tts.generate(
-                                text = unit.text,
-                                sid = currentModelSpec.speakerId,
-                                speed = _state.value.rate
-                            )
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "Background synthesis error", t)
-                            null
-                        }
-                        if (audio != null && audio.samples.isNotEmpty()) {
-                            audioCache[unit.unitIndex] = GeneratedAudio(audio.samples, audio.sampleRate)
-                        }
-                    }
-
-                    if (unit.pageNumber != currentSynthesizedPage) {
-                        currentSynthesizedPage = unit.pageNumber
-                        val totalReady = countProcessedPages()
-                        withContext(Dispatchers.Main) {
-                            _state.value = _state.value.copy(
-                                processedPages = totalReady,
-                                totalPages = totalDocumentPages,
-                                bufferingProgressText = if (totalReady < totalDocumentPages) {
-                                    "Buffered $totalReady of $totalDocumentPages pages"
-                                } else null
-                            )
-                        }
+                // Priority 1: Synthesize active reading position if not already in cache
+                if (activeUnitIndex in speechUnits.indices) {
+                    val targetUnit = speechUnits[activeUnitIndex]
+                    if (!audioCache.containsKey(targetUnit.unitIndex)) {
+                        generateUnitAudio(targetUnit)
                     }
                 }
-                withContext(Dispatchers.Main) {
-                    _state.value = _state.value.copy(
-                        processedPages = totalDocumentPages,
-                        totalPages = totalDocumentPages,
-                        bufferingProgressText = null
-                    )
+
+                // Priority 2: Lookahead sliding window (2-3 units ahead of active reading position)
+                var nextUnitIdx = fromUnitIndex
+                while (isPlaying && nextUnitIdx < speechUnits.size) {
+                    while (nextUnitIdx > activeUnitIndex + 3 && isPlaying) {
+                        kotlinx.coroutines.delay(200)
+                    }
+                    if (!isPlaying) break
+
+                    val unit = speechUnits[nextUnitIdx]
+                    if (!audioCache.containsKey(unit.unitIndex)) {
+                        generateUnitAudio(unit)
+                    }
+                    nextUnitIdx++
                 }
             } catch (_: CancellationException) {
             } catch (t: Throwable) {
-                Log.e(TAG, "Background synthesis exception", t)
+                Log.e(TAG, "Synthesis worker error", t)
             }
         }
     }
@@ -661,62 +649,60 @@ class SherpaNeuralTtsController(
             try {
                 while (activeUnitIndex in speechUnits.indices && isPlaying) {
                     val unit = speechUnits[activeUnitIndex]
-                    withContext(Dispatchers.Main) {
-                        _state.value = _state.value.copy(
-                            isSpeaking = true,
-                            isPaused = false,
-                            isBuffering = false,
-                            currentReadingIndex = unit.nodeIndex
-                        )
-                    }
 
-                    // Memory management: evict stale audio units far behind active unit
-                    if (audioCache.size > 150) {
-                        val staleKeys = audioCache.keys.filter { it < activeUnitIndex - 15 }
+                    // Memory management: evict stale audio units far behind active reading position
+                    if (audioCache.size > 40) {
+                        val staleKeys = audioCache.keys.filter { it < activeUnitIndex - 5 }
                         staleKeys.forEach { audioCache.remove(it) }
                     }
 
-                    // Retrieve from pre-synthesized cache
+                    // Retrieve from pre-synthesized cache; wait non-blockingly if synthesis is in progress
                     var cached = audioCache[unit.unitIndex]
                     if (cached == null) {
                         withContext(Dispatchers.Main) {
                             _state.value = _state.value.copy(
                                 isBuffering = true,
+                                isSpeaking = false,
+                                currentReadingIndex = unit.nodeIndex,
                                 bufferingProgressText = "Buffering page ${unit.pageNumber}..."
                             )
                         }
-                        val tts = offlineTts ?: break
-                        val audio = try {
-                            tts.generate(
-                                text = unit.text,
-                                sid = currentModelSpec.speakerId,
-                                speed = _state.value.rate
-                            )
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "On-demand synthesis failed", t)
-                            null
+                        var waitCount = 0
+                        while (cached == null && isPlaying && waitCount < 100) {
+                            kotlinx.coroutines.delay(100)
+                            cached = audioCache[unit.unitIndex]
+                            waitCount++
                         }
-                        if (audio != null && audio.samples.isNotEmpty()) {
-                            cached = GeneratedAudio(audio.samples, audio.sampleRate)
-                            audioCache[unit.unitIndex] = cached
-                        }
-                        withContext(Dispatchers.Main) {
-                            _state.value = _state.value.copy(isBuffering = false)
-                        }
+                    }
+
+                    if (!isPlaying) break
+
+                    withContext(Dispatchers.Main) {
+                        _state.value = _state.value.copy(
+                            isSpeaking = true,
+                            isPaused = false,
+                            isBuffering = false,
+                            currentReadingIndex = unit.nodeIndex,
+                            processedPages = countProcessedPages(),
+                            bufferingProgressText = null
+                        )
                     }
 
                     if (cached != null && cached.samples.isNotEmpty()) {
                         playAudioSamples(cached.samples, cached.sampleRate)
                     }
 
-                    activeUnitIndex++
+                    if (isPlaying) {
+                        activeUnitIndex++
+                    }
                 }
 
-                withContext(Dispatchers.Main) {
-                    stop()
+                if (isPlaying && activeUnitIndex >= speechUnits.size) {
+                    withContext(Dispatchers.Main) {
+                        stop()
+                    }
                 }
             } catch (_: CancellationException) {
-                // Playback cancelled or stopped
             } catch (t: Throwable) {
                 Log.e(TAG, "Error in playback loop", t)
                 withContext(Dispatchers.Main) {
@@ -727,6 +713,88 @@ class SherpaNeuralTtsController(
         }
     }
 
+    private fun getOrCreateAudioTrack(sampleRate: Int): AudioTrack? {
+        synchronized(audioTrackLock) {
+            if (activeAudioTrack != null && currentSampleRate == sampleRate && activeAudioTrack?.state == AudioTrack.STATE_INITIALIZED) {
+                return activeAudioTrack
+            }
+
+            try {
+                activeAudioTrack?.stop()
+                activeAudioTrack?.release()
+            } catch (_: Exception) {}
+            activeAudioTrack = null
+
+            val minBufSize = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_FLOAT
+            )
+            if (minBufSize <= 0) return null
+
+            val track = try {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBufSize.coerceAtLeast(32768))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to build AudioTrack", e)
+                return null
+            }
+
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                try { track.release() } catch (_: Exception) {}
+                return null
+            }
+
+            try {
+                track.play()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start AudioTrack", e)
+                try { track.release() } catch (_: Exception) {}
+                return null
+            }
+
+            activeAudioTrack = track
+            currentSampleRate = sampleRate
+            return track
+        }
+    }
+
+    private fun stopAudioTrack() {
+        synchronized(audioTrackLock) {
+            try {
+                activeAudioTrack?.pause()
+                activeAudioTrack?.flush()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun releaseAudioTrack() {
+        synchronized(audioTrackLock) {
+            try {
+                activeAudioTrack?.stop()
+                activeAudioTrack?.flush()
+                activeAudioTrack?.release()
+            } catch (_: Exception) {}
+            activeAudioTrack = null
+            currentSampleRate = 0
+        }
+    }
+
     private suspend fun playAudioSamples(
         samples: FloatArray,
         sampleRate: Int,
@@ -734,51 +802,14 @@ class SherpaNeuralTtsController(
     ) = withContext(Dispatchers.IO) {
         if (samples.isEmpty()) return@withContext
 
-        val minBufSize = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_FLOAT
-        )
-        if (minBufSize <= 0) return@withContext
+        val track = getOrCreateAudioTrack(sampleRate) ?: return@withContext
 
-        val track = try {
-            AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBufSize.coerceAtLeast(samples.size * 4))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to build AudioTrack", e)
-            return@withContext
-        }
-
-        if (track.state != AudioTrack.STATE_INITIALIZED) {
-            try { track.release() } catch (_: Exception) {}
-            return@withContext
-        }
-
-        audioTrack = track
         try {
-            track.play()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start AudioTrack playback", e)
-            try { track.release() } catch (_: Exception) {}
-            return@withContext
-        }
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                track.play()
+            }
+        } catch (_: Exception) {}
 
-        // Write float samples
         var offset = 0
         while (offset < samples.size && (isPlaying || isPreview)) {
             val toWrite = minOf(4096, samples.size - offset)
@@ -790,17 +821,12 @@ class SherpaNeuralTtsController(
             }
         }
 
-        // Crucial: Wait for the written audio buffer to actually finish playing through hardware speakers
-        val playDurationMs = ((samples.size.toDouble() / sampleRate) * 1000).toLong()
-        kotlinx.coroutines.delay(playDurationMs.coerceAtLeast(100L))
+        // WRITE_BLOCKING already streams samples synchronously; only wait for the final tail buffer to drain
+        val tailDrainMs = ((32768.0 / (4 * sampleRate)) * 1000).toLong().coerceIn(50L, 350L)
+        kotlinx.coroutines.delay(tailDrainMs)
 
-        // Wait for buffer to drain
-        try {
-            track.stop()
-            track.release()
-        } catch (_: Exception) {}
-        if (audioTrack === track) {
-            audioTrack = null
+        if (isPreview) {
+            stopAudioTrack()
         }
     }
 }

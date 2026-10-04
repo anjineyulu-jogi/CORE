@@ -313,6 +313,25 @@ class AccessibilityRegressionTest {
 
         composeTestRule.onNodeWithTag("tts_fast_forward").performClick()
         assert(fastForwardClicked)
+
+        var stopClicked = false
+        var speedClicked = false
+        // Re-compose with stop and speed callbacks
+        composeTestRule.setContent {
+            MaterialTheme {
+                TtsBottomBar(
+                    ttsState = TtsUiState(isEnabled = true, isSpeaking = true, rate = 1.0f),
+                    onPlayPauseClick = {},
+                    onStopClick = { stopClicked = true },
+                    onCycleRateClick = { speedClicked = true }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("tts_stop").performClick()
+        assert(stopClicked)
+
+        composeTestRule.onNodeWithTag("tts_speed").performClick()
+        assert(speedClicked)
     }
 
     /**

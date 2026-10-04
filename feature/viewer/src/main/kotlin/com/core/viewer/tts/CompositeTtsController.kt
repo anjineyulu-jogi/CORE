@@ -74,14 +74,10 @@ class CompositeTtsController(
             TtsEngineType.NEURAL_PIPER -> {
                 val spec = TtsModelCatalog.PIPER_LESSAC
                 if (modelManager.isModelDownloaded(spec)) {
+                    activeEngine = TtsEngineType.NEURAL_PIPER
+                    activeController = neuralController
                     neuralController.initializeEngine(spec)
-                    if (neuralController.state.value.isAvailable) {
-                        activeEngine = TtsEngineType.NEURAL_PIPER
-                        activeController = neuralController
-                        Log.i(TAG, "Switched to Neural Piper engine")
-                    } else {
-                        fallbackToSystem("Neural Piper engine failed to initialize. Using System TTS.", keepEngine = TtsEngineType.NEURAL_PIPER)
-                    }
+                    Log.i(TAG, "Switched to Neural Piper engine")
                 } else {
                     fallbackToSystem("Piper neural voice is not downloaded. Download it in Settings to use on-device neural voice.", keepEngine = TtsEngineType.NEURAL_PIPER)
                 }
@@ -89,14 +85,10 @@ class CompositeTtsController(
             TtsEngineType.NEURAL_KOKORO -> {
                 val spec = TtsModelCatalog.KOKORO_MULTI
                 if (modelManager.isModelDownloaded(spec)) {
+                    activeEngine = TtsEngineType.NEURAL_KOKORO
+                    activeController = neuralController
                     neuralController.initializeEngine(spec)
-                    if (neuralController.state.value.isAvailable) {
-                        activeEngine = TtsEngineType.NEURAL_KOKORO
-                        activeController = neuralController
-                        Log.i(TAG, "Switched to Neural Kokoro engine")
-                    } else {
-                        fallbackToSystem("Neural Kokoro engine failed to initialize. Using System TTS.", keepEngine = TtsEngineType.NEURAL_KOKORO)
-                    }
+                    Log.i(TAG, "Switched to Neural Kokoro engine")
                 } else {
                     fallbackToSystem("Kokoro neural voice is not downloaded. Download it in Settings to use on-device neural voice.", keepEngine = TtsEngineType.NEURAL_KOKORO)
                 }

@@ -161,4 +161,18 @@ class DocumentViewerViewModelTest {
         vm.updateSearchQuery("Page 2")
         assertEquals(listOf(2), vm.searchMatches.value)
     }
+
+    @Test
+    fun `cycleTtsRate iterates through standard speeds and wraps around`() {
+        viewModel.updateTtsRate(1.0f)
+        viewModel.cycleTtsRate()
+        assertEquals(1.25f, viewModel.ttsState.value.rate, 0.01f)
+
+        viewModel.cycleTtsRate()
+        assertEquals(1.5f, viewModel.ttsState.value.rate, 0.01f)
+
+        viewModel.updateTtsRate(2.0f)
+        viewModel.cycleTtsRate()
+        assertEquals(0.75f, viewModel.ttsState.value.rate, 0.01f)
+    }
 }

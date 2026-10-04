@@ -353,7 +353,9 @@ class SpatialLayoutSegmenter {
     private fun isTabularRow(row: BaselineRow, pageWidth: Float): Boolean {
         if (row.cells.size >= 3) return true
         if (row.cells.size == 2) {
-            return detectTwoColumnGutter(row, pageWidth) == null
+            if (detectTwoColumnGutter(row, pageWidth) != null) return false
+            val gap = row.cells[1].x - row.cells[0].right
+            return gap >= 16f
         }
         return false
     }
@@ -362,7 +364,7 @@ class SpatialLayoutSegmenter {
      * Detects contiguous rows that form a tabular grid:
      * - Accommodates 20+ row tables, dense 6+ column accounting tables.
      * - Does NOT abort on wrapped cell descriptions or internal category subheaders (single-cell rows).
-     * - Checks spatial continuity and multi-row lookahead to verify table continues.
+     * - Strictly ensures body paragraphs outside tables are NEVER swallowed into the table.
      */
     private fun extractTableCandidateRows(
         rows: List<BaselineRow>,
@@ -376,7 +378,6 @@ class SpatialLayoutSegmenter {
 
         val candidates = mutableListOf<BaselineRow>()
         var idx = startIndex
-        // Generous vertical threshold: table rows in PDFs (especially accounting/invoices) have 25-60pt row spacing
         val maxAllowedGap = max(dominantBodyFontSize * 5.5f, 75f)
 
         while (idx < rows.size) {
@@ -387,7 +388,6 @@ class SpatialLayoutSegmenter {
                 val prevRow = candidates.last()
                 val dy = row.y - prevRow.y
                 if (dy > maxAllowedGap) {
-                    // Significant vertical whitespace gap -> table ended
                     break
                 }
             }
@@ -406,31 +406,31 @@ class SpatialLayoutSegmenter {
                 }
             }
 
-            // 4. Tabular evaluation with lookahead continuity
+            // 4. Tabular evaluation with strict paragraph exclusion
             if (isTabularRow(row, pageWidth)) {
                 candidates.add(row)
                 idx++
             } else {
-                // row has 1 cell: check if table continues within 4 rows ahead
-                var continuesAsTable = false
-                for (offset in 1..4) {
-                    if (idx + offset < rows.size) {
-                        val lookaheadRow = rows[idx + offset]
-                        val dyAhead = lookaheadRow.y - row.y
-                        if (dyAhead > maxAllowedGap) break
-                        if (isTabularRow(lookaheadRow, pageWidth)) {
-                            continuesAsTable = true
-                            break
-                        }
-                    }
-                }
+                // A single-cell row can ONLY be an internal table continuation (wrapped cell or subheader) if:
+                // - We already have candidates
+                // - It is vertically tight with the previous table row (not a normal paragraph gap)
+                // - The immediate next row exists, is within vertical gap, and is a tabular row continuing the grid
+                // - It is an internal element (wrapped description or bold subheader, not a full-width body paragraph)
+                val isCloseToPrevRow = candidates.isNotEmpty() && ((row.y - candidates.last().y) <= dominantBodyFontSize * 2.8f)
+                val hasNextTabularRow = (idx + 1 < rows.size) &&
+                    isTabularRow(rows[idx + 1], pageWidth) &&
+                    ((rows[idx + 1].y - row.y) <= maxAllowedGap)
 
-                if (continuesAsTable) {
-                    // Internal table element (wrapped cell text or category subheader)
+                val isInternalTableElement = isCloseToPrevRow &&
+                    row.cells.isNotEmpty() &&
+                    hasNextTabularRow &&
+                    (row.cells[0].isBold || row.cells[0].width < pageWidth * 0.65f)
+
+                if (isInternalTableElement) {
                     candidates.add(row)
                     idx++
                 } else {
-                    // Table ended
+                    // Regular paragraph text or end of table
                     break
                 }
             }
@@ -447,7 +447,7 @@ class SpatialLayoutSegmenter {
 
     /**
      * Builds a structured [DocumentNode.Table] from aligned baseline rows.
-     * Uses global column interval gutters and consolidates wrapped multi-line cells.
+     * Uses start X column anchors to strictly guarantee column 1 text NEVER bleeds into column 2.
      */
     private fun buildTableNode(tableRows: List<BaselineRow>, readingOrder: Int): DocumentNode.Table {
         // Step 1: Discover the column grid across all multi-cell rows
@@ -457,24 +457,24 @@ class SpatialLayoutSegmenter {
         val primaryRows = tableRows.filter { it.cells.size >= max(2, maxCols - 1) }
         val referenceRows = if (primaryRows.isNotEmpty()) primaryRows else tableRows.filter { it.cells.size >= 2 }
 
-        // Collect all cell horizontal centers from reference rows
-        val allCenters = referenceRows.flatMap { r -> r.cells.map { (it.x + it.right) / 2f } }.sorted()
+        // Collect all cell horizontal START X positions from reference rows (using start X, NOT centers!)
+        val allStartX = referenceRows.flatMap { r -> r.cells.map { it.x } }.sorted()
 
-        // Cluster centers into distinct column anchors with dynamic density-aware tolerance
+        // Cluster start positions into distinct column start anchors
         val columnClusters = mutableListOf<MutableList<Float>>()
-        val clusterTolerance = max(16f, (400f / maxCols) * 0.35f)
-        for (center in allCenters) {
+        val clusterTolerance = max(14f, (400f / maxCols) * 0.30f)
+        for (startX in allStartX) {
             var added = false
             for (cluster in columnClusters) {
                 val clusterMean = cluster.average().toFloat()
-                if (abs(clusterMean - center) < clusterTolerance) {
-                    cluster.add(center)
+                if (abs(clusterMean - startX) < clusterTolerance) {
+                    cluster.add(startX)
                     added = true
                     break
                 }
             }
             if (!added) {
-                columnClusters.add(mutableListOf(center))
+                columnClusters.add(mutableListOf(startX))
             }
         }
 
@@ -482,7 +482,7 @@ class SpatialLayoutSegmenter {
         val anchors = columnClusters.map { it.average().toFloat() }.sorted()
         val numCols = max(maxCols, anchors.size)
 
-        // Compute gutter boundaries dividing the columns
+        // Compute gutter boundaries dividing the column start positions
         val boundaries = mutableListOf<Float>()
         for (k in 0 until anchors.size - 1) {
             boundaries.add((anchors[k] + anchors[k + 1]) / 2f)
@@ -490,9 +490,9 @@ class SpatialLayoutSegmenter {
 
         fun findColumnIndex(cell: CellItem): Int {
             if (boundaries.isEmpty()) return 0
-            val center = (cell.x + cell.right) / 2f
+            val xPos = cell.x
             for (k in boundaries.indices) {
-                if (center < boundaries[k]) return k
+                if (xPos < boundaries[k]) return k
             }
             return boundaries.size
         }
@@ -530,14 +530,29 @@ class SpatialLayoutSegmenter {
                 val cellsArray = Array(numCols) { TableCell(text = "", isHeader = false) }
                 val isHeaderRow = (rowIndex == 0 && row.cells.any { it.isBold })
 
-                for (cell in row.cells) {
-                    val col = findColumnIndex(cell).coerceIn(0, numCols - 1)
-                    val currentText = cellsArray[col].text
-                    val mergedText = if (currentText.isEmpty()) cell.text.trim() else "$currentText ${cell.text.trim()}"
-                    cellsArray[col] = TableCell(
-                        text = mergedText.replace(Regex("\\s+"), " "),
-                        isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1)
-                    )
+                // Map cells to columns in strict left-to-right order without bleeding
+                if (row.cells.size == numCols) {
+                    for (c in row.cells.indices) {
+                        cellsArray[c] = TableCell(
+                            text = row.cells[c].text.trim(),
+                            isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1)
+                        )
+                    }
+                } else {
+                    var lastCol = -1
+                    for (cell in row.cells) {
+                        var col = findColumnIndex(cell).coerceIn(0, numCols - 1)
+                        if (col < lastCol) {
+                            col = lastCol
+                        }
+                        lastCol = col
+                        val currentText = cellsArray[col].text
+                        val mergedText = if (currentText.isEmpty()) cell.text.trim() else "$currentText ${cell.text.trim()}"
+                        cellsArray[col] = TableCell(
+                            text = mergedText.replace(Regex("\\s+"), " "),
+                            isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1)
+                        )
+                    }
                 }
 
                 assembledRows.add(TableRow(cells = cellsArray.toList()))

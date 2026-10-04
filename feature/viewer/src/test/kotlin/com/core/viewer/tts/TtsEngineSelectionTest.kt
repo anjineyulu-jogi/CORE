@@ -400,6 +400,26 @@ class TtsEngineSelectionTest {
         assertTrue("Active key 120 must remain", cache.containsKey(120))
         assertTrue("Key 110 must remain", cache.containsKey(110))
     }
+
+    @Test
+    fun testPlaySafelyResetsStateAndPlaybackPosition() {
+        val controller = FakeTtsController()
+        val nodes1 = listOf(DocumentNode.Paragraph(readingOrder = 0, text = "Paragraph 1"))
+        controller.play(nodes1, startIndex = 0)
+        assertTrue(controller.state.value.isSpeaking)
+        assertEquals(0, controller.state.value.currentReadingIndex)
+
+        // Starting play on new nodes at index 2
+        val nodes2 = listOf(
+            DocumentNode.Paragraph(readingOrder = 0, text = "Doc 2 Item 1"),
+            DocumentNode.Paragraph(readingOrder = 1, text = "Doc 2 Item 2"),
+            DocumentNode.Paragraph(readingOrder = 2, text = "Doc 2 Item 3")
+        )
+        controller.play(nodes2, startIndex = 2)
+        assertTrue(controller.state.value.isSpeaking)
+        assertEquals(2, controller.state.value.currentReadingIndex)
+        assertEquals(3, controller.playedNodes.size)
+    }
 }
 
 

@@ -25,6 +25,7 @@ data class UserPreferences(
     val ttsPitch: Float = 1.0f,
     val ttsEnabled: Boolean = false,
     val ttsVoiceName: String = "",
+    val ttsNeuralVoiceName: String = "",
     val ttsSeekStep: Int = 1,
     val ttsAnnounceHeadings: Boolean = true,
     val ttsAnnouncePageBreaks: Boolean = true,
@@ -50,6 +51,7 @@ class UserPreferencesRepository(
         val KEY_TTS_PITCH = floatPreferencesKey("tts_pitch")
         val KEY_TTS_ENABLED = booleanPreferencesKey("tts_enabled")
         val KEY_TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
+        val KEY_TTS_NEURAL_VOICE_NAME = stringPreferencesKey("tts_neural_voice_name")
         val KEY_TTS_SEEK_STEP = intPreferencesKey("tts_seek_step")
         val KEY_TTS_ANNOUNCE_HEADINGS = booleanPreferencesKey("tts_announce_headings")
         val KEY_TTS_ANNOUNCE_PAGE_BREAKS = booleanPreferencesKey("tts_announce_page_breaks")
@@ -73,6 +75,7 @@ class UserPreferencesRepository(
                 ttsPitch = prefs[KEY_TTS_PITCH] ?: 1.0f,
                 ttsEnabled = prefs[KEY_TTS_ENABLED] ?: false,
                 ttsVoiceName = prefs[KEY_TTS_VOICE_NAME] ?: "",
+                ttsNeuralVoiceName = prefs[KEY_TTS_NEURAL_VOICE_NAME] ?: "",
                 ttsSeekStep = prefs[KEY_TTS_SEEK_STEP] ?: 1,
                 ttsAnnounceHeadings = prefs[KEY_TTS_ANNOUNCE_HEADINGS] ?: true,
                 ttsAnnouncePageBreaks = prefs[KEY_TTS_ANNOUNCE_PAGE_BREAKS] ?: true,
@@ -114,6 +117,12 @@ class UserPreferencesRepository(
     suspend fun setTtsVoiceName(voiceName: String) {
         dataStore.edit { prefs ->
             prefs[KEY_TTS_VOICE_NAME] = voiceName
+        }
+    }
+
+    suspend fun setTtsNeuralVoiceName(voiceName: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_NEURAL_VOICE_NAME] = voiceName
         }
     }
 

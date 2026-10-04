@@ -480,6 +480,7 @@ fun AppNavigationShell(
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onNavigateUp = { currentTab = AppTab.HOME },
                                 scrollToIndex = targetScrollNodeIndex,
+                                onScrollToHandled = { targetScrollNodeIndex = null },
                                 initialNodeIndex = activeRecord?.lastReadNodeIndex,
                                 onReadingPositionChanged = { nodeIndex, page ->
                                     activeRecord?.let { rec ->

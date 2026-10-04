@@ -150,4 +150,63 @@ class DocxDocumentParserTest {
         assertEquals(2, table.rows[0].cells[0].colSpan)
         assertEquals("Merged Span Cell", table.rows[0].cells[0].text)
     }
+
+    @Test
+    fun `nested tables do not bleed into parent cell and sdt content controls are unwrapped`() = runBlocking {
+        val sampleXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:tbl>
+                        <w:sdt>
+                            <w:sdtContent>
+                                <w:tr>
+                                    <w:tc>
+                                        <w:p><w:r><w:t>Parent Cell Text</w:t></w:r></w:p>
+                                        <w:tbl>
+                                            <w:tr>
+                                                <w:tc><w:p><w:r><w:t>Nested Table Should Not Bleed</w:t></w:r></w:p></w:tc>
+                                            </w:tr>
+                                        </w:tbl>
+                                    </w:tc>
+                                    <w:tc>
+                                        <w:sdt>
+                                            <w:sdtContent>
+                                                <w:p><w:r><w:t>Sdt Enclosed Cell Text</w:t></w:r></w:p>
+                                            </w:sdtContent>
+                                        </w:sdt>
+                                    </w:tc>
+                                </w:tr>
+                            </w:sdtContent>
+                        </w:sdt>
+                    </w:tbl>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val zipBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("word/document.xml"))
+                zos.write(sampleXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+
+        val nodes = parser.parse(ByteArrayInputStream(zipBytes))
+        assertEquals(1, nodes.size)
+        assertTrue(nodes[0] is DocumentNode.Table)
+
+        val table = nodes[0] as DocumentNode.Table
+        assertEquals(1, table.rows.size)
+        assertEquals(2, table.rows[0].cells.size)
+
+        // Strict assertion: Parent cell text must NOT contain nested table text
+        val cell1 = table.rows[0].cells[0]
+        assertEquals("Parent Cell Text", cell1.text)
+        assertTrue("Nested table text must not bleed into parent cell", !cell1.text.contains("Nested Table Should Not Bleed"))
+
+        // Strict assertion: Cell inside sdt content control must be unpacked
+        val cell2 = table.rows[0].cells[1]
+        assertEquals("Sdt Enclosed Cell Text", cell2.text)
+    }
 }

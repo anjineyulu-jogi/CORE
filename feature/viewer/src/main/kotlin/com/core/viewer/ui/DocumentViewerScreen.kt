@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,6 +112,7 @@ fun DocumentViewerScreen(
     onLoadDemoDocxClick: () -> Unit = {},
     onNavigateUp: () -> Unit = {},
     scrollToIndex: Int? = null,
+    onScrollToHandled: (() -> Unit)? = null,
     initialNodeIndex: Int? = null,
     seekStep: Int = 1,
     onBookmarkAdded: ((String) -> Unit)? = null,
@@ -146,20 +148,49 @@ fun DocumentViewerScreen(
         }
     }
 
-    // Auto-scroll reading canvas to the active TTS reading node
+    var userInteractedWithScroll by remember { mutableStateOf(false) }
+
+    // When user scrolls manually, pause auto-scroll so list does not fight user gestures
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            userInteractedWithScroll = true
+        }
+    }
+
+    // Auto-scroll reading canvas to the active TTS reading node only when needed (without fighting manual gestures)
     LaunchedEffect(ttsState.currentReadingIndex) {
-        if (ttsState.isSpeaking && ttsState.currentReadingIndex >= 0) {
-            listState.animateScrollToItem(ttsState.currentReadingIndex)
+        if (ttsState.isSpeaking && ttsState.currentReadingIndex >= 0 && !listState.isScrollInProgress && !userInteractedWithScroll) {
+            val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
+            if (ttsState.currentReadingIndex !in visibleIndices) {
+                listState.animateScrollToItem(ttsState.currentReadingIndex)
+            }
         }
     }
 
     val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
+    var initialPositionRestored by remember(nodes) { mutableStateOf(false) }
+    var lastHandledScrollIndex by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(scrollToIndex, initialNodeIndex, nodes.size) {
-        if (scrollToIndex != null && scrollToIndex >= 0 && scrollToIndex < nodes.size) {
+    // One-time restoration when document is initially loaded
+    LaunchedEffect(nodes) {
+        if (nodes.isNotEmpty() && !initialPositionRestored) {
+            initialPositionRestored = true
+            if (scrollToIndex != null && scrollToIndex in nodes.indices) {
+                lastHandledScrollIndex = scrollToIndex
+                listState.scrollToItem(scrollToIndex)
+                onScrollToHandled?.invoke()
+            } else if (initialNodeIndex != null && initialNodeIndex in nodes.indices && initialNodeIndex > 0) {
+                listState.scrollToItem(initialNodeIndex)
+            }
+        }
+    }
+
+    // Handle targeted scrolls (e.g. from bookmarks or library selection) exactly once
+    LaunchedEffect(scrollToIndex) {
+        if (scrollToIndex != null && scrollToIndex != lastHandledScrollIndex && nodes.isNotEmpty() && scrollToIndex in nodes.indices) {
+            lastHandledScrollIndex = scrollToIndex
             listState.animateScrollToItem(scrollToIndex)
-        } else if (initialNodeIndex != null && initialNodeIndex > 0 && initialNodeIndex < nodes.size && listState.firstVisibleItemIndex == 0) {
-            listState.scrollToItem(initialNodeIndex)
+            onScrollToHandled?.invoke()
         }
     }
 
@@ -315,18 +346,24 @@ fun DocumentViewerScreen(
                                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                     modifier = Modifier
                                         .padding(end = 4.dp)
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .clickable { showGoToPageDialog = true }
                                         .clearAndSetSemantics {
                                             contentDescription = "Page $currentPage of $totalPages. Double tap to choose page"
                                         }
                                 ) {
-                                    Text(
-                                        text = "$currentPage / $totalPages",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = "$currentPage / $totalPages",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                                 if (tocItems.isNotEmpty()) {
                                     IconButton(
@@ -435,7 +472,10 @@ fun DocumentViewerScreen(
                                     listState = listState,
                                     fontScale = fontScale,
                                     searchQuery = searchQuery,
-                                    onReadFromHere = { idx -> viewModel.playFromNode(idx) },
+                                    onReadFromHere = { idx ->
+                                        userInteractedWithScroll = false
+                                        viewModel.playFromNode(idx)
+                                    },
                                     onCopySection = handleCopySection,
                                     onShareSection = handleShareSection,
                                     modifier = Modifier.fillMaxSize()
@@ -466,7 +506,10 @@ fun DocumentViewerScreen(
                                         totalPages = totalPages,
                                         seekStep = seekStep,
                                         onPlayPauseClick = {
-                                            if (ttsState.isSpeaking) {
+                                            userInteractedWithScroll = false
+                                            if (ttsState.isBuffering) {
+                                                viewModel.pauseTts()
+                                            } else if (ttsState.isSpeaking) {
                                                 viewModel.pauseTts()
                                             } else if (ttsState.isPaused) {
                                                 viewModel.resumeTts()
@@ -474,19 +517,34 @@ fun DocumentViewerScreen(
                                                 viewModel.playTts(listState.firstVisibleItemIndex)
                                             }
                                         },
-                                        onStopClick = { viewModel.stopTts() },
-                                        onRewindClick = { viewModel.rewindTts(seekStep) },
-                                        onFastForwardClick = { viewModel.fastForwardTts(seekStep) },
+                                        onStopClick = {
+                                            userInteractedWithScroll = false
+                                            viewModel.stopTts()
+                                        },
+                                        onRewindClick = {
+                                            userInteractedWithScroll = false
+                                            viewModel.rewindTts(seekStep)
+                                        },
+                                        onFastForwardClick = {
+                                            userInteractedWithScroll = false
+                                            viewModel.fastForwardTts(seekStep)
+                                        },
                                         onPrevPageClick = {
-                                            val targetPage = (currentPage - 1).coerceAtLeast(1)
-                                            pageStartIndices[targetPage]?.let {
-                                                coroutineScope.launch { listState.animateScrollToItem(it) }
+                                            userInteractedWithScroll = false
+                                            val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                            val targetNodeIndex = pageStartIndices[targetPage] ?: 0
+                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                                            if (ttsState.isSpeaking) {
+                                                viewModel.playFromNode(targetNodeIndex)
                                             }
                                         },
                                         onNextPageClick = {
+                                            userInteractedWithScroll = false
                                             val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                            pageStartIndices[targetPage]?.let {
-                                                coroutineScope.launch { listState.animateScrollToItem(it) }
+                                            val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
+                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                                            if (ttsState.isSpeaking) {
+                                                viewModel.playFromNode(targetNodeIndex)
                                             }
                                         },
                                         onPageBadgeClick = { showGoToPageDialog = true },
@@ -500,16 +558,16 @@ fun DocumentViewerScreen(
                                         currentPage = currentPage,
                                         totalPages = totalPages,
                                         onPrevPageClick = {
-                                            val targetPage = (currentPage - 1).coerceAtLeast(1)
-                                            pageStartIndices[targetPage]?.let {
-                                                coroutineScope.launch { listState.animateScrollToItem(it) }
-                                            }
+                                            userInteractedWithScroll = false
+                                            val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                            val targetNodeIndex = pageStartIndices[targetPage] ?: 0
+                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
                                         },
                                         onNextPageClick = {
+                                            userInteractedWithScroll = false
                                             val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                            pageStartIndices[targetPage]?.let {
-                                                coroutineScope.launch { listState.animateScrollToItem(it) }
-                                            }
+                                            val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
+                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
                                         },
                                         onPageBadgeClick = {
                                             showGoToPageDialog = true
@@ -532,8 +590,12 @@ fun DocumentViewerScreen(
             currentPage = currentPage,
             totalPages = totalPages,
             onPageSelected = { selectedPage ->
+                userInteractedWithScroll = false
                 val targetIndex = pageStartIndices[selectedPage] ?: 0
                 coroutineScope.launch { listState.animateScrollToItem(targetIndex) }
+                if (ttsState.isSpeaking) {
+                    viewModel.playFromNode(targetIndex)
+                }
             },
             onDismissRequest = { showGoToPageDialog = false }
         )

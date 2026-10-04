@@ -3,9 +3,11 @@ package com.core.viewer.ui.navigation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,8 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,8 +68,8 @@ fun TtsBottomBar(
     onNextPageClick: () -> Unit = {},
     onPageBadgeClick: () -> Unit = {},
     onCycleRateClick: () -> Unit = {},
-    onPrevUnitClick: () -> Unit = onRewindClick,
-    onNextUnitClick: () -> Unit = onFastForwardClick,
+    onPrevUnitClick: (() -> Unit)? = null,
+    onNextUnitClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -122,7 +127,7 @@ fun TtsBottomBar(
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("tts_prev_page")
-                            .clearAndSetSemantics {
+                            .semantics {
                                 contentDescription = if (currentPage > 1) "Previous page, page ${currentPage - 1}" else "At first page"
                             }
                     ) {
@@ -139,14 +144,17 @@ fun TtsBottomBar(
                 // 2. Rewind / Seek Back
                 FilledTonalIconButton(
                     onClick = {
-                        onRewindClick()
-                        onPrevUnitClick()
+                        if (onPrevUnitClick != null) {
+                            onPrevUnitClick()
+                        } else {
+                            onRewindClick()
+                        }
                     },
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_rewind")
                         .testTag("tts_prev_unit")
-                        .clearAndSetSemantics {
+                        .semantics {
                             contentDescription = "Rewind $seekStep section"
                         }
                 ) {
@@ -169,7 +177,7 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(54.dp)
                         .testTag("tts_play_pause")
-                        .clearAndSetSemantics {
+                        .semantics {
                             contentDescription = when {
                                 ttsState.isBuffering -> "Buffering speech. ${ttsState.bufferingProgressText ?: "Processing"}"
                                 ttsState.isSpeaking -> "Pause speech"
@@ -197,14 +205,17 @@ fun TtsBottomBar(
                 // 4. Fast-Forward / Seek Ahead
                 FilledTonalIconButton(
                     onClick = {
-                        onFastForwardClick()
-                        onNextUnitClick()
+                        if (onNextUnitClick != null) {
+                            onNextUnitClick()
+                        } else {
+                            onFastForwardClick()
+                        }
                     },
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_fast_forward")
                         .testTag("tts_next_unit")
-                        .clearAndSetSemantics {
+                        .semantics {
                             contentDescription = "Fast forward $seekStep section"
                         }
                 ) {
@@ -224,7 +235,7 @@ fun TtsBottomBar(
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("tts_next_page")
-                            .clearAndSetSemantics {
+                            .semantics {
                                 contentDescription = if (currentPage < totalPages) "Next page, page ${currentPage + 1}" else "At last page"
                             }
                     ) {
@@ -244,7 +255,7 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_stop")
-                        .clearAndSetSemantics {
+                        .semantics {
                             contentDescription = "Stop speech"
                         }
                 ) {
@@ -264,19 +275,26 @@ fun TtsBottomBar(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clickable { onCycleRateClick() }
                         .testTag("tts_speed")
-                        .clearAndSetSemantics {
+                        .semantics {
+                            role = Role.Button
                             contentDescription = "Speech rate: $rateFormatted, double tap to change"
                         }
                 ) {
-                    Text(
-                        text = rateFormatted,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Text(
+                            text = rateFormatted,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
 
                 // 8. Page Indicator Badge inside player with ready count
@@ -290,18 +308,25 @@ fun TtsBottomBar(
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clickable { onPageBadgeClick() }
-                            .clearAndSetSemantics {
+                            .semantics {
+                                role = Role.Button
                                 contentDescription = "Page $currentPage of $totalPages$bufferSuffix, double tap to choose page"
                             }
                     ) {
-                        Text(
-                            text = "$currentPage/$totalPages$bufferSuffix",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Text(
+                                text = "$currentPage/$totalPages$bufferSuffix",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -152,11 +152,8 @@ class DocxDocumentParser : DocumentParser {
         var readingOrder = 1
         val listCounters = mutableMapOf<String, Int>()
 
-        val children = bodyNode.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeType != Node.ELEMENT_NODE) continue
-            val elem = child as Element
+        val topElements = collectTopElements(bodyNode)
+        for (elem in topElements) {
             val localName = elem.localName ?: elem.nodeName.substringAfter(":")
 
             when (localName) {
@@ -461,21 +458,74 @@ class DocxDocumentParser : DocumentParser {
             .ifEmpty { pStyle.getAttribute("val") }
     }
 
-    private fun parseTable(tblElem: Element, readingOrder: Int): DocumentNode.Table? {
-        val rows = mutableListOf<TableRow>()
-        val rowElements = mutableListOf<Element>()
-
-        val childNodes = tblElem.childNodes
-        for (i in 0 until childNodes.length) {
-            val child = childNodes.item(i)
-            if (child.nodeType == Node.ELEMENT_NODE) {
-                val elem = child as Element
-                val localName = elem.localName ?: elem.nodeName.substringAfter(":")
-                if (localName == "tr") {
-                    rowElements.add(elem)
+    private fun collectTopElements(container: Node): List<Element> {
+        val result = mutableListOf<Element>()
+        val children = container.childNodes
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child.nodeType != Node.ELEMENT_NODE) continue
+            val elem = child as Element
+            val localName = elem.localName ?: elem.nodeName.substringAfter(":")
+            when (localName) {
+                "p", "tbl" -> result.add(elem)
+                "sdt" -> {
+                    val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
+                    if (sdtContentList.length > 0) {
+                        result.addAll(collectTopElements(sdtContentList.item(0)))
+                    }
                 }
             }
         }
+        return result
+    }
+
+    private fun collectRowElements(parent: Node): List<Element> {
+        val result = mutableListOf<Element>()
+        val children = parent.childNodes
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child.nodeType == Node.ELEMENT_NODE) {
+                val elem = child as Element
+                val localName = elem.localName ?: elem.nodeName.substringAfter(":")
+                when (localName) {
+                    "tr" -> result.add(elem)
+                    "sdt" -> {
+                        val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
+                        if (sdtContentList.length > 0) {
+                            result.addAll(collectRowElements(sdtContentList.item(0)))
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun collectCellElements(parent: Node): List<Element> {
+        val result = mutableListOf<Element>()
+        val children = parent.childNodes
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child.nodeType == Node.ELEMENT_NODE) {
+                val elem = child as Element
+                val localName = elem.localName ?: elem.nodeName.substringAfter(":")
+                when (localName) {
+                    "tc" -> result.add(elem)
+                    "sdt" -> {
+                        val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
+                        if (sdtContentList.length > 0) {
+                            result.addAll(collectCellElements(sdtContentList.item(0)))
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun parseTable(tblElem: Element, readingOrder: Int): DocumentNode.Table? {
+        val rows = mutableListOf<TableRow>()
+        val rowElements = collectRowElements(tblElem)
 
         for (rowIndex in rowElements.indices) {
             val trElem = rowElements[rowIndex]
@@ -483,42 +533,86 @@ class DocxDocumentParser : DocumentParser {
             val isHeaderRow = isFirstRow || trElem.getElementsByTagNameNS("*", "tblHeader").length > 0
 
             val cells = mutableListOf<TableCell>()
-            val trChildren = trElem.childNodes
-            for (j in 0 until trChildren.length) {
-                val cellNode = trChildren.item(j)
-                if (cellNode.nodeType == Node.ELEMENT_NODE) {
-                    val tcElem = cellNode as Element
-                    val cellLocalName = tcElem.localName ?: tcElem.nodeName.substringAfter(":")
-                    if (cellLocalName == "tc") {
-                        val cellTextBuilder = StringBuilder()
-                        val tList = tcElem.getElementsByTagNameNS("*", "t")
-                        for (k in 0 until tList.length) {
-                            cellTextBuilder.append(tList.item(k).textContent).append(" ")
-                        }
+            val tcElements = collectCellElements(trElem)
 
-                        // Parse merged cell spans: gridSpan for colSpan
-                        val tcPrList = tcElem.getElementsByTagNameNS("*", "tcPr")
-                        var colSpan = 1
-                        if (tcPrList.length > 0) {
-                            val tcPr = tcPrList.item(0) as Element
-                            val gridSpanList = tcPr.getElementsByTagNameNS("*", "gridSpan")
-                            if (gridSpanList.length > 0) {
-                                val gs = gridSpanList.item(0) as Element
-                                colSpan = (gs.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-                                    .ifEmpty { gs.getAttribute("w:val") }
-                                    .ifEmpty { gs.getAttribute("val") }).toIntOrNull() ?: 1
+            for (tcElem in tcElements) {
+                // Extract paragraph text strictly without bleeding nested <w:tbl> into cell text
+                val paragraphTexts = mutableListOf<String>()
+                val tcChildren = tcElem.childNodes
+                for (k in 0 until tcChildren.length) {
+                    val child = tcChildren.item(k)
+                    if (child.nodeType == Node.ELEMENT_NODE) {
+                        val elem = child as Element
+                        val local = elem.localName ?: elem.nodeName.substringAfter(":")
+                        if (local == "p") {
+                            val (pText, _) = extractTextAndSpans(elem)
+                            if (pText.isNotBlank()) {
+                                paragraphTexts.add(pText)
+                            }
+                        } else if (local == "sdt") {
+                            val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
+                            if (sdtContentList.length > 0) {
+                                val sdtChildren = (sdtContentList.item(0) as Element).childNodes
+                                for (m in 0 until sdtChildren.length) {
+                                    val sc = sdtChildren.item(m)
+                                    if (sc.nodeType == Node.ELEMENT_NODE) {
+                                        val sElem = sc as Element
+                                        val sLocal = sElem.localName ?: sElem.nodeName.substringAfter(":")
+                                        if (sLocal == "p") {
+                                            val (pText, _) = extractTextAndSpans(sElem)
+                                            if (pText.isNotBlank()) {
+                                                paragraphTexts.add(pText)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-
-                        cells.add(
-                            TableCell(
-                                text = cellTextBuilder.toString().trim(),
-                                isHeader = isHeaderRow,
-                                colSpan = colSpan
-                            )
-                        )
                     }
                 }
+
+                val cellText = if (paragraphTexts.isNotEmpty()) {
+                    paragraphTexts.joinToString(" ").trim()
+                } else {
+                    val textBuilder = StringBuilder()
+                    val tcChildrenNodes = tcElem.childNodes
+                    for (k in 0 until tcChildrenNodes.length) {
+                        val child = tcChildrenNodes.item(k)
+                        if (child.nodeType == Node.ELEMENT_NODE) {
+                            val elem = child as Element
+                            val local = elem.localName ?: elem.nodeName.substringAfter(":")
+                            if (local != "tbl") {
+                                val tNodes = elem.getElementsByTagNameNS("*", "t")
+                                for (t in 0 until tNodes.length) {
+                                    textBuilder.append(tNodes.item(t).textContent)
+                                }
+                            }
+                        }
+                    }
+                    textBuilder.toString().trim()
+                }
+
+                // Parse merged cell spans: gridSpan for colSpan
+                val tcPrList = tcElem.getElementsByTagNameNS("*", "tcPr")
+                var colSpan = 1
+                if (tcPrList.length > 0) {
+                    val tcPr = tcPrList.item(0) as Element
+                    val gridSpanList = tcPr.getElementsByTagNameNS("*", "gridSpan")
+                    if (gridSpanList.length > 0) {
+                        val gs = gridSpanList.item(0) as Element
+                        colSpan = (gs.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
+                            .ifEmpty { gs.getAttribute("w:val") }
+                            .ifEmpty { gs.getAttribute("val") }).toIntOrNull() ?: 1
+                    }
+                }
+
+                cells.add(
+                    TableCell(
+                        text = cellText,
+                        isHeader = isHeaderRow,
+                        colSpan = colSpan
+                    )
+                )
             }
 
             if (cells.isNotEmpty()) {
