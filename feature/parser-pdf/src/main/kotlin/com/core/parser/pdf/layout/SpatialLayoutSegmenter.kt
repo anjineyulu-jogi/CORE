@@ -194,7 +194,7 @@ class SpatialLayoutSegmenter {
     }
 
     private fun getColumnGapThreshold(line: TextLine): Float {
-        return max(line.avgFontSize * 0.65f, 7.0f)
+        return max(line.avgFontSize * 0.60f, 6.5f)
     }
 
     private fun hasInternalWideGaps(line: TextLine): Boolean {
@@ -537,26 +537,25 @@ class SpatialLayoutSegmenter {
 
             // Check if this row is a wrapped continuation of previous row
             val isCloseToLast = assembledRows.isNotEmpty() && !isHeaderRow &&
-                ((row.y - lastRowY) <= max(lastRowHeight, 14f) * 1.95f)
+                ((row.y - lastRowY) <= max(lastRowHeight, 14f) * 2.2f)
 
-            // Case A: Missing Column 0 (leading item ID / key column is absent) -> continuation of other columns
-            val isMultiColContinuation = isCloseToLast &&
-                row.cells.size >= 2 &&
-                (0 !in cellColMapping.keys) &&
-                cellColMapping.keys.any { col -> assembledRows.last().getOrNull(col)?.text?.isNotEmpty() == true }
+            val prevRow = assembledRows.lastOrNull()
+            val hasMatchingColumns = prevRow != null && cellColMapping.any { (col, _) ->
+                col < prevRow.size && prevRow[col].text.isNotBlank()
+            }
 
-            // Case B: Single cell continuation
-            val isSingleCell = row.cells.size == 1
-            val singleCol = cellColMapping.keys.firstOrNull() ?: 0
-            val isWideSpanSubheader = isSingleCell && (row.cells[0].width > 220f || (row.cells[0].isBold && row.cells[0].width > 120f))
-            val isSingleCellContinuation = isCloseToLast &&
-                isSingleCell &&
+            val firstCellText = row.cells.firstOrNull()?.text?.trim().orEmpty()
+            val startsWithNewItemCode = Regex("^(\\d+|[A-Z])([.)]|-\\d+)\\s*.*").matches(firstCellText)
+            val isWideSpanSubheader = row.cells.size == 1 &&
+                (row.cells[0].isBold && (row.cells[0].width > 120f || row.y - lastRowY > max(lastRowHeight, 14f) * 1.5f))
+
+            val isContinuation = isCloseToLast &&
+                hasMatchingColumns &&
+                !startsWithNewItemCode &&
                 !isWideSpanSubheader &&
-                singleCol in 0 until numCols &&
-                singleCol < assembledRows.last().size &&
-                assembledRows.last()[singleCol].text.isNotEmpty()
+                (cellColMapping.size < numCols || row.cells.size < numCols)
 
-            if (isMultiColContinuation || isSingleCellContinuation) {
+            if (isContinuation) {
                 val prevRowCells = assembledRows.last()
                 for ((col, cellItem) in cellColMapping) {
                     if (col < prevRowCells.size) {

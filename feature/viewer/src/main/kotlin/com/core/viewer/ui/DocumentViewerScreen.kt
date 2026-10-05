@@ -90,6 +90,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import android.content.Intent
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -104,7 +106,7 @@ import kotlin.math.roundToInt
  * 5. Reading position continuous restore & tracking.
  * 6. Custom accessibility actions: Read from here, Copy section, Share section.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun DocumentViewerScreen(
     viewModel: DocumentViewerViewModel,
@@ -154,6 +156,9 @@ fun DocumentViewerScreen(
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
             userInteractedWithScroll = true
+        } else if (userInteractedWithScroll) {
+            delay(2500)
+            userInteractedWithScroll = false
         }
     }
 
@@ -296,6 +301,7 @@ fun DocumentViewerScreen(
                 Pair(idx, page)
             }
             .distinctUntilChanged()
+            .debounce(250L)
             .collect { (idx, page) ->
                 onReadingPositionChanged?.invoke(idx, page)
             }

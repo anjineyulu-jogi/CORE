@@ -36,7 +36,9 @@ sealed class DocumentNode {
         val itemIndex: Int = 1,
         val spans: List<InlineSpan> = emptyList(),
         val alignment: TextAlignment = TextAlignment.LEFT,
-        val fontSize: Float? = null
+        val fontSize: Float? = null,
+        val isBold: Boolean = false,
+        val isItalic: Boolean = false
     ) : DocumentNode()
 
     data class Link(

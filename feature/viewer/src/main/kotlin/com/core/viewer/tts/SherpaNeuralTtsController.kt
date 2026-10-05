@@ -686,13 +686,14 @@ class SherpaNeuralTtsController(
 
                     if (!isPlaying) break
 
+                    val processed = countProcessedPages()
                     withContext(Dispatchers.Main) {
                         _state.value = _state.value.copy(
                             isSpeaking = true,
                             isPaused = false,
                             isBuffering = false,
                             currentReadingIndex = unit.nodeIndex,
-                            processedPages = countProcessedPages(),
+                            processedPages = processed,
                             bufferingProgressText = null
                         )
                     }
@@ -833,11 +834,10 @@ class SherpaNeuralTtsController(
         }
 
         // WRITE_BLOCKING streams continuously into the AudioTrack ring buffer.
-        // Only delay for tail buffer drain on the final unit, during sample preview, or when stopping.
-        if (isLastUnit || isPreview || !isPlaying) {
-            val tailDrainMs = ((32768.0 / (4 * sampleRate)) * 1000).toLong().coerceIn(50L, 350L)
-            kotlinx.coroutines.delay(tailDrainMs)
-        }
+        // Wait for buffer to drain to prevent activeUnitIndex and visual highlighting from racing ahead of audio output.
+        val remainingSamples = minOf(samples.size, 32768 / 4)
+        val tailDrainMs = ((remainingSamples.toDouble() / sampleRate) * 1000).toLong().coerceIn(40L, 350L)
+        kotlinx.coroutines.delay(tailDrainMs)
 
         if (isPreview) {
             stopAudioTrack()

@@ -606,5 +606,158 @@ class SpatialLayoutSegmenterTest {
         assertTrue("Header cells must be flagged as header", table.rows[0].cells.all { it.isHeader })
         assertTrue("Header cells must be bold", table.rows[0].cells.all { it.isBold })
     }
+
+    @Test
+    fun testMultiWordCellWithNormalSpaceDoesNotSplitIntoColumns() {
+        val pageWidth = 600f
+        val pageHeight = 800f
+
+        // Header: [Item Code] [Product Description] [Price]
+        val headerWords = listOf(
+            TextWord("Item", 50f, 100f, 25f, 12f, 11f, true),
+            TextWord("Code", 80f, 100f, 25f, 12f, 11f, true),
+            TextWord("Product", 150f, 100f, 45f, 12f, 11f, true),
+            TextWord("Description", 199f, 100f, 70f, 12f, 11f, true),
+            TextWord("Price", 350f, 100f, 30f, 12f, 11f, true)
+        )
+        val headerLine = TextLine(
+            words = headerWords,
+            text = "Item Code   Product Description   Price",
+            x = 50f,
+            y = 100f,
+            width = 330f,
+            height = 12f,
+            avgFontSize = 11f,
+            isBold = true
+        )
+
+        // Row 1: [SKU-101] [Deluxe Office Chair] [$249.99]
+        // Standard 4pt word spaces inside cell
+        val rowWords = listOf(
+            TextWord("SKU-101", 50f, 125f, 45f, 12f, 11f),
+            TextWord("Deluxe", 150f, 125f, 40f, 12f, 11f),
+            TextWord("Office", 194f, 125f, 35f, 12f, 11f), // gap = 4pt
+            TextWord("Chair", 233f, 125f, 30f, 12f, 11f),  // gap = 4pt
+            TextWord("$249.99", 350f, 125f, 45f, 12f, 11f)  // column gap = 87pt
+        )
+        val rowLine = TextLine(
+            words = rowWords,
+            text = "SKU-101   Deluxe Office Chair   $249.99",
+            x = 50f,
+            y = 125f,
+            width = 345f,
+            height = 12f,
+            avgFontSize = 11f
+        )
+
+        val row2Words = listOf(
+            TextWord("SKU-102", 50f, 150f, 45f, 12f, 11f),
+            TextWord("Standard", 150f, 150f, 50f, 12f, 11f),
+            TextWord("Desk", 204f, 150f, 30f, 12f, 11f), // gap = 4pt
+            TextWord("$149.99", 350f, 150f, 45f, 12f, 11f)
+        )
+        val row2Line = TextLine(
+            words = row2Words,
+            text = "SKU-102   Standard Desk   $149.99",
+            x = 50f,
+            y = 150f,
+            width = 345f,
+            height = 12f,
+            avgFontSize = 11f
+        )
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            lines = listOf(headerLine, rowLine, row2Line)
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+        assertEquals(1, nodes.size)
+        assertTrue(nodes[0] is DocumentNode.Table)
+
+        val table = nodes[0] as DocumentNode.Table
+        assertEquals("Table must have exactly 3 rows", 3, table.rows.size)
+        val r1 = table.rows[1].cells
+        assertEquals("Table must have exactly 3 columns", 3, r1.size)
+        assertEquals("SKU-101", r1[0].text)
+        assertEquals("Deluxe Office Chair", r1[1].text)
+        assertEquals("$249.99", r1[2].text)
+    }
+
+    @Test
+    fun testMultiLineWrappedRowConsolidationWithCol0Wrapped() {
+        val pageWidth = 600f
+        val pageHeight = 800f
+
+        val headerLine = createTabularLine(
+            words = listOf(
+                Pair("Service Description", 50f),
+                Pair("Estimated Hours", 320f),
+                Pair("Total Cost", 450f)
+            ),
+            y = 100f,
+            isBold = true
+        )
+
+        // Row 1 Baseline 1
+        val r1Line1 = createTabularLine(
+            words = listOf(
+                Pair("Software Architecture & Security Audit", 50f),
+                Pair("80 hours", 320f),
+                Pair("$12,000", 450f)
+            ),
+            y = 125f
+        )
+
+        // Row 1 Baseline 2 (Wrapped continuation: Both Col 0 and Col 1 wrap, Col 2 is empty)
+        val r1Line2 = createTabularLine(
+            words = listOf(
+                Pair("with Accessibility Verification", 50f),
+                Pair("(onsite)", 320f)
+            ),
+            y = 138f
+        )
+
+        // Row 2 Baseline 1 (New row)
+        val r2Line = createTabularLine(
+            words = listOf(
+                Pair("Maintenance Retainer Tier 1", 50f),
+                Pair("20 hours", 320f),
+                Pair("$3,000", 450f)
+            ),
+            y = 165f
+        )
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            lines = listOf(headerLine, r1Line1, r1Line2, r2Line)
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+        assertEquals(1, nodes.size)
+        assertTrue(nodes[0] is DocumentNode.Table)
+
+        val table = nodes[0] as DocumentNode.Table
+        // Row 1 Baseline 2 must be CONSOLIDATED into Row 1, NOT split into a new row!
+        assertEquals("Table must have exactly 3 rows (Header + 2 data rows)", 3, table.rows.size)
+
+        val r1Cells = table.rows[1].cells
+        assertEquals("Service Description must consolidate both lines",
+            "Software Architecture & Security Audit with Accessibility Verification",
+            r1Cells[0].text
+        )
+        assertEquals("Hours must consolidate both lines", "80 hours (onsite)", r1Cells[1].text)
+        assertEquals("$12,000", r1Cells[2].text)
+
+        val r2Cells = table.rows[2].cells
+        assertEquals("Maintenance Retainer Tier 1", r2Cells[0].text)
+        assertEquals("20 hours", r2Cells[1].text)
+        assertEquals("$3,000", r2Cells[2].text)
+    }
 }
+
 

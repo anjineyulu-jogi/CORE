@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.5-beta"
+        versionCode = 7
+        versionName = "1.0.6-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -70,10 +70,10 @@ android {
                 groups = "internal-testers, accessibility-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
                 releaseNotes = """
-                    CORE v1.0.5-beta:
-                    - Fixed PDF and DOCX table parsing: multi-line and wrapped text cells are consolidated into single logical table rows and cells, preventing phantom row splits and column mixing.
-                    - Preserved document formatting (LEFT, CENTER, RIGHT, JUSTIFY alignments, font size, bold, italic) across PDF & DOCX models and UI while retaining 100% TalkBack accessibility.
-                    - Eliminated TTS and UI scrolling stutter: zero-allocation page boundary tracking, gapless AudioTrack streaming, lookahead window expansion, and zero-allocation scrubber/heading indexing.
+                    CORE v1.0.6-beta:
+                    - Table column & row consolidation: strictly fixed table column mixing and multi-line row fragmentation in PDF & DOCX tables, consolidating wrapped text across all cell columns.
+                    - Full typography & alignment preservation: enabled uniform column width lanes, text alignments (LEFT, CENTER, RIGHT, JUSTIFY), bold/italic styling, and custom font scaling for sighted users while retaining 100% TalkBack accessibility.
+                    - Performance & Lag Fix: eliminated TTS audio playback desynchronization and scroll lag by debouncing reading position disk writes, offloading page processing from UI thread, and synchronizing hardware audio track drain.
                 """.trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath

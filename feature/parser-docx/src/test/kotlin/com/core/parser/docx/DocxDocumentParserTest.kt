@@ -301,4 +301,62 @@ class DocxDocumentParserTest {
         assertEquals("${'$'}100.00", dataRow.cells[1].text)
         assertEquals(TextAlignment.RIGHT, dataRow.cells[1].alignment)
     }
+
+    @Test
+    fun `consolidates wrapped continuation row where Col 0 has wrapped text without vMerge`() = runBlocking {
+        val sampleXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:tbl>
+                        <w:tr>
+                            <w:tc><w:p><w:r><w:t>Service</w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t>Hours</w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t>Rate</w:t></w:r></w:p></w:tc>
+                        </w:tr>
+                        <w:tr>
+                            <w:tc><w:p><w:r><w:t>Full Stack System Architecture</w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t>40</w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t>${'$'}150</w:t></w:r></w:p></w:tc>
+                        </w:tr>
+                        <w:tr>
+                            <w:tc><w:p><w:r><w:t>and TalkBack Accessibility Testing</w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>
+                        </w:tr>
+                        <w:tr>
+                            <w:tc><w:p><w:r><w:t>Code Review Retainer</w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t>10</w:t></w:r></w:p></w:tc>
+                            <w:tc><w:p><w:r><w:t>${'$'}100</w:t></w:r></w:p></w:tc>
+                        </w:tr>
+                    </w:tbl>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val zipBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("word/document.xml"))
+                zos.write(sampleXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+
+        val nodes = parser.parse(ByteArrayInputStream(zipBytes))
+        assertEquals(1, nodes.size)
+        assertTrue(nodes[0] is DocumentNode.Table)
+
+        val table = nodes[0] as DocumentNode.Table
+        assertEquals("Expected exactly 3 rows (Header + 2 data rows)", 3, table.rows.size)
+
+        val r1 = table.rows[1]
+        assertEquals("Full Stack System Architecture and TalkBack Accessibility Testing", r1.cells[0].text)
+        assertEquals("40", r1.cells[1].text)
+        assertEquals("${'$'}150", r1.cells[2].text)
+
+        val r2 = table.rows[2]
+        assertEquals("Code Review Retainer", r2.cells[0].text)
+        assertEquals("10", r2.cells[1].text)
+        assertEquals("${'$'}100", r2.cells[2].text)
+    }
 }

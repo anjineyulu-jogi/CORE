@@ -249,7 +249,9 @@ class DocxDocumentParser : DocumentParser {
                 itemIndex = itemIdx,
                 spans = spans,
                 alignment = alignment,
-                fontSize = fontSize
+                fontSize = fontSize,
+                isBold = isBold,
+                isItalic = isItalic
             )
         }
 
@@ -770,27 +772,50 @@ class DocxDocumentParser : DocumentParser {
 
             if (parsedRowCells.isEmpty()) continue
 
+            // Map cells to their respective grid column indices taking gridSpan into account
+            var currentGridCol = 0
+            val gridColMappedCells = mutableListOf<Pair<Int, ParsedCellData>>()
+            for (tcData in parsedRowCells) {
+                gridColMappedCells.add(Pair(currentGridCol, tcData))
+                currentGridCol += tcData.cell.colSpan
+            }
+
             // Check if this row is a continuation / wrap of previous row
             val isWrappedContinuation = rows.isNotEmpty() && !isHeaderRow && run {
-                val firstCellBlank = parsedRowCells[0].cell.text.isBlank()
-                val hasOtherText = parsedRowCells.drop(1).any { it.cell.text.isNotBlank() }
                 val hasVMergeContinue = parsedRowCells.any { it.isVMergeContinue }
-                (firstCellBlank && hasOtherText) || hasVMergeContinue
+                if (hasVMergeContinue) return@run true
+
+                val prevRowCells = rows.last()
+                val nonBlankCount = parsedRowCells.count { it.cell.text.isNotBlank() }
+                val prevNonBlankCount = prevRowCells.count { it.text.isNotBlank() }
+
+                val hasMatchingColumns = gridColMappedCells.any { (col, data) ->
+                    data.cell.text.isNotBlank() && col < prevRowCells.size && prevRowCells[col].text.isNotBlank()
+                }
+
+                val firstNonBlankText = parsedRowCells.firstOrNull { it.cell.text.isNotBlank() }?.cell?.text.orEmpty()
+                val isNewNumberedRecord = Regex("^(\\d+|[A-Z])([.)]|-\\d+)\\s+.*").matches(firstNonBlankText)
+
+                val isPartialWrap = nonBlankCount in 1 until parsedRowCells.size &&
+                    hasMatchingColumns &&
+                    !isNewNumberedRecord &&
+                    (nonBlankCount < prevNonBlankCount || parsedRowCells.first().cell.text.isBlank() || parsedRowCells.last().cell.text.isBlank())
+
+                isPartialWrap
             }
 
             if (isWrappedContinuation) {
                 val prevRowCells = rows.last()
-                for (colIdx in parsedRowCells.indices) {
-                    if (colIdx < prevRowCells.size) {
-                        val parsed = parsedRowCells[colIdx]
+                for ((gridCol, parsed) in gridColMappedCells) {
+                    if (gridCol < prevRowCells.size) {
                         val extraText = parsed.cell.text.trim()
-                        val existing = prevRowCells[colIdx]
+                        val existing = prevRowCells[gridCol]
                         if (extraText.isNotEmpty()) {
                             val combined = if (existing.text.isEmpty()) extraText else "${existing.text} $extraText"
-                            prevRowCells[colIdx] = existing.copy(text = combined)
+                            prevRowCells[gridCol] = existing.copy(text = combined)
                         }
                         if (parsed.isVMergeContinue) {
-                            prevRowCells[colIdx] = prevRowCells[colIdx].copy(rowSpan = prevRowCells[colIdx].rowSpan + 1)
+                            prevRowCells[gridCol] = prevRowCells[gridCol].copy(rowSpan = prevRowCells[gridCol].rowSpan + 1)
                         }
                     }
                 }

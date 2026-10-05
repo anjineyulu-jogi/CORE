@@ -264,6 +264,8 @@ class AccessibilityRegressionTest {
         var nextPageClicked = false
         var rewindClicked = false
         var fastForwardClicked = false
+        var stopClicked = false
+        var speedClicked = false
 
         composeTestRule.setContent {
             MaterialTheme {
@@ -280,7 +282,8 @@ class AccessibilityRegressionTest {
                         playPauseClicked = true
                         isSpeaking = !isSpeaking
                     },
-                    onStopClick = {},
+                    onStopClick = { stopClicked = true },
+                    onCycleRateClick = { speedClicked = true },
                     onNextPageClick = { nextPageClicked = true },
                     onPrevPageClick = { prevPageClicked = true },
                     onRewindClick = { rewindClicked = true },
@@ -314,19 +317,6 @@ class AccessibilityRegressionTest {
         composeTestRule.onNodeWithTag("tts_fast_forward").performClick()
         assert(fastForwardClicked)
 
-        var stopClicked = false
-        var speedClicked = false
-        // Re-compose with stop and speed callbacks
-        composeTestRule.setContent {
-            MaterialTheme {
-                TtsBottomBar(
-                    ttsState = TtsUiState(isEnabled = true, isSpeaking = true, rate = 1.0f),
-                    onPlayPauseClick = {},
-                    onStopClick = { stopClicked = true },
-                    onCycleRateClick = { speedClicked = true }
-                )
-            }
-        }
         composeTestRule.onNodeWithTag("tts_stop").performClick()
         assert(stopClicked)
 

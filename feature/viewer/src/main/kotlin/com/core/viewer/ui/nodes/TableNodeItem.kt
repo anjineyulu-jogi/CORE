@@ -102,6 +102,22 @@ fun TableNodeItem(
 
     val headerTexts = node.rows.firstOrNull()?.cells?.map { it.text.trim() } ?: emptyList()
 
+    val columnWidths = remember(node.rows, fontScale, totalCols) {
+        val widths = FloatArray(totalCols) { (100f * fontScale) }
+        for (row in node.rows) {
+            for ((cIdx, cell) in row.cells.withIndex()) {
+                if (cIdx < totalCols && cell.colSpan == 1) {
+                    val longestLine = cell.text.lines().maxOfOrNull { it.length } ?: cell.text.length
+                    val estimatedDp = (longestLine * 8.5f * fontScale + 28f).coerceIn(100f * fontScale, 280f * fontScale)
+                    if (estimatedDp > widths[cIdx]) {
+                        widths[cIdx] = estimatedDp
+                    }
+                }
+            }
+        }
+        widths.map { it.dp }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -288,10 +304,20 @@ fun TableNodeItem(
                             )
                     ) {
                         row.cells.forEachIndexed { colIndex, cell ->
+                            val cellWidth = if (colIndex < columnWidths.size) {
+                                if (cell.colSpan <= 1) {
+                                    columnWidths[colIndex]
+                                } else {
+                                    val endCol = minOf(columnWidths.size, colIndex + cell.colSpan)
+                                    (colIndex until endCol).sumOf { columnWidths[it].value.toDouble() }.toFloat().dp
+                                }
+                            } else (120f * fontScale).dp
+
                             TableCellComposable(
                                 cell = cell,
                                 rowIndex = rowIndex,
                                 colIndex = colIndex,
+                                cellWidth = cellWidth,
                                 headerDescription = headerTexts.getOrNull(colIndex),
                                 fontScale = fontScale,
                                 searchQuery = searchQuery,
@@ -326,6 +352,7 @@ private fun TableCellComposable(
     cell: TableCell,
     rowIndex: Int,
     colIndex: Int,
+    cellWidth: androidx.compose.ui.unit.Dp,
     headerDescription: String?,
     fontScale: Float,
     searchQuery: String,
@@ -347,10 +374,6 @@ private fun TableCellComposable(
             append(", spans ${cell.rowSpan} rows")
         }
     }
-
-    val spanMultiplier = cell.colSpan.coerceAtLeast(1)
-    val minWidth = (100f * fontScale * spanMultiplier).dp
-    val maxWidth = (240f * fontScale * spanMultiplier).dp
 
     val baseFontSize = cell.fontSize ?: if (isHeader) 14f else 13f
     val fontSize = (baseFontSize * fontScale).sp
@@ -375,10 +398,10 @@ private fun TableCellComposable(
     Box(
         contentAlignment = boxAlignment,
         modifier = modifier
-            .widthIn(min = minWidth, max = maxWidth)
+            .width(cellWidth)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             .clickable { onCellClick(rowIndex, colIndex) }
-            .padding(horizontal = (12f * fontScale).dp, vertical = (8f * fontScale).dp)
+            .padding(horizontal = (10f * fontScale).dp, vertical = (8f * fontScale).dp)
             .clearAndSetSemantics {
                 contentDescription = accessibilityDescriptor
                 collectionItemInfo = CollectionItemInfo(
@@ -395,7 +418,8 @@ private fun TableCellComposable(
             fontWeight = fontWeight,
             fontStyle = fontStyle,
             textAlign = composeTextAlign,
-            color = if (isHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            color = if (isHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }

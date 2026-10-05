@@ -19,8 +19,13 @@ import androidx.compose.ui.unit.sp
 import com.core.model.DocumentNode
 import com.core.viewer.ui.util.buildStyledDocumentText
 
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
+import com.core.model.TextAlignment
+
 /**
  * Renders a bulleted or numbered list item with dynamic font zoom and TalkBack list semantics.
+ * Preserves document typography, alignment, and styling for sighted users.
  */
 @Composable
 fun ListNodeItem(
@@ -29,8 +34,19 @@ fun ListNodeItem(
     searchQuery: String = "",
     modifier: Modifier = Modifier
 ) {
-    val scaledSize = (15f * fontScale).sp
-    val scaledLineHeight = (22f * fontScale).sp
+    val rawFontSize = node.fontSize ?: 15f
+    val scaledSize = (rawFontSize * fontScale).sp
+    val scaledLineHeight = (rawFontSize * fontScale * 1.45f).sp
+    val fontWeight = if (node.isBold) FontWeight.Bold else FontWeight.Normal
+    val fontStyle = if (node.isItalic) FontStyle.Italic else FontStyle.Normal
+
+    val composeTextAlign = when (node.alignment) {
+        TextAlignment.CENTER -> TextAlign.Center
+        TextAlignment.RIGHT -> TextAlign.End
+        TextAlignment.JUSTIFY -> TextAlign.Justify
+        TextAlignment.LEFT -> TextAlign.Start
+    }
+
     val indentDp = (16 + node.level * 16).dp
 
     val bullet = when (node.level % 3) {
@@ -68,6 +84,9 @@ fun ListNodeItem(
             text = annotatedText,
             fontSize = scaledSize,
             lineHeight = scaledLineHeight,
+            fontWeight = fontWeight,
+            fontStyle = fontStyle,
+            textAlign = composeTextAlign,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
