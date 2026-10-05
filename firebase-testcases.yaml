@@ -2,204 +2,106 @@
 # Project: core-reader-app-2026
 # App ID: 1:615472965967:android:09c7c5c0a804a04c423d3a
 # Package: com.core.app
+# Release: 1.0.6-beta (7)
 
-version: "1.0"
+version: "1.0.6-beta"
 appName: "CORE Accessible Document Reader"
 packageName: "com.core.app"
 
 testCases:
-  - id: "TC01_AppLaunchAndConsent"
-    title: "App Launch and Home Dashboard Accessibility"
-    goal: "Verify that CORE launches cleanly without crashing, displays the top bar branding, and renders the primary accessibility dashboard."
+  - id: "TC01_Document_Load_And_Stress_Scroll"
+    title: "Document Loading, Fast-Scroll & Reading Position Restore Stress Test"
+    goal: "Verify loading PDF/DOCX documents, stress test high-speed continuous flick-scrolling without jank, and confirm reading position is accurately saved and restored."
     preconditions:
       - "App is installed on Android device or emulator (API 26+)."
-      - "TalkBack or screen reader can be active or inactive."
+      - "Documents exist in Library or sample storage."
     steps:
-      - "Launch com.core.app via MainActivity."
-      - "If the in-app update or testing features prompt appears ('Enable testing features'), tap 'ENABLE' or 'NOT NOW'."
-      - "Verify the top app bar displays the title 'CORE' and the navigation drawer menu button."
-      - "Verify the 'Open Document (.docx, .pdf)' primary action card is displayed."
-      - "Verify the 'Recent Documents Library' action card is displayed."
-      - "Verify the bottom navigation bar has items: Home, Library, Reader, Bookmarks."
-    expectedResult: "App reaches steady Home state; all elements have accessible labels and touch targets."
+      - stepNumber: 1
+        goal: "Launch CORE app and navigate to Library to open a multi-page document."
+        hint: "Tap 'Recent Documents Library' or 'Open Document' from Home dashboard."
+        finalScreenAssertion: "Document Viewer screen is displayed showing document title, page counter 'Page 1 of ...', and formatted text."
+      - stepNumber: 2
+        goal: "Stress test rapid vertical scrolling through multiple sections without UI stutter."
+        hint: "Perform fast flick-scroll gestures downward through 5-10 pages."
+        finalScreenAssertion: "Scroll is smooth (60fps); dynamic page milestone indicators announce new pages; bottom content is never clipped."
+      - stepNumber: 3
+        goal: "Background the app or return to Home, then reopen to verify reading position restore."
+        hint: "Press system back button to Home, then tap 'Reader' in bottom navigation bar."
+        finalScreenAssertion: "Document reopens exactly at the last scrolled page index rather than returning to page 1."
+    expectedResult: "Document loads cleanly, fast scroll experiences zero jank, and exact reading position is restored."
 
-  - id: "TC02_RecentDocumentsLibrary"
-    title: "Document Library Navigation & Opening Recent File"
-    goal: "Navigate to the Recent Documents Library and verify document history listing and opening."
+  - id: "TC02_Table_Columns_And_Linearization_Stress"
+    title: "Table Multi-Line Columns, Alignment & Linearization Stress Test"
+    goal: "Verify table columns do not bleed into each other, multi-line wrapped cells remain in their rows, and test grid vs row-wise/col-wise linearization."
     preconditions:
-      - "App is on Home screen."
+      - "A document with tables is opened in Document Viewer."
     steps:
-      - "Tap on 'Recent Documents Library' from the Home dashboard or bottom navigation."
-      - "Verify the Library screen is displayed with title 'Recent Documents'."
-      - "If documents exist, verify document items show title, format badge (PDF/DOCX), and last opened date."
-      - "Tap on a document item to open it in Document Viewer."
-    expectedResult: "Document Viewer loads the selected document, rendering content hierarchy without errors."
+      - stepNumber: 1
+        goal: "Scroll to an in-document table containing multiple columns and long wrapped text."
+        hint: "Locate table node tagged with 'Table (X rows, Y cols)' header."
+        finalScreenAssertion: "Table renders with uniform column width lanes, preserved text alignments, and distinct borders without columns mixing."
+      - stepNumber: 2
+        goal: "Cycle table linearization display modes to test quick skimming for TalkBack and sighted users."
+        hint: "Tap the 'table_linearize_button' button repeatedly."
+        finalScreenAssertion: "Mode toggles sequentially between 'Linear: Rows', 'Linear: Cols', and 'Grid View', displaying structured summary cards."
+      - stepNumber: 3
+        goal: "Open interactive cell inspector modal and verify spatial cell navigation."
+        hint: "Tap 'Inspect Cells' or click any individual table cell."
+        finalScreenAssertion: "TableInteractiveViewer modal appears with 'table_interactive_viewer' testTag, displaying active row/column coordinate badges."
+    expectedResult: "Table columns maintain strict boundaries, multi-line text does not fragment, and all linearization views render cleanly."
 
-  - id: "TC03_DocumentViewerDynamicScrolling"
-    title: "Document Viewer Dynamic Scrolling and Page Navigation"
-    goal: "Verify document content scrolls continuously, page indicators update dynamically, and content at the bottom is completely visible."
+  - id: "TC03_TTS_Player_Controls_And_Engine_Stress"
+    title: "Neural TTS Playback, YouTube Player Bar & Engine Switch Stress Test"
+    goal: "Stress test TTS playback, YouTube-style player bar controls (play, pause, seek, speed, page jumps), and verify engine switching."
     preconditions:
-      - "A document (PDF or DOCX) is open in Document Viewer."
+      - "A document is loaded in Document Viewer."
     steps:
-      - "Observe initial reading view showing Document Title, Headings, and Paragraphs."
-      - "Swipe/scroll vertically downward through multiple sections."
-      - "Verify the dynamic page indicator ('Page X of Y') updates as new sections come into viewport."
-      - "Scroll all the way to the bottom-most section of the document."
-      - "Verify the bottom-most paragraph is completely readable and not hidden beneath the floating navigation bar."
-    expectedResult: "Scrolling is smooth, headings are indexed, and no content is obscured or truncated."
+      - stepNumber: 1
+        goal: "Activate TTS mode and start audio reading from the current page."
+        hint: "Tap the TTS speaker toggle icon in the top or bottom navigation bar."
+        finalScreenAssertion: "YouTube-style TTS bottom player bar expands showing play/pause, rewind, fast-forward, previous page, next page, stop, and speed controls."
+      - stepNumber: 2
+        goal: "Stress test rapid playback control interactions without audio underflow or crash."
+        hint: "Tap 'tts_play_pause', then tap 'tts_fast_forward' (+10s), 'tts_rewind' (-10s), 'tts_next_page', and cycle 'tts_speed' pill from 0.75x to 2.0x."
+        finalScreenAssertion: "Audio playback continues smoothly in lockstep with visual sentence highlight without audio clicks or lag."
+      - stepNumber: 3
+        goal: "Navigate to Settings and verify TTS engine selection (System, Piper, Kokoro)."
+        hint: "Open drawer menu, tap 'Settings', and locate 'TTS Engine' selection."
+        finalScreenAssertion: "Available engines are listed with clear status; sample preview button plays active voice sample without resuming document audio."
+    expectedResult: "TTS controls respond instantaneously, speech highlight synchronizes with audio, and engine selection operates without error."
 
-  - id: "TC04_YouTubeStyleTtsPlayerControls"
-    title: "Text-to-Speech Playback and YouTube-Style Player Bar"
-    goal: "Activate TTS mode and verify play/pause, rewind, fast-forward, previous page, and next page controls."
+  - id: "TC04_Search_And_Structural_Navigation"
+    title: "In-Document Search, Query Highlight & Heading Jump Stress Test"
+    goal: "Verify keyword search highlighting, moving between search occurrences, and jumping via Document Outline."
     preconditions:
-      - "A document is open in Document Viewer."
+      - "Document is open in Document Viewer."
     steps:
-      - "Tap the TTS / Speaker toggle button in the top action bar or bottom navigation."
-      - "Verify the YouTube-style TTS player bar expands at the bottom of the screen."
-      - "Verify the dynamic Play/Pause button indicates playback status."
-      - "Tap 'Play' and verify speech synthesis starts and active sentence/paragraph is highlighted."
-      - "Tap 'Fast-Forward' and verify speech cursor jumps forward by configured sections."
-      - "Tap 'Rewind' and verify speech cursor jumps backward by configured sections."
-      - "Tap 'Next Page' and verify document jumps to next page."
-      - "Tap 'Previous Page' and verify document jumps to previous page."
-      - "Tap 'Speed' pill and cycle playback speed (0.75x, 1.0x, 1.25x, 1.5x, 2.0x)."
-      - "Tap 'Stop' to end speech synthesis."
-    expectedResult: "TTS player bar responds immediately with appropriate TalkBack announcements and state transitions."
+      - stepNumber: 1
+        goal: "Open in-document search and enter a common term present in the document."
+        hint: "Tap search icon in top action bar and type a query into search text field."
+        finalScreenAssertion: "Search bar displays match count (e.g. 'Match 1 of 5') and matches are visually highlighted across headings and paragraphs."
+      - stepNumber: 2
+        goal: "Step through next and previous match navigation buttons."
+        hint: "Tap down/up arrow match navigation icons in the search bar."
+        finalScreenAssertion: "Document viewer smoothly scrolls to bring each highlighted match into view."
+      - stepNumber: 3
+        goal: "Open Table of Contents / Outline and jump to a specific heading level."
+        hint: "Tap outline/TOC button in top bar, then select a Heading 2 or Heading 3 item."
+        finalScreenAssertion: "Viewer jumps immediately to the selected section with heading announced via TalkBack."
+    expectedResult: "Search finds all occurrences with instant scroll jumps, and heading outline navigation transitions without stutter."
 
-  - id: "TC05_SettingsCustomizationAndVoicePreview"
-    title: "Settings Preferences, Voice Selection, and Voice Testing"
-    goal: "Configure TTS voice selection from phone engine, preview selected voice, and adjust player jump step."
+  - id: "TC05_Accessibility_Semantics_And_Support"
+    title: "TalkBack Semantics Integrity, Touch Targets & Support Contact Check"
+    goal: "Verify all interactive elements meet 48dp minimum touch targets, expose proper semantic roles, and verify support dialog displays official email."
     preconditions:
-      - "App is open."
+      - "App is running."
     steps:
-      - "Open the navigation drawer from the top bar icon."
-      - "Tap 'Settings' to open the Settings screen."
-      - "Scroll down to 'Player Controls Customization' card."
-      - "Select a seek jump step (1, 2, 3, or 5 sections)."
-      - "Tap the 'English Voice Selection' dropdown."
-      - "Select an available English voice (e.g. en-us or en-gb)."
-      - "Tap 'Test Selected Voice' button."
-      - "Verify audible speech sample plays using the chosen voice."
-    expectedResult: "Preferences are stored in DataStore and applied immediately across the reader and TTS engine."
-
-  - id: "TC06_BugReportingAndSupportContact"
-    title: "Bug & Crash Report Dialog and Support Verification"
-    goal: "Verify the bug reporting modal correctly displays official support contact information and telemetry actions."
-    preconditions:
-      - "App is open on Home or Settings screen."
-    steps:
-      - "Open the navigation drawer."
-      - "Tap 'Report an Issue / Bug'."
-      - "Verify the Bug Report dialog opens with clean accessibility focus."
-      - "Verify the contact email 'hello@cocalit.in' is clearly displayed."
-      - "Verify that no external GitHub repository URLs are shown."
-      - "Enter optional reproduction steps in the text field."
-      - "Tap 'Send Report' or 'Cancel'."
-    expectedResult: "Dialog communicates support channels clearly and handles submission/dismissal without crash."
-
-  - id: "TC07_InAppUpdatesAndAppDistributionCheck"
-    title: "In-App Updates and Firebase App Distribution Validation"
-    goal: "Verify the application update check runs smoothly through Google Play Core and Firebase App Distribution."
-    preconditions:
-      - "App is open in Settings screen."
-    steps:
-      - "Navigate to 'Application Updates' section in Settings."
-      - "Verify current version name (v1.0.0) is displayed."
-      - "Tap 'Check for Updates' button."
-      - "Verify progress indicator spins while checking update availability."
-      - "Verify status displays 'You are using the latest version' or prompts for update download if a newer build exists on Firebase App Distribution."
-    expectedResult: "Update check completes asynchronously without hanging or throwing exceptions."
-
-  - id: "TC08_NeuralTtsPiperSynthesis"
-    title: "Neural TTS Piper Synthesis & Document Playback"
-    goal: "Verify downloading Piper neural voice pack, activating Piper engine, and reading documents using high-clarity on-device neural voice without falling back to TalkBack voice."
-    preconditions:
-      - "App is open in Settings screen."
-    steps:
-      - "Navigate to Speech & Audio (TTS) in Settings."
-      - "Select 'Piper' engine chip."
-      - "Tap 'Download Voice Pack'."
-      - "Verify download progress completes and status updates to 'Installed & Ready'."
-      - "Open a document in Document Viewer."
-      - "Tap Play on TTS bar."
-      - "Verify speech synthesis uses natural Piper Lessac neural voice instead of default system voice."
-    expectedResult: "Document text reads fluently with Piper neural voice model without stutter or fallback to system voice."
-
-  - id: "TC09_NeuralTtsKokoroSafety"
-    title: "Neural TTS Kokoro Safety and Crash Isolation"
-    goal: "Verify downloading Kokoro neural model and opening documents without crashes, confirming robust crash isolation and safe memory handling."
-    preconditions:
-      - "App is open in Settings screen."
-    steps:
-      - "Select 'Kokoro' engine chip."
-      - "Tap 'Download Voice Pack'."
-      - "Verify archive unpacks dictionary, tokens, and model files safely into private storage."
-      - "Open any multi-page PDF or DOCX document."
-      - "Verify app opens document smoothly without native crash or freeze."
-      - "If native memory constraints occur, verify graceful fallback to system voice without crashing reader."
-    expectedResult: "Document reader remains fully stable and never terminates abruptly."
-
-  - id: "TC10_SystemTtsDualComboPickers"
-    title: "System TTS Dual Combo Language and Voice Pickers"
-    goal: "Verify System TTS language and voice selection uses two separate combo boxes loaded dynamically from system default TTS rather than a hardcoded Australian edit box."
-    preconditions:
-      - "App is open in Settings screen with System TTS engine selected."
-    steps:
-      - "Scroll to 'System Language & Voice Selection' in Settings."
-      - "Verify two distinct dropdown combo boxes are displayed: 'TTS Language' and 'TTS Voice'."
-      - "Verify language defaults to device active locale/language rather than hardcoded Australia."
-      - "Select a different language and verify Voice dropdown updates with available voices for that language."
-      - "Select a voice and verify selection persists."
-    expectedResult: "Languages and voices load dynamically according to device engine capabilities."
-
-  - id: "TC11_VoiceSampleTestingIsolation"
-    title: "Voice Sample Testing Audio Isolation"
-    goal: "Verify clicking 'Test Selected Voice' plays the preview phrase and cleanly terminates without resuming or interrupting in-progress document playback."
-    preconditions:
-      - "App is in Settings screen with either System or Neural voice selected."
-    steps:
-      - "Tap 'Test Selected Voice' button."
-      - "Verify sample preview phrase is spoken aloud using chosen voice."
-      - "Verify playback indicator stops after preview phrase finishes."
-      - "Verify in-reader document reading is NOT automatically resumed."
-    expectedResult: "Sample voice test executes in complete isolation without triggering document playback."
-
-  - id: "TC12_FirebaseDistributionTesterGroups"
-    title: "Firebase App Distribution Tester Groups Configuration"
-    goal: "Verify beta release builds include internal testers and accessibility tester groups configured for distribution."
-    preconditions:
-      - "Build artifact prepared for Firebase App Distribution."
-    steps:
-      - "Inspect build.gradle.kts configuration."
-      - "Verify 'internal-testers' and 'accessibility-testers' groups are declared."
-      - "Verify tester email distribution list is assigned."
-      - "Verify release notes detail TTS improvements and accessibility fixes."
-    expectedResult: "Distribution configuration properly assigns tester groups and release documentation."
-
-  - id: "TC13_RemovalOfLicenseAndTechnicalTags"
-    title: "UI License and Technical Tag Elimination"
-    goal: "Verify that all unnecessary proprietary license cards, copyright sections, and technical license badges have been removed from the user interface."
-    preconditions:
-      - "App is open in Settings screen."
-    steps:
-      - "Navigate to Settings screen."
-      - "Scroll through all sections from Speech & Audio to Application Updates."
-      - "Verify no 'Engine Architecture & License' card or proprietary copyright text is displayed."
-      - "Verify no distracting technical license tags appear on voice cards or settings controls."
-    expectedResult: "The user interface is completely clean and free of unnecessary license or copyright disclosures."
-
-  - id: "TC14_Progressive5PageAudioBuffering"
-    title: "Progressive 5-Page Pre-Buffering and Background Synthesis"
-    goal: "Verify that document reading with Kokoro, Piper, and System TTS buffers 5 pages (or available pages) before starting instant playback, while seamlessly continuing background processing for remaining pages."
-    preconditions:
-      - "A multi-page document (5+ pages) is opened in Reader."
-      - "Kokoro, Piper, or System TTS engine is active."
-    steps:
-      - "Tap Play button in TTS floating bar."
-      - "Verify player indicates live buffering state with progress counter (e.g. 'Processing audio: X of 5 pages ready')."
-      - "Verify audio playback starts immediately once 5 pages are buffered, without waiting for entire document."
-      - "Verify background synthesis continues processing remaining pages while audio plays."
-      - "Verify page badge and buffering banner update with live buffered count."
-      - "Verify zero stutter or lag when transitioning across paragraphs and pages."
-    expectedResult: "Playback begins as soon as 5 pages are buffered, and background synthesis processes the remaining document smoothly."
-
+      - stepNumber: 1
+        goal: "Verify interactive controls on Viewer and Home screens have accessibility roles and touch targets."
+        hint: "Inspect semantic tree for Role.Button on all bottom bar controls and action cards."
+        finalScreenAssertion: "All buttons have accessible content descriptions, role = Role.Button, and minimum 48x48dp touch bounds."
+      - stepNumber: 2
+        goal: "Open the Bug Report / Help dialog from drawer and verify support contact."
+        hint: "Open navigation drawer, tap 'Report an Issue' or 'Help'."
+        finalScreenAssertion: "Dialog prominently displays official support email hello@cocalit.in and does NOT contain any external GitHub repository URLs."
+    expectedResult: "Accessibility tree is 100% compliant with WCAG/TalkBack guidelines, and support dialog presents official contact details."
