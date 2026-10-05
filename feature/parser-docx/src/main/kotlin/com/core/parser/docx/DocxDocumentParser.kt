@@ -5,6 +5,7 @@ import com.core.model.InlineSpan
 import com.core.model.SpanType
 import com.core.model.TableCell
 import com.core.model.TableRow
+import com.core.model.TextAlignment
 import com.core.parser.api.DocumentParser
 import com.core.parser.api.ParserException
 import kotlinx.coroutines.Dispatchers
@@ -224,6 +225,11 @@ class DocxDocumentParser : DocumentParser {
 
         if (fullText.isEmpty()) return null
 
+        val alignment = extractParagraphAlignment(pElem)
+        val fontSize = extractParagraphFontSize(pElem)
+        val isBold = spans.any { it.type == SpanType.BOLD } || isElementBold(pElem)
+        val isItalic = spans.any { it.type == SpanType.ITALIC } || isElementItalic(pElem)
+
         // 3. Check for bulleted or numbered list item
         val listInfo = extractListInfo(pElem)
         if (listInfo != null) {
@@ -241,7 +247,9 @@ class DocxDocumentParser : DocumentParser {
                 isOrdered = isOrdered,
                 level = level,
                 itemIndex = itemIdx,
-                spans = spans
+                spans = spans,
+                alignment = alignment,
+                fontSize = fontSize
             )
         }
 
@@ -259,13 +267,21 @@ class DocxDocumentParser : DocumentParser {
                 readingOrder = readingOrder,
                 text = fullText,
                 level = headingLevel,
-                spans = spans
+                spans = spans,
+                alignment = alignment,
+                fontSize = fontSize,
+                isBold = isBold,
+                isItalic = isItalic
             )
         } else {
             DocumentNode.Paragraph(
                 readingOrder = readingOrder,
                 text = fullText,
-                spans = spans
+                spans = spans,
+                alignment = alignment,
+                fontSize = fontSize,
+                isBold = isBold,
+                isItalic = isItalic
             )
         }
     }
@@ -393,12 +409,25 @@ class DocxDocumentParser : DocumentParser {
         val runs = pElem.getElementsByTagNameNS("*", "r")
         for (i in 0 until runs.length) {
             val rElem = runs.item(i) as Element
-            val tList = rElem.getElementsByTagNameNS("*", "t")
-            if (tList.length == 0) continue
-
             val runText = StringBuilder()
-            for (j in 0 until tList.length) {
-                runText.append(tList.item(j).textContent)
+            val childNodes = rElem.childNodes
+            for (j in 0 until childNodes.length) {
+                val child = childNodes.item(j)
+                if (child.nodeType == Node.ELEMENT_NODE) {
+                    val elem = child as Element
+                    val local = elem.localName ?: elem.nodeName.substringAfter(":")
+                    when (local) {
+                        "t" -> runText.append(elem.textContent)
+                        "br", "cr" -> runText.append(" ")
+                        "tab" -> runText.append(" ")
+                    }
+                }
+            }
+            if (runText.isEmpty()) {
+                val tList = rElem.getElementsByTagNameNS("*", "t")
+                for (j in 0 until tList.length) {
+                    runText.append(tList.item(j).textContent)
+                }
             }
             val runStr = runText.toString()
             if (runStr.isEmpty()) continue
@@ -433,6 +462,100 @@ class DocxDocumentParser : DocumentParser {
         }
 
         return Pair(textBuilder.toString().trim(), spans)
+    }
+
+    private fun extractParagraphAlignment(pElem: Element): TextAlignment {
+        val pPrList = pElem.getElementsByTagNameNS("*", "pPr")
+        if (pPrList.length == 0) return TextAlignment.LEFT
+        val pPr = pPrList.item(0) as Element
+        val jcList = pPr.getElementsByTagNameNS("*", "jc")
+        if (jcList.length == 0) return TextAlignment.LEFT
+        val jcElem = jcList.item(0) as Element
+        val valAttr = (jcElem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
+            .ifEmpty { jcElem.getAttribute("w:val") }
+            .ifEmpty { jcElem.getAttribute("val") }).lowercase()
+        return when (valAttr) {
+            "center" -> TextAlignment.CENTER
+            "right", "end" -> TextAlignment.RIGHT
+            "both" -> TextAlignment.JUSTIFY
+            else -> TextAlignment.LEFT
+        }
+    }
+
+    private fun extractParagraphFontSize(pElem: Element): Float? {
+        val pPrList = pElem.getElementsByTagNameNS("*", "pPr")
+        if (pPrList.length > 0) {
+            val pPr = pPrList.item(0) as Element
+            val rPrList = pPr.getElementsByTagNameNS("*", "rPr")
+            if (rPrList.length > 0) {
+                val sz = extractSzVal(rPrList.item(0) as Element)
+                if (sz != null) return sz
+            }
+        }
+        val runs = pElem.getElementsByTagNameNS("*", "r")
+        for (i in 0 until runs.length) {
+            val r = runs.item(i) as Element
+            val rPrList = r.getElementsByTagNameNS("*", "rPr")
+            if (rPrList.length > 0) {
+                val sz = extractSzVal(rPrList.item(0) as Element)
+                if (sz != null) return sz
+            }
+        }
+        return null
+    }
+
+    private fun extractSzVal(rPr: Element): Float? {
+        val szList = rPr.getElementsByTagNameNS("*", "sz")
+        if (szList.length > 0) {
+            val szElem = szList.item(0) as Element
+            val valAttr = szElem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
+                .ifEmpty { szElem.getAttribute("w:val") }
+                .ifEmpty { szElem.getAttribute("val") }
+            val halfPoints = valAttr.toIntOrNull()
+            if (halfPoints != null && halfPoints > 0) {
+                return halfPoints / 2f
+            }
+        }
+        return null
+    }
+
+    private fun isElementBold(pElem: Element): Boolean {
+        val runs = pElem.getElementsByTagNameNS("*", "r")
+        for (i in 0 until runs.length) {
+            val rPrList = (runs.item(i) as Element).getElementsByTagNameNS("*", "rPr")
+            if (rPrList.length > 0 && hasStyleTag(rPrList.item(0) as Element, "b")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isElementItalic(pElem: Element): Boolean {
+        val runs = pElem.getElementsByTagNameNS("*", "r")
+        for (i in 0 until runs.length) {
+            val rPrList = (runs.item(i) as Element).getElementsByTagNameNS("*", "rPr")
+            if (rPrList.length > 0 && hasStyleTag(rPrList.item(0) as Element, "i")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun findFirstParagraphInCell(tcElem: Element): Element? {
+        val children = tcElem.childNodes
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child.nodeType == Node.ELEMENT_NODE) {
+                val elem = child as Element
+                val local = elem.localName ?: elem.nodeName.substringAfter(":")
+                if (local == "p") return elem
+                if (local == "sdt") {
+                    val pList = elem.getElementsByTagNameNS("*", "p")
+                    if (pList.length > 0) return pList.item(0) as Element
+                }
+            }
+        }
+        return null
     }
 
     private fun hasStyleTag(rPr: Element, tagName: String): Boolean {
@@ -523,8 +646,13 @@ class DocxDocumentParser : DocumentParser {
         return result
     }
 
+    private data class ParsedCellData(
+        val cell: TableCell,
+        val isVMergeContinue: Boolean = false
+    )
+
     private fun parseTable(tblElem: Element, readingOrder: Int): DocumentNode.Table? {
-        val rows = mutableListOf<TableRow>()
+        val rows = mutableListOf<MutableList<TableCell>>()
         val rowElements = collectRowElements(tblElem)
 
         for (rowIndex in rowElements.indices) {
@@ -532,7 +660,7 @@ class DocxDocumentParser : DocumentParser {
             val isFirstRow = rowIndex == 0
             val isHeaderRow = isFirstRow || trElem.getElementsByTagNameNS("*", "tblHeader").length > 0
 
-            val cells = mutableListOf<TableCell>()
+            val parsedRowCells = mutableListOf<ParsedCellData>()
             val tcElements = collectCellElements(trElem)
 
             for (tcElem in tcElements) {
@@ -592,9 +720,10 @@ class DocxDocumentParser : DocumentParser {
                     textBuilder.toString().trim()
                 }
 
-                // Parse merged cell spans: gridSpan for colSpan
+                // Parse merged cell spans: gridSpan for colSpan and vMerge
                 val tcPrList = tcElem.getElementsByTagNameNS("*", "tcPr")
                 var colSpan = 1
+                var isVMergeContinue = false
                 if (tcPrList.length > 0) {
                     val tcPr = tcPrList.item(0) as Element
                     val gridSpanList = tcPr.getElementsByTagNameNS("*", "gridSpan")
@@ -604,24 +733,74 @@ class DocxDocumentParser : DocumentParser {
                             .ifEmpty { gs.getAttribute("w:val") }
                             .ifEmpty { gs.getAttribute("val") }).toIntOrNull() ?: 1
                     }
+                    val vMergeList = tcPr.getElementsByTagNameNS("*", "vMerge")
+                    if (vMergeList.length > 0) {
+                        val vm = vMergeList.item(0) as Element
+                        val vmVal = vm.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
+                            .ifEmpty { vm.getAttribute("w:val") }
+                            .ifEmpty { vm.getAttribute("val") }
+                        if (!vmVal.equals("restart", ignoreCase = true)) {
+                            isVMergeContinue = true
+                        }
+                    }
                 }
 
-                cells.add(
-                    TableCell(
-                        text = cellText,
-                        isHeader = isHeaderRow,
-                        colSpan = colSpan
+                val firstP = findFirstParagraphInCell(tcElem)
+                val cellAlignment = firstP?.let { extractParagraphAlignment(it) } ?: TextAlignment.LEFT
+                val cellFontSize = firstP?.let { extractParagraphFontSize(it) }
+                val cellIsBold = isHeaderRow || (firstP?.let { isElementBold(it) } ?: false)
+                val cellIsItalic = firstP?.let { isElementItalic(it) } ?: false
+
+                parsedRowCells.add(
+                    ParsedCellData(
+                        cell = TableCell(
+                            text = cellText,
+                            isHeader = isHeaderRow,
+                            colSpan = colSpan,
+                            rowSpan = 1,
+                            alignment = cellAlignment,
+                            fontSize = cellFontSize,
+                            isBold = cellIsBold,
+                            isItalic = cellIsItalic
+                        ),
+                        isVMergeContinue = isVMergeContinue
                     )
                 )
             }
 
-            if (cells.isNotEmpty()) {
-                rows.add(TableRow(cells))
+            if (parsedRowCells.isEmpty()) continue
+
+            // Check if this row is a continuation / wrap of previous row
+            val isWrappedContinuation = rows.isNotEmpty() && !isHeaderRow && run {
+                val firstCellBlank = parsedRowCells[0].cell.text.isBlank()
+                val hasOtherText = parsedRowCells.drop(1).any { it.cell.text.isNotBlank() }
+                val hasVMergeContinue = parsedRowCells.any { it.isVMergeContinue }
+                (firstCellBlank && hasOtherText) || hasVMergeContinue
+            }
+
+            if (isWrappedContinuation) {
+                val prevRowCells = rows.last()
+                for (colIdx in parsedRowCells.indices) {
+                    if (colIdx < prevRowCells.size) {
+                        val parsed = parsedRowCells[colIdx]
+                        val extraText = parsed.cell.text.trim()
+                        val existing = prevRowCells[colIdx]
+                        if (extraText.isNotEmpty()) {
+                            val combined = if (existing.text.isEmpty()) extraText else "${existing.text} $extraText"
+                            prevRowCells[colIdx] = existing.copy(text = combined)
+                        }
+                        if (parsed.isVMergeContinue) {
+                            prevRowCells[colIdx] = prevRowCells[colIdx].copy(rowSpan = prevRowCells[colIdx].rowSpan + 1)
+                        }
+                    }
+                }
+            } else {
+                rows.add(parsedRowCells.map { it.cell }.toMutableList())
             }
         }
 
         return if (rows.isNotEmpty()) {
-            DocumentNode.Table(readingOrder = readingOrder, rows = rows)
+            DocumentNode.Table(readingOrder = readingOrder, rows = rows.map { TableRow(it) })
         } else null
     }
 

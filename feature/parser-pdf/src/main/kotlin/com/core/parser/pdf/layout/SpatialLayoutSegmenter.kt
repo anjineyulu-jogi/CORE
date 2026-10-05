@@ -5,6 +5,7 @@ import com.core.model.InlineSpan
 import com.core.model.SpanType
 import com.core.model.TableCell
 import com.core.model.TableRow
+import com.core.model.TextAlignment
 import com.core.parser.pdf.model.PageSpatialData
 import com.core.parser.pdf.model.TextLine
 import java.util.Locale
@@ -193,7 +194,7 @@ class SpatialLayoutSegmenter {
     }
 
     private fun getColumnGapThreshold(line: TextLine): Float {
-        return max(line.avgFontSize * 0.60f, 6.0f)
+        return max(line.avgFontSize * 0.65f, 7.0f)
     }
 
     private fun hasInternalWideGaps(line: TextLine): Boolean {
@@ -421,10 +422,17 @@ class SpatialLayoutSegmenter {
                     isTabularRow(rows[idx + 1], pageWidth) &&
                     ((rows[idx + 1].y - row.y) <= maxAllowedGap)
 
+                val tableMinX = if (candidates.isNotEmpty()) candidates.minOf { it.minX } else 0f
+                val tableMaxX = if (candidates.isNotEmpty()) candidates.maxOf { it.maxX } else pageWidth
+                val isWithinTableBounds = row.cells.isNotEmpty() &&
+                    row.minX >= tableMinX - 20f &&
+                    row.maxX <= tableMaxX + 20f &&
+                    row.cells[0].width < pageWidth * 0.70f
+
                 val isInternalTableElement = isCloseToPrevRow &&
                     row.cells.isNotEmpty() &&
-                    hasNextTabularRow &&
-                    (row.cells[0].isBold || row.cells[0].width < pageWidth * 0.65f)
+                    (hasNextTabularRow || isWithinTableBounds) &&
+                    (row.cells[0].isBold || row.cells[0].width < pageWidth * 0.70f)
 
                 if (isInternalTableElement) {
                     candidates.add(row)
@@ -447,20 +455,17 @@ class SpatialLayoutSegmenter {
 
     /**
      * Builds a structured [DocumentNode.Table] from aligned baseline rows.
-     * Uses start X column anchors to strictly guarantee column 1 text NEVER bleeds into column 2.
+     * Uses start X column anchors to strictly guarantee columns never mix or bleed.
+     * Consolidates multi-line wrapped text within cells without splitting into phantom rows.
      */
     private fun buildTableNode(tableRows: List<BaselineRow>, readingOrder: Int): DocumentNode.Table {
-        // Step 1: Discover the column grid across all multi-cell rows
         val maxCols = max(2, tableRows.maxOf { it.cells.size })
 
-        // Find primary rows that best represent the table grid
         val primaryRows = tableRows.filter { it.cells.size >= max(2, maxCols - 1) }
         val referenceRows = if (primaryRows.isNotEmpty()) primaryRows else tableRows.filter { it.cells.size >= 2 }
 
-        // Collect all cell horizontal START X positions from reference rows (using start X, NOT centers!)
         val allStartX = referenceRows.flatMap { r -> r.cells.map { it.x } }.sorted()
 
-        // Cluster start positions into distinct column start anchors
         val columnClusters = mutableListOf<MutableList<Float>>()
         val clusterTolerance = max(14f, (400f / maxCols) * 0.30f)
         for (startX in allStartX) {
@@ -478,11 +483,9 @@ class SpatialLayoutSegmenter {
             }
         }
 
-        // Compute refined column anchors sorted left-to-right
         val anchors = columnClusters.map { it.average().toFloat() }.sorted()
         val numCols = max(maxCols, anchors.size)
 
-        // Compute gutter boundaries dividing the column start positions
         val boundaries = mutableListOf<Float>()
         for (k in 0 until anchors.size - 1) {
             boundaries.add((anchors[k] + anchors[k + 1]) / 2f)
@@ -497,72 +500,101 @@ class SpatialLayoutSegmenter {
             return boundaries.size
         }
 
-        val assembledRows = mutableListOf<TableRow>()
+        fun determineCellAlignment(cell: CellItem, col: Int): TextAlignment {
+            val colStart = anchors.getOrNull(col) ?: cell.x
+            val colEnd = if (col + 1 < anchors.size) anchors[col + 1] else (colStart + max(cell.width + 25f, 80f))
+            val colW = max(30f, colEnd - colStart)
+            val rightMargin = colEnd - cell.right
+            val leftMargin = cell.x - colStart
+            return when {
+                rightMargin < 12f && leftMargin > 16f -> TextAlignment.RIGHT
+                abs((cell.x + cell.right) / 2f - (colStart + colEnd) / 2f) < 14f && cell.width < colW * 0.75f -> TextAlignment.CENTER
+                else -> TextAlignment.LEFT
+            }
+        }
+
+        val assembledRows = mutableListOf<MutableList<TableCell>>()
         var lastRowY = 0f
         var lastRowHeight = 12f
 
         for ((rowIndex, row) in tableRows.withIndex()) {
+            val isHeaderRow = (rowIndex == 0 && row.cells.any { it.isBold })
+
+            // Assign cells to monotonically increasing column slots:
+            // Prevents columns from ever collapsing backwards or mixing into each other!
+            val cellColMapping = mutableMapOf<Int, CellItem>()
+            var minCol = 0
+            for (cell in row.cells) {
+                var col = findColumnIndex(cell).coerceIn(0, numCols - 1)
+                if (col < minCol) {
+                    col = minCol
+                }
+                if (col < numCols) {
+                    cellColMapping[col] = cell
+                    minCol = col + 1
+                }
+            }
+
+            // Check if this row is a wrapped continuation of previous row
+            val isCloseToLast = assembledRows.isNotEmpty() && !isHeaderRow &&
+                ((row.y - lastRowY) <= max(lastRowHeight, 14f) * 1.95f)
+
+            // Case A: Missing Column 0 (leading item ID / key column is absent) -> continuation of other columns
+            val isMultiColContinuation = isCloseToLast &&
+                row.cells.size >= 2 &&
+                (0 !in cellColMapping.keys) &&
+                cellColMapping.keys.any { col -> assembledRows.last().getOrNull(col)?.text?.isNotEmpty() == true }
+
+            // Case B: Single cell continuation
             val isSingleCell = row.cells.size == 1
-            val singleCol = if (isSingleCell) findColumnIndex(row.cells[0]) else -1
-
-            // Check if this single cell is a multi-line wrapped continuation of previous row
-            val isWideSpanSubheader = isSingleCell && (row.cells[0].width > 200f || row.cells[0].isBold)
-            val isWrappedContinuation = isSingleCell &&
+            val singleCol = cellColMapping.keys.firstOrNull() ?: 0
+            val isWideSpanSubheader = isSingleCell && (row.cells[0].width > 220f || (row.cells[0].isBold && row.cells[0].width > 120f))
+            val isSingleCellContinuation = isCloseToLast &&
+                isSingleCell &&
                 !isWideSpanSubheader &&
-                assembledRows.isNotEmpty() &&
-                (row.y - lastRowY) <= max(lastRowHeight, 14f) * 1.8f &&
                 singleCol in 0 until numCols &&
-                singleCol < assembledRows.last().cells.size &&
-                assembledRows.last().cells[singleCol].text.isNotEmpty()
+                singleCol < assembledRows.last().size &&
+                assembledRows.last()[singleCol].text.isNotEmpty()
 
-            if (isWrappedContinuation) {
-                val lastRow = assembledRows.removeAt(assembledRows.lastIndex)
-                val updatedCells = lastRow.cells.mapIndexed { idx, existingCell ->
-                    if (idx == singleCol) {
-                        val combined = "${existingCell.text} ${row.cells[0].text}".trim()
-                        existingCell.copy(text = combined)
-                    } else {
-                        existingCell
+            if (isMultiColContinuation || isSingleCellContinuation) {
+                val prevRowCells = assembledRows.last()
+                for ((col, cellItem) in cellColMapping) {
+                    if (col < prevRowCells.size) {
+                        val existing = prevRowCells[col]
+                        val combined = if (existing.text.isEmpty()) cellItem.text.trim() else "${existing.text} ${cellItem.text.trim()}"
+                        prevRowCells[col] = existing.copy(
+                            text = combined.replace(Regex("\\s+"), " ")
+                        )
                     }
                 }
-                assembledRows.add(TableRow(cells = updatedCells))
             } else {
-                val cellsArray = Array(numCols) { TableCell(text = "", isHeader = false) }
-                val isHeaderRow = (rowIndex == 0 && row.cells.any { it.isBold })
-
-                // Map cells to columns in strict left-to-right order without bleeding
-                if (row.cells.size == numCols) {
-                    for (c in row.cells.indices) {
-                        cellsArray[c] = TableCell(
-                            text = row.cells[c].text.trim(),
-                            isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1)
-                        )
-                    }
-                } else {
-                    var lastCol = -1
-                    for (cell in row.cells) {
-                        var col = findColumnIndex(cell).coerceIn(0, numCols - 1)
-                        if (col < lastCol) {
-                            col = lastCol
-                        }
-                        lastCol = col
-                        val currentText = cellsArray[col].text
-                        val mergedText = if (currentText.isEmpty()) cell.text.trim() else "$currentText ${cell.text.trim()}"
-                        cellsArray[col] = TableCell(
-                            text = mergedText.replace(Regex("\\s+"), " "),
-                            isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1)
-                        )
-                    }
+                val cellsArray = Array(numCols) { colIdx ->
+                    TableCell(
+                        text = "",
+                        isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1),
+                        alignment = TextAlignment.LEFT
+                    )
                 }
 
-                assembledRows.add(TableRow(cells = cellsArray.toList()))
+                for ((col, cellItem) in cellColMapping) {
+                    cellsArray[col] = TableCell(
+                        text = cellItem.text.trim().replace(Regex("\\s+"), " "),
+                        isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1),
+                        alignment = determineCellAlignment(cellItem, col),
+                        fontSize = cellItem.fontSize,
+                        isBold = cellItem.isBold,
+                        isItalic = cellItem.isItalic
+                    )
+                }
+
+                assembledRows.add(cellsArray.toMutableList())
             }
 
             lastRowY = row.y
             lastRowHeight = row.height
         }
 
-        return DocumentNode.Table(readingOrder = readingOrder, rows = assembledRows)
+        return DocumentNode.Table(readingOrder = readingOrder, rows = assembledRows.map { TableRow(it) })
     }
 
     /**
@@ -624,12 +656,17 @@ class SpatialLayoutSegmenter {
                 val headingText = headingLines.joinToString(" ") { it.text.trim() }
                     .replace(Regex("\\s+"), " ")
                 val level = determineHeadingLevel(currentLine, dominantBodySize)
+                val alignment = determineLineAlignment(currentLine, sortedLines)
                 nodes.add(
                     DocumentNode.Heading(
                         readingOrder = order,
                         text = headingText,
                         level = level,
-                        spans = extractSpans(currentLine)
+                        spans = extractSpans(currentLine),
+                        alignment = alignment,
+                        fontSize = currentLine.avgFontSize,
+                        isBold = currentLine.isBold,
+                        isItalic = currentLine.isItalic
                     )
                 )
                 order++
@@ -641,7 +678,9 @@ class SpatialLayoutSegmenter {
                         text = cleanBulletText(currentLine.text),
                         isOrdered = currentLine.text.trim().firstOrNull()?.isDigit() == true,
                         level = 0,
-                        spans = extractSpans(currentLine)
+                        spans = extractSpans(currentLine),
+                        alignment = TextAlignment.LEFT,
+                        fontSize = currentLine.avgFontSize
                     )
                 )
                 order++
@@ -667,11 +706,19 @@ class SpatialLayoutSegmenter {
                 }
 
                 val fullText = assembleParagraphText(paragraphLines)
+                val alignment = determineParagraphAlignment(paragraphLines, sortedLines)
+                val avgFontSize = paragraphLines.map { it.avgFontSize }.average().toFloat()
+                val isBold = paragraphLines.all { it.isBold }
+                val isItalic = paragraphLines.all { it.isItalic }
                 nodes.add(
                     DocumentNode.Paragraph(
                         readingOrder = order,
                         text = fullText,
-                        spans = emptyList()
+                        spans = extractSpansForParagraph(paragraphLines),
+                        alignment = alignment,
+                        fontSize = avgFontSize,
+                        isBold = isBold,
+                        isItalic = isItalic
                     )
                 )
                 order++
@@ -680,6 +727,69 @@ class SpatialLayoutSegmenter {
         }
 
         return nodes
+    }
+
+    private fun determineParagraphAlignment(pLines: List<TextLine>, allLines: List<TextLine>): TextAlignment {
+        if (pLines.isEmpty()) return TextAlignment.LEFT
+        val minX = allLines.minOfOrNull { it.x } ?: 50f
+        val maxX = allLines.maxOfOrNull { it.x + it.width } ?: 550f
+        val columnWidth = maxX - minX
+        if (columnWidth <= 0f) return TextAlignment.LEFT
+
+        val blockCenter = (minX + maxX) / 2f
+        val areAllCentered = pLines.all { line ->
+            val lineCenter = line.x + (line.width / 2f)
+            abs(lineCenter - blockCenter) <= 18f && (line.width < columnWidth * 0.88f)
+        }
+        if (areAllCentered) return TextAlignment.CENTER
+
+        val areAllRight = pLines.all { line ->
+            abs((line.x + line.width) - maxX) <= 15f && (line.x > minX + 25f)
+        }
+        if (areAllRight) return TextAlignment.RIGHT
+
+        if (pLines.size >= 2) {
+            val nonLastLines = pLines.dropLast(1)
+            val areNonLastFullWidth = nonLastLines.all { line ->
+                abs(line.x - minX) <= 12f && abs((line.x + line.width) - maxX) <= 14f
+            }
+            if (areNonLastFullWidth) return TextAlignment.JUSTIFY
+        }
+
+        return TextAlignment.LEFT
+    }
+
+    private fun determineLineAlignment(line: TextLine, allLines: List<TextLine>): TextAlignment {
+        val minX = allLines.minOfOrNull { it.x } ?: 50f
+        val maxX = allLines.maxOfOrNull { it.x + it.width } ?: 550f
+        val columnWidth = maxX - minX
+        if (columnWidth <= 0f) return TextAlignment.LEFT
+
+        val blockCenter = (minX + maxX) / 2f
+        val lineCenter = line.x + (line.width / 2f)
+        if (abs(lineCenter - blockCenter) <= 18f && line.width < columnWidth * 0.88f) {
+            return TextAlignment.CENTER
+        }
+        if (abs((line.x + line.width) - maxX) <= 15f && line.x > minX + 25f) {
+            return TextAlignment.RIGHT
+        }
+        return TextAlignment.LEFT
+    }
+
+    private fun extractSpansForParagraph(lines: List<TextLine>): List<InlineSpan> {
+        val spans = mutableListOf<InlineSpan>()
+        var offset = 0
+        for (line in lines) {
+            val textLen = line.text.trim().length
+            if (line.isBold) {
+                spans.add(InlineSpan(start = offset, end = offset + textLen, type = SpanType.BOLD))
+            }
+            if (line.isItalic) {
+                spans.add(InlineSpan(start = offset, end = offset + textLen, type = SpanType.ITALIC))
+            }
+            offset += textLen + 1
+        }
+        return spans
     }
 
     private fun assembleParagraphText(lines: List<TextLine>): String {

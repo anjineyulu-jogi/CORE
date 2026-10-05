@@ -10,14 +10,22 @@ sealed class DocumentNode {
     data class Paragraph(
         override val readingOrder: Int,
         val text: String,
-        val spans: List<InlineSpan> = emptyList()
+        val spans: List<InlineSpan> = emptyList(),
+        val alignment: TextAlignment = TextAlignment.LEFT,
+        val fontSize: Float? = null,
+        val isBold: Boolean = false,
+        val isItalic: Boolean = false
     ) : DocumentNode()
 
     data class Heading(
         override val readingOrder: Int,
         val text: String,
         val level: Int,
-        val spans: List<InlineSpan> = emptyList()
+        val spans: List<InlineSpan> = emptyList(),
+        val alignment: TextAlignment = TextAlignment.LEFT,
+        val fontSize: Float? = null,
+        val isBold: Boolean = true,
+        val isItalic: Boolean = false
     ) : DocumentNode()
 
     data class ListItem(
@@ -26,7 +34,9 @@ sealed class DocumentNode {
         val isOrdered: Boolean = false,
         val level: Int = 0,
         val itemIndex: Int = 1,
-        val spans: List<InlineSpan> = emptyList()
+        val spans: List<InlineSpan> = emptyList(),
+        val alignment: TextAlignment = TextAlignment.LEFT,
+        val fontSize: Float? = null
     ) : DocumentNode()
 
     data class Link(
@@ -95,6 +105,13 @@ enum class SpanType {
     STRIKETHROUGH
 }
 
+enum class TextAlignment {
+    LEFT,
+    CENTER,
+    RIGHT,
+    JUSTIFY
+}
+
 /**
  * Represents a row within a [DocumentNode.Table].
  */
@@ -107,10 +124,18 @@ data class TableRow(
  * [isHeader] indicates if TalkBack should treat this cell as a column/row descriptor.
  * [colSpan] number of columns spanned (default 1).
  * [rowSpan] number of rows spanned (default 1).
+ * [alignment] horizontal alignment of cell text (default LEFT).
+ * [fontSize] explicit font size in pt if known.
+ * [isBold] indicates if cell text is styled bold.
+ * [isItalic] indicates if cell text is styled italic.
  */
 data class TableCell(
     val text: String,
     val isHeader: Boolean = false,
     val colSpan: Int = 1,
-    val rowSpan: Int = 1
+    val rowSpan: Int = 1,
+    val alignment: TextAlignment = TextAlignment.LEFT,
+    val fontSize: Float? = null,
+    val isBold: Boolean = false,
+    val isItalic: Boolean = false
 )

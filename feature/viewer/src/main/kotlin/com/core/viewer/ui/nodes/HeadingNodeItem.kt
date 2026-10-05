@@ -14,12 +14,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.LaunchedEffect
-import com.core.model.DocumentNode
-import com.core.viewer.ui.util.buildStyledDocumentText
-
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.runtime.remember
+import com.core.model.DocumentNode
+import com.core.model.TextAlignment
+import com.core.viewer.ui.util.buildStyledDocumentText
 
 /**
  * Renders a document heading with dynamic font scaling, styled spans, and in-document search highlight.
@@ -52,8 +54,18 @@ fun HeadingNodeItem(
         else -> Quadruple(15.sp, FontWeight.Medium, 8.dp, 4.dp)
     }
 
-    val scaledSize = (baseSize.value * fontScale).sp
-    val scaledLineHeight = (baseSize.value * fontScale * 1.3f).sp
+    val composeTextAlign = when (node.alignment) {
+        TextAlignment.CENTER -> TextAlign.Center
+        TextAlignment.RIGHT -> TextAlign.End
+        TextAlignment.JUSTIFY -> TextAlign.Justify
+        TextAlignment.LEFT -> TextAlign.Start
+    }
+
+    val effectiveSize = node.fontSize ?: baseSize.value
+    val scaledSize = (effectiveSize * fontScale).sp
+    val scaledLineHeight = (effectiveSize * fontScale * 1.3f).sp
+    val finalWeight = if (node.isBold) FontWeight.Bold else fontWeight
+    val finalStyle = if (node.isItalic) FontStyle.Italic else FontStyle.Normal
 
     val annotatedText = buildStyledDocumentText(
         text = node.text,
@@ -88,7 +100,9 @@ fun HeadingNodeItem(
         text = annotatedText,
         fontSize = scaledSize,
         lineHeight = scaledLineHeight,
-        fontWeight = fontWeight,
+        fontWeight = finalWeight,
+        fontStyle = finalStyle,
+        textAlign = composeTextAlign,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = modifier
             .fillMaxWidth()

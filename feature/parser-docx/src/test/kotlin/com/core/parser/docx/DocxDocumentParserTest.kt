@@ -1,6 +1,7 @@
 package com.core.parser.docx
 
 import com.core.model.DocumentNode
+import com.core.model.TextAlignment
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -208,5 +209,96 @@ class DocxDocumentParserTest {
         // Strict assertion: Cell inside sdt content control must be unpacked
         val cell2 = table.rows[0].cells[1]
         assertEquals("Sdt Enclosed Cell Text", cell2.text)
+    }
+
+    @Test
+    fun `parses table alignment, font styling, and consolidates multi-line wrapped continuation rows`() = runBlocking {
+        val sampleXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:p>
+                        <w:pPr>
+                            <w:jc w:val="center"/>
+                        </w:pPr>
+                        <w:r>
+                            <w:rPr>
+                                <w:b/>
+                                <w:sz w:val="32"/>
+                            </w:rPr>
+                            <w:t>Centered Document Title</w:t>
+                        </w:r>
+                    </w:p>
+                    <w:tbl>
+                        <w:tr>
+                            <w:tc>
+                                <w:p>
+                                    <w:pPr><w:jc w:val="left"/></w:pPr>
+                                    <w:r><w:rPr><w:b/></w:rPr><w:t>Header 1</w:t></w:r>
+                                </w:p>
+                            </w:tc>
+                            <w:tc>
+                                <w:p>
+                                    <w:pPr><w:jc w:val="right"/></w:pPr>
+                                    <w:r><w:rPr><w:b/></w:rPr><w:t>Amount</w:t></w:r>
+                                </w:p>
+                            </w:tc>
+                        </w:tr>
+                        <w:tr>
+                            <w:tc>
+                                <w:p>
+                                    <w:r><w:t>Product A line 1</w:t></w:r>
+                                </w:p>
+                            </w:tc>
+                            <w:tc>
+                                <w:tcPr><w:vMerge w:val="restart"/></w:tcPr>
+                                <w:p>
+                                    <w:pPr><w:jc w:val="right"/></w:pPr>
+                                    <w:r><w:t>${'$'}100.00</w:t></w:r>
+                                </w:p>
+                            </w:tc>
+                        </w:tr>
+                        <w:tr>
+                            <w:tc>
+                                <w:p>
+                                    <w:r><w:t>Product A line 2 wrapped</w:t></w:r>
+                                </w:p>
+                            </w:tc>
+                            <w:tc>
+                                <w:tcPr><w:vMerge/></w:tcPr>
+                                <w:p><w:r><w:t></w:t></w:r></w:p>
+                            </w:tc>
+                        </w:tr>
+                    </w:tbl>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val zipBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("word/document.xml"))
+                zos.write(sampleXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+
+        val nodes = parser.parse(ByteArrayInputStream(zipBytes))
+        assertEquals(2, nodes.size)
+
+        // Paragraph alignment check
+        assertTrue(nodes[0] is DocumentNode.Paragraph)
+        val p = nodes[0] as DocumentNode.Paragraph
+        assertEquals(TextAlignment.CENTER, p.alignment)
+        assertEquals(16f, p.fontSize ?: 0f, 0.1f)
+        assertEquals(true, p.isBold)
+
+        // Table consolidation and cell alignment check
+        assertTrue(nodes[1] is DocumentNode.Table)
+        val table = nodes[1] as DocumentNode.Table
+        assertEquals(2, table.rows.size)
+        val dataRow = table.rows[1]
+        assertEquals("Product A line 1 Product A line 2 wrapped", dataRow.cells[0].text)
+        assertEquals("${'$'}100.00", dataRow.cells[1].text)
+        assertEquals(TextAlignment.RIGHT, dataRow.cells[1].alignment)
     }
 }

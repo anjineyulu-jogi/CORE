@@ -222,25 +222,52 @@ fun DocumentViewerScreen(
         map
     }
 
+    val sortedPageEntries = remember(pageStartIndices) {
+        pageStartIndices.entries.sortedBy { it.value }
+    }
+
     val totalPages = remember(nodes) {
         nodes.filterIsInstance<DocumentNode.PageBreak>().firstOrNull()?.totalPages
             ?: (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.pageNumber } ?: 1)
     }
 
-    val currentPage by remember(pageStartIndices) {
+    val currentPage by remember(sortedPageEntries) {
         derivedStateOf {
             val visibleIdx = listState.firstVisibleItemIndex
-            pageStartIndices.entries
-                .filter { it.value <= visibleIdx }
-                .maxByOrNull { it.value }
-                ?.key ?: 1
+            var page = 1
+            for (i in sortedPageEntries.indices.reversed()) {
+                val entry = sortedPageEntries[i]
+                if (entry.value <= visibleIdx) {
+                    page = entry.key
+                    break
+                }
+            }
+            page
         }
     }
 
-    val currentHeadingText by remember(nodes) {
+    val headingIndices = remember(nodes) {
+        val list = mutableListOf<Pair<Int, String>>()
+        nodes.forEachIndexed { index, node ->
+            if (node is DocumentNode.Heading) {
+                list.add(Pair(index, node.text))
+            }
+        }
+        list
+    }
+
+    val currentHeadingText by remember(headingIndices) {
         derivedStateOf {
             val visibleIdx = listState.firstVisibleItemIndex
-            nodes.take(visibleIdx + 1).filterIsInstance<DocumentNode.Heading>().lastOrNull()?.text
+            var result: String? = null
+            for (i in headingIndices.indices.reversed()) {
+                val item = headingIndices[i]
+                if (item.first <= visibleIdx) {
+                    result = item.second
+                    break
+                }
+            }
+            result
         }
     }
 
@@ -258,9 +285,14 @@ fun DocumentViewerScreen(
         if (nodes.isNotEmpty()) {
             snapshotFlow {
                 val idx = listState.firstVisibleItemIndex
-                val page = pageStartIndices.entries
-                    .filter { it.value <= idx }
-                    .maxByOrNull { it.value }?.key ?: 1
+                var page = 1
+                for (i in sortedPageEntries.indices.reversed()) {
+                    val entry = sortedPageEntries[i]
+                    if (entry.value <= idx) {
+                        page = entry.key
+                        break
+                    }
+                }
                 Pair(idx, page)
             }
             .distinctUntilChanged()

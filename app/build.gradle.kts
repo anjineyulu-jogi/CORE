@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.4-beta"
+        versionCode = 6
+        versionName = "1.0.5-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -70,11 +70,10 @@ android {
                 groups = "internal-testers, accessibility-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
                 releaseNotes = """
-                    CORE v1.0.4-beta:
-                    - Fixed Neural TTS (Kokoro & Piper) buffering stall and UI lag by optimizing streaming AudioTrack reuse and multi-threaded synthesis locking.
-                    - Preserved table column separation and cell boundaries for both DOCX and PDF, preventing column-to-column bleed and paragraph absorption.
-                    - Fixed reader manual scrolling and Prev/Next page jumping to eliminate gesture conflicts with TTS auto-scroll.
-                    - Made all TTS bottom bar player controls and navigation buttons reliably clickable and accessible with TalkBack.
+                    CORE v1.0.5-beta:
+                    - Fixed PDF and DOCX table parsing: multi-line and wrapped text cells are consolidated into single logical table rows and cells, preventing phantom row splits and column mixing.
+                    - Preserved document formatting (LEFT, CENTER, RIGHT, JUSTIFY alignments, font size, bold, italic) across PDF & DOCX models and UI while retaining 100% TalkBack accessibility.
+                    - Eliminated TTS and UI scrolling stutter: zero-allocation page boundary tracking, gapless AudioTrack streaming, lookahead window expansion, and zero-allocation scrubber/heading indexing.
                 """.trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath

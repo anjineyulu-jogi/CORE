@@ -91,6 +91,7 @@ class SherpaNeuralTtsController(
     private val audioCache = java.util.concurrent.ConcurrentHashMap<Int, GeneratedAudio>()
     private var totalDocumentPages: Int = 1
     @Volatile private var activeUnitIndex: Int = -1
+    private var pageUnitMap: Map<Int, List<Int>> = emptyMap()
 
     private var playbackJob: Job? = null
     private var synthesisJob: Job? = null
@@ -493,12 +494,19 @@ class SherpaNeuralTtsController(
     }
 
     private fun countProcessedPages(): Int {
-        if (speechUnits.isEmpty()) return 0
-        return speechUnits
-            .groupBy { it.pageNumber }
-            .filter { (_, units) -> units.all { audioCache.containsKey(it.unitIndex) } }
-            .keys
-            .size
+        if (pageUnitMap.isEmpty()) return 0
+        var count = 0
+        for ((_, units) in pageUnitMap) {
+            var allCached = true
+            for (idx in units) {
+                if (!audioCache.containsKey(idx)) {
+                    allCached = false
+                    break
+                }
+            }
+            if (allCached) count++
+        }
+        return count
     }
 
     private fun populateReadableUnits(nodes: List<DocumentNode>) {
@@ -552,6 +560,7 @@ class SherpaNeuralTtsController(
                 readableUnits.add(Pair(index, speechText))
             }
         }
+        pageUnitMap = speechUnits.groupBy({ it.pageNumber }, { it.unitIndex })
     }
 
     private fun startPipelinedPlayback(startUnitIndex: Int) {
@@ -619,11 +628,11 @@ class SherpaNeuralTtsController(
                     }
                 }
 
-                // Priority 2: Lookahead sliding window (2-3 units ahead of active reading position)
+                // Priority 2: Lookahead sliding window (6 units ahead of active reading position)
                 var nextUnitIdx = fromUnitIndex
                 while (isPlaying && nextUnitIdx < speechUnits.size) {
-                    while (nextUnitIdx > activeUnitIndex + 3 && isPlaying) {
-                        kotlinx.coroutines.delay(200)
+                    while (nextUnitIdx > activeUnitIndex + 6 && isPlaying) {
+                        kotlinx.coroutines.delay(100)
                     }
                     if (!isPlaying) break
 
@@ -689,7 +698,8 @@ class SherpaNeuralTtsController(
                     }
 
                     if (cached != null && cached.samples.isNotEmpty()) {
-                        playAudioSamples(cached.samples, cached.sampleRate)
+                        val isLast = activeUnitIndex >= speechUnits.size - 1
+                        playAudioSamples(cached.samples, cached.sampleRate, isLastUnit = isLast)
                     }
 
                     if (isPlaying) {
@@ -798,7 +808,8 @@ class SherpaNeuralTtsController(
     private suspend fun playAudioSamples(
         samples: FloatArray,
         sampleRate: Int,
-        isPreview: Boolean = false
+        isPreview: Boolean = false,
+        isLastUnit: Boolean = false
     ) = withContext(Dispatchers.IO) {
         if (samples.isEmpty()) return@withContext
 
@@ -821,9 +832,12 @@ class SherpaNeuralTtsController(
             }
         }
 
-        // WRITE_BLOCKING already streams samples synchronously; only wait for the final tail buffer to drain
-        val tailDrainMs = ((32768.0 / (4 * sampleRate)) * 1000).toLong().coerceIn(50L, 350L)
-        kotlinx.coroutines.delay(tailDrainMs)
+        // WRITE_BLOCKING streams continuously into the AudioTrack ring buffer.
+        // Only delay for tail buffer drain on the final unit, during sample preview, or when stopping.
+        if (isLastUnit || isPreview || !isPlaying) {
+            val tailDrainMs = ((32768.0 / (4 * sampleRate)) * 1000).toLong().coerceIn(50L, 350L)
+            kotlinx.coroutines.delay(tailDrainMs)
+        }
 
         if (isPreview) {
             stopAudioTrack()

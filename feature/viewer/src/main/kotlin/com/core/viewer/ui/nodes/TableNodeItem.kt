@@ -28,11 +28,14 @@ import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.model.DocumentNode
 import com.core.model.TableCell
+import com.core.model.TextAlignment
 import com.core.viewer.ui.util.buildHighlightedText
 
 /**
@@ -348,12 +351,29 @@ private fun TableCellComposable(
     val spanMultiplier = cell.colSpan.coerceAtLeast(1)
     val minWidth = (100f * fontScale * spanMultiplier).dp
     val maxWidth = (240f * fontScale * spanMultiplier).dp
-    val fontSize = if (isHeader) (14f * fontScale).sp else (13f * fontScale).sp
+
+    val baseFontSize = cell.fontSize ?: if (isHeader) 14f else 13f
+    val fontSize = (baseFontSize * fontScale).sp
+    val fontWeight = if (cell.isBold || isHeader) FontWeight.Bold else FontWeight.Normal
+    val fontStyle = if (cell.isItalic) FontStyle.Italic else FontStyle.Normal
+
+    val boxAlignment = when (cell.alignment) {
+        TextAlignment.CENTER -> Alignment.Center
+        TextAlignment.RIGHT -> Alignment.CenterEnd
+        else -> Alignment.CenterStart
+    }
+
+    val composeTextAlign = when (cell.alignment) {
+        TextAlignment.CENTER -> TextAlign.Center
+        TextAlignment.RIGHT -> TextAlign.End
+        TextAlignment.JUSTIFY -> TextAlign.Justify
+        TextAlignment.LEFT -> TextAlign.Start
+    }
 
     val annotatedText = buildHighlightedText(text = cell.text, query = searchQuery)
 
     Box(
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = boxAlignment,
         modifier = modifier
             .widthIn(min = minWidth, max = maxWidth)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -372,7 +392,9 @@ private fun TableCellComposable(
         Text(
             text = annotatedText,
             fontSize = fontSize,
-            fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = fontWeight,
+            fontStyle = fontStyle,
+            textAlign = composeTextAlign,
             color = if (isHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
         )
     }

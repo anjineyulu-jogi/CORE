@@ -132,10 +132,13 @@ class AndroidTtsController(
                         if (utteranceId == "sample_preview") {
                             _state.value = _state.value.copy(isSpeaking = true, isPaused = false)
                         } else {
+                            val nodeIdx = utteranceId?.substringAfterLast("_")?.toIntOrNull()
+                                ?: readableUnits.getOrNull(activeUnitIndex)?.first
+                                ?: activeUnitIndex
                             _state.value = _state.value.copy(
                                 isSpeaking = true,
                                 isPaused = false,
-                                currentReadingIndex = activeUnitIndex
+                                currentReadingIndex = nodeIdx
                             )
                         }
                     }

@@ -604,6 +604,7 @@ class SpatialLayoutSegmenterTest {
         assertEquals("Account Code", table.rows[0].cells[0].text)
         assertEquals("Net Balance", table.rows[0].cells[5].text)
         assertTrue("Header cells must be flagged as header", table.rows[0].cells.all { it.isHeader })
+        assertTrue("Header cells must be bold", table.rows[0].cells.all { it.isBold })
     }
 }
 
