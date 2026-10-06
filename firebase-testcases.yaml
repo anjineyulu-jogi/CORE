@@ -125,3 +125,23 @@ testCases:
         hint: "Tap the hamburger menu button in the top app bar."
         finalScreenAssertion: "Drawer opens cleanly with dedicated buttons (Settings, About Us, Report Bug); exactly one clean dismiss mechanism exists without duplicate X buttons."
     expectedResult: "TalkBack reads all columns sequentially row-by-row; tables in PDF and DOCX preserve all rows without mixing; nav drawer has a single clean dismiss action."
+
+  - id: "TC07_Table_Column_Non_Skipping_And_Sticky_TTS_Controls"
+    title: "Table Column Swiping Integrity & Sticky TTS Player Controls Test"
+    goal: "Verify TalkBack and touch swipe gestures never skip table columns in any row, empty cells announce as Blank, and TTS player controls remain persistently sticky until speech is turned off."
+    preconditions:
+      - "App is running."
+    steps:
+      - stepNumber: 1
+        goal: "Swipe through multi-column tables with one finger in TalkBack."
+        hint: "Perform swipe-right gestures across all columns of every row including empty or blank cells."
+        finalScreenAssertion: "Every column index (0 to totalCols - 1) is traversed sequentially without skipping any column; empty cells announce as 'Blank'."
+      - stepNumber: 2
+        goal: "Activate TTS speech playback and scroll through the document."
+        hint: "Tap the TTS speaker button in the top bar to enable speech, then scroll up and down the document canvas."
+        finalScreenAssertion: "TTS player controls stay firmly docked at the bottom of the screen; document content scrolls without being hidden beneath the player bar."
+      - stepNumber: 3
+        goal: "Verify TTS player controls stay visible across play, pause, stop, and buffer states."
+        hint: "Tap Stop or Pause in the player bar and check visibility."
+        finalScreenAssertion: "Player controls remain visible and active until the user explicitly taps 'Turn speech off' on the player bar or top bar."
+    expectedResult: "All table columns are visited without skipping during finger swipe; TTS player controls remain sticky and persistent until speech is explicitly disabled."

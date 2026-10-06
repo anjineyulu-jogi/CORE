@@ -46,9 +46,12 @@ import com.core.viewer.ui.util.buildHighlightedText
  * Supports dynamic font scaling and in-document query search highlight.
  */
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material3.ButtonDefaults
@@ -58,10 +61,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import kotlinx.coroutines.launch
 
 enum class TableDisplayMode {
     GRID,
@@ -187,10 +195,13 @@ fun TableNodeItem(
                 ) {
                     node.rows.forEachIndexed { rIdx, row ->
                         val rowLabel = if (rIdx == 0 && row.cells.any { it.isHeader }) "Header Row" else "Row ${rIdx + 1}"
-                        val rowSummary = row.cells.mapIndexed { cIdx, cell ->
+                        val rowSummary = (0 until totalCols).map { cIdx ->
+                            val cell = row.cells.getOrNull(cIdx)
+                            val text = cell?.text?.trim() ?: ""
                             val hdr = headerTexts.getOrNull(cIdx)?.takeIf { rIdx > 0 && it.isNotBlank() }
-                            if (hdr != null) "$hdr: ${cell.text.trim()}" else cell.text.trim()
-                        }.filter { it.isNotBlank() }.joinToString(" • ")
+                            if (hdr != null) "$hdr: ${if (text.isNotBlank()) text else "Empty"}"
+                            else if (text.isNotBlank()) text else "Empty"
+                        }.joinToString(" • ")
 
                         androidx.compose.material3.Card(
                             colors = androidx.compose.material3.CardDefaults.cardColors(
@@ -235,7 +246,9 @@ fun TableNodeItem(
                 ) {
                     (0 until totalCols).forEach { cIdx ->
                         val colHdr = headerTexts.getOrNull(cIdx)?.takeIf { it.isNotBlank() } ?: "Column ${cIdx + 1}"
-                        val values = node.rows.drop(1).mapNotNull { it.cells.getOrNull(cIdx)?.text?.trim()?.takeIf { t -> t.isNotBlank() } }
+                        val values = node.rows.drop(1).map { r ->
+                            r.cells.getOrNull(cIdx)?.text?.trim()?.takeIf { it.isNotBlank() } ?: "Empty"
+                        }
                         val colSummary = if (values.isEmpty()) "Empty" else values.joinToString(" • ")
 
                         androidx.compose.material3.Card(
@@ -273,73 +286,92 @@ fun TableNodeItem(
                 }
             }
             TableDisplayMode.GRID -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(scrollState)
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .semantics {
-                                isTraversalGroup = true
-                                collectionInfo = CollectionInfo(
-                                    rowCount = totalRows,
-                                    columnCount = totalCols
-                                )
-                            }
-                    ) {
-                node.rows.forEachIndexed { rowIndex, row ->
-                    Row(
-                        modifier = Modifier
-                            .height(IntrinsicSize.Min)
-                            .background(
-                                if (rowIndex % 2 == 0) {
-                                    MaterialTheme.colorScheme.surface
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                                }
-                            )
-                            .semantics {
-                                isTraversalGroup = true
-                                traversalIndex = rowIndex.toFloat()
-                            }
-                    ) {
-                        row.cells.forEachIndexed { colIndex, cell ->
-                            val cellWidth = if (colIndex < columnWidths.size) {
-                                if (cell.colSpan <= 1) {
-                                    columnWidths[colIndex]
-                                } else {
-                                    val endCol = minOf(columnWidths.size, colIndex + cell.colSpan)
-                                    (colIndex until endCol).sumOf { columnWidths[it].value.toDouble() }.toFloat().dp
-                                }
-                            } else (120f * fontScale).dp
+                    val availableWidth = maxWidth
+                    val totalEstimatedWidth = columnWidths.sumOf { it.value.toDouble() }.toFloat().dp
+                    val finalColumnWidths = remember(columnWidths, availableWidth, totalCols) {
+                        if (totalEstimatedWidth < availableWidth && totalCols > 0) {
+                            val extraPerCol = (availableWidth - totalEstimatedWidth) / totalCols
+                            columnWidths.map { it + extraPerCol }
+                        } else {
+                            columnWidths
+                        }
+                    }
 
-                            TableCellComposable(
-                                cell = cell,
-                                rowIndex = rowIndex,
-                                colIndex = colIndex,
-                                cellWidth = cellWidth,
-                                headerDescription = headerTexts.getOrNull(colIndex),
-                                fontScale = fontScale,
-                                searchQuery = searchQuery,
-                                onCellClick = { r, c ->
-                                    selectedRow = r
-                                    selectedCol = c
-                                    showInteractiveViewer = true
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(scrollState)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .semantics {
+                                    isTraversalGroup = true
+                                    collectionInfo = CollectionInfo(
+                                        rowCount = totalRows,
+                                        columnCount = totalCols
+                                    )
                                 }
-                            )
+                        ) {
+                            node.rows.forEachIndexed { rowIndex, row ->
+                                Row(
+                                    modifier = Modifier
+                                        .height(IntrinsicSize.Min)
+                                        .background(
+                                            if (rowIndex % 2 == 0) {
+                                                MaterialTheme.colorScheme.surface
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                            }
+                                        )
+                                        .semantics {
+                                            isTraversalGroup = true
+                                            traversalIndex = rowIndex.toFloat()
+                                        }
+                                ) {
+                                    var currentRenderedCol = 0
+                                    while (currentRenderedCol < totalCols) {
+                                        val cell = row.cells.getOrNull(currentRenderedCol) ?: TableCell(text = "", colSpan = 1, rowSpan = 1)
+                                        val span = cell.colSpan.coerceAtLeast(1)
+                                        val cellWidth = if (currentRenderedCol < finalColumnWidths.size) {
+                                            if (span <= 1) {
+                                                finalColumnWidths[currentRenderedCol]
+                                            } else {
+                                                val endCol = minOf(finalColumnWidths.size, currentRenderedCol + span)
+                                                (currentRenderedCol until endCol).sumOf { finalColumnWidths[it].value.toDouble() }.toFloat().dp
+                                            }
+                                        } else (120f * fontScale).dp
+
+                                        TableCellComposable(
+                                            cell = cell,
+                                            rowIndex = rowIndex,
+                                            colIndex = currentRenderedCol,
+                                            cellWidth = cellWidth,
+                                            headerDescription = headerTexts.getOrNull(currentRenderedCol),
+                                            fontScale = fontScale,
+                                            searchQuery = searchQuery,
+                                            onCellClick = { r, c ->
+                                                selectedRow = r
+                                                selectedCol = c
+                                                showInteractiveViewer = true
+                                            }
+                                        )
+                                        currentRenderedCol += span
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    }
         }
     }
 
@@ -354,6 +386,7 @@ fun TableNodeItem(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun TableCellComposable(
     cell: TableCell,
@@ -367,13 +400,18 @@ private fun TableCellComposable(
     modifier: Modifier = Modifier
 ) {
     val isHeader = cell.isHeader || rowIndex == 0
+    val cellText = cell.text.trim()
     val accessibilityDescriptor = buildString {
         if (isHeader) {
             append("Header ")
-        } else if (!headerDescription.isNullOrBlank() && !headerDescription.equals(cell.text, ignoreCase = true)) {
+        } else if (!headerDescription.isNullOrBlank() && !headerDescription.equals(cellText, ignoreCase = true)) {
             append("$headerDescription: ")
         }
-        append(cell.text)
+        if (cellText.isNotEmpty()) {
+            append(cellText)
+        } else {
+            append("Blank")
+        }
         if (cell.colSpan > 1) {
             append(", spans ${cell.colSpan} columns")
         }
@@ -401,23 +439,39 @@ private fun TableCellComposable(
     }
 
     val annotatedText = buildHighlightedText(text = cell.text, query = searchQuery)
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
 
     Box(
         contentAlignment = boxAlignment,
         modifier = modifier
             .width(cellWidth)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-            .clickable { onCellClick(rowIndex, colIndex) }
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .clickable {
+                coroutineScope.launch {
+                    bringIntoViewRequester.bringIntoView()
+                }
+                onCellClick(rowIndex, colIndex)
+            }
             .padding(horizontal = (10f * fontScale).dp, vertical = (8f * fontScale).dp)
-            .clearAndSetSemantics {
-                contentDescription = accessibilityDescriptor
+            .semantics(mergeDescendants = true) {
+                this.contentDescription = accessibilityDescriptor
                 this.traversalIndex = colIndex.toFloat()
-                collectionItemInfo = CollectionItemInfo(
+                this.role = Role.Button
+                this.collectionItemInfo = CollectionItemInfo(
                     rowIndex = rowIndex,
                     rowSpan = cell.rowSpan,
                     columnIndex = colIndex,
                     columnSpan = cell.colSpan
                 )
+                onClick(label = "Inspect cell") {
+                    coroutineScope.launch {
+                        bringIntoViewRequester.bringIntoView()
+                    }
+                    onCellClick(rowIndex, colIndex)
+                    true
+                }
             }
     ) {
         Text(

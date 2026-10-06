@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Pause
@@ -74,54 +75,150 @@ fun TtsBottomBar(
     onPrevUnitClick: (() -> Unit)? = null,
     onNextUnitClick: (() -> Unit)? = null,
     playPauseFocusRequester: FocusRequester? = null,
+    onCloseTtsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.98f),
         shadowElevation = 12.dp,
+        tonalElevation = 6.dp,
         modifier = modifier
             .testTag("tts_bar")
-            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            // Live progressive buffering indicator banner
-            if (ttsState.isBuffering || ttsState.bufferingProgressText != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .padding(top = 2.dp, bottom = 2.dp)
-                        .clearAndSetSemantics {
-                            contentDescription = ttsState.bufferingProgressText ?: "Processing audio..."
+            // Row 1: Status & Auxiliary Row (Page indicator badge, live buffering indicator, rate pill, and turn off speech)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                // Left: Page indicator pill
+                if (totalPages > 1) {
+                    val bufferSuffix = if (ttsState.processedPages > 0 && ttsState.processedPages < totalPages) {
+                        " (${ttsState.processedPages}/$totalPages ready)"
+                    } else ""
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
+                            .clickable { onPageBadgeClick() }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Page $currentPage of $totalPages$bufferSuffix, double tap to choose page"
+                            }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "$currentPage / $totalPages$bufferSuffix",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
-                ) {
-                    if (ttsState.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
                     }
-                    Text(
-                        text = ttsState.bufferingProgressText ?: "Processing audio...",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (ttsState.isBuffering) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
+                } else {
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+
+                // Center: Buffering banner if processing
+                if (ttsState.isBuffering || ttsState.bufferingProgressText != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp)
+                            .clearAndSetSemantics {
+                                contentDescription = ttsState.bufferingProgressText ?: "Processing audio..."
+                            }
+                    ) {
+                        if (ttsState.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = ttsState.bufferingProgressText ?: "Processing...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (ttsState.isBuffering) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Right: Speed selector pill + Turn off speech button
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val rateFormatted = "%.2f".format(ttsState.rate).trimEnd('0').trimEnd('.') + "x"
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
+                            .clickable { onCycleRateClick() }
+                            .testTag("tts_speed")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Speech rate: $rateFormatted, double tap to change"
+                            }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = rateFormatted,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+
+                    if (onCloseTtsClick != null) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        FilledTonalIconButton(
+                            onClick = onCloseTtsClick,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("tts_close")
+                                .semantics {
+                                    contentDescription = "Turn off speech"
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
+            // Row 2: Transport Controls (Center-aligned, standard >=48dp touch targets)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 2.dp)
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
             ) {
                 // 1. Previous Page
                 if (totalPages > 1) {
@@ -142,7 +239,7 @@ fun TtsBottomBar(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
 
                 // 2. Rewind / Seek Back
@@ -169,9 +266,9 @@ fun TtsBottomBar(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
-                // 3. Play / Pause (Prominent center player button with live buffering spinner)
+                // 3. Play / Pause (Prominent center player button with autofocus)
                 FilledIconButton(
                     onClick = onPlayPauseClick,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -209,7 +306,7 @@ fun TtsBottomBar(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
                 // 4. Fast-Forward / Seek Ahead
                 FilledTonalIconButton(
@@ -237,7 +334,7 @@ fun TtsBottomBar(
 
                 // 5. Next Page
                 if (totalPages > 1) {
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     FilledTonalIconButton(
                         onClick = onNextPageClick,
                         enabled = currentPage < totalPages,
@@ -256,7 +353,7 @@ fun TtsBottomBar(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
                 // 6. Stop
                 FilledTonalIconButton(
@@ -273,70 +370,6 @@ fun TtsBottomBar(
                         contentDescription = null,
                         modifier = Modifier.size(22.dp)
                     )
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // 7. Speed Pill
-                val rateFormatted = "%.2f".format(ttsState.rate).trimEnd('0').trimEnd('.') + "x"
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .clickable { onCycleRateClick() }
-                        .testTag("tts_speed")
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = "Speech rate: $rateFormatted, double tap to change"
-                        }
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    ) {
-                        Text(
-                            text = rateFormatted,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // 8. Page Indicator Badge inside player with ready count
-                if (totalPages > 1) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    val bufferSuffix = if (ttsState.processedPages > 0 && ttsState.processedPages < totalPages) {
-                        " (${ttsState.processedPages}/$totalPages ready)"
-                    } else ""
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .clickable { onPageBadgeClick() }
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = "Page $currentPage of $totalPages$bufferSuffix, double tap to choose page"
-                            }
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        ) {
-                            Text(
-                                text = "$currentPage/$totalPages$bufferSuffix",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
                 }
             }
         }

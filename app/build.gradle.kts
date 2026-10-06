@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.0.8-beta"
+        versionCode = 10
+        versionName = "1.0.9-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -69,14 +69,13 @@ android {
                 artifactType = "APK"
                 groups = "internal-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in, vijay.palakodeti@gmail.com"
-                releaseNotes = """
-                    CORE v1.0.8-beta:
-                    - Fixed TalkBack Table Reading Order: added isTraversalGroup and indexed traversal semantics to table rows and cells, ensuring TalkBack reads row-by-row across all columns in order without jumping to the 3rd column after the 9th row.
-                    - Fixed PDF Table Retrieval & Column Mixing: eliminated aggressive row collapsing; preserved independent table rows with missing cells; ensured subsequent body paragraphs are never absorbed into tables.
-                    - Fixed DOCX Table Retrieval: stopped collapsing rows with blank fields into previous rows, ensuring all rows and columns are retained exactly as authored in Word documents.
-                    - Navigation Drawer Clean-up: removed duplicate X/close button from navigation drawer header, keeping clean, accessible dismiss actions.
-                    - All 7 internal testers included in distribution.
-                """.trimIndent()
+                val releaseNotesFileTxt = rootProject.file("release-notes.txt")
+                if (releaseNotesFileTxt.exists()) {
+                    releaseNotesFile = releaseNotesFileTxt.absolutePath
+                    releaseNotes = releaseNotesFileTxt.readText()
+                } else {
+                    releaseNotes = "CORE v1.0.9-beta: Table column skipping fix, sticky TTS player controls, and complete internal release logs."
+                }
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }

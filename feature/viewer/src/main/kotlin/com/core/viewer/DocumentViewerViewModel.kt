@@ -60,6 +60,9 @@ class DocumentViewerViewModel(
 
     fun playTts(startIndex: Int = 0) {
         val nodes = (_uiState.value as? DocumentUiState.Success)?.nodes ?: return
+        if (!ttsState.value.isEnabled) {
+            toggleTts(true)
+        }
         _ttsController?.play(nodes, startIndex)
     }
 

@@ -487,6 +487,91 @@ fun DocumentViewerScreen(
                     )
                 }
             },
+            bottomBar = {
+                if (uiState is DocumentUiState.Success && (uiState as DocumentUiState.Success).nodes.isNotEmpty()) {
+                    if (ttsState.isEnabled) {
+                        TtsBottomBar(
+                            ttsState = ttsState,
+                            currentPage = currentPage,
+                            totalPages = totalPages,
+                            seekStep = seekStep,
+                            playPauseFocusRequester = playPauseFocusRequester,
+                            onPlayPauseClick = {
+                                userInteractedWithScroll = false
+                                if (ttsState.isBuffering) {
+                                    viewModel.pauseTts()
+                                } else if (ttsState.isSpeaking) {
+                                    viewModel.pauseTts()
+                                } else if (ttsState.isPaused) {
+                                    viewModel.resumeTts()
+                                } else {
+                                    viewModel.playTts(listState.firstVisibleItemIndex)
+                                }
+                            },
+                            onStopClick = {
+                                userInteractedWithScroll = false
+                                viewModel.stopTts()
+                            },
+                            onRewindClick = {
+                                userInteractedWithScroll = false
+                                viewModel.rewindTts(seekStep)
+                            },
+                            onFastForwardClick = {
+                                userInteractedWithScroll = false
+                                viewModel.fastForwardTts(seekStep)
+                            },
+                            onPrevPageClick = {
+                                userInteractedWithScroll = false
+                                val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                val targetNodeIndex = pageStartIndices[targetPage] ?: 0
+                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                                if (ttsState.isSpeaking) {
+                                    viewModel.playFromNode(targetNodeIndex)
+                                }
+                            },
+                            onNextPageClick = {
+                                userInteractedWithScroll = false
+                                val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
+                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                                if (ttsState.isSpeaking) {
+                                    viewModel.playFromNode(targetNodeIndex)
+                                }
+                            },
+                            onPageBadgeClick = { showGoToPageDialog = true },
+                            onCycleRateClick = { viewModel.cycleTtsRate() },
+                            onCloseTtsClick = {
+                                viewModel.toggleTts(false)
+                                onBookmarkAdded?.invoke("Speech turned off")
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        DocumentNavigationBar(
+                            currentPage = currentPage,
+                            totalPages = totalPages,
+                            onPrevPageClick = {
+                                userInteractedWithScroll = false
+                                val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                val targetNodeIndex = pageStartIndices[targetPage] ?: 0
+                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                            },
+                            onNextPageClick = {
+                                userInteractedWithScroll = false
+                                val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
+                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                            },
+                            onPageBadgeClick = {
+                                showGoToPageDialog = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                        )
+                    }
+                }
+            },
             modifier = modifier
         ) { innerPadding ->
             Box(
@@ -557,87 +642,6 @@ fun DocumentViewerScreen(
                                     },
                                     modifier = Modifier.align(Alignment.CenterEnd)
                                 )
-
-                                // Unified floating bottom controls: YouTube-style player when TTS is active, standard page nav when disabled
-                                if (ttsState.isEnabled) {
-                                    TtsBottomBar(
-                                        ttsState = ttsState,
-                                        currentPage = currentPage,
-                                        totalPages = totalPages,
-                                        seekStep = seekStep,
-                                        playPauseFocusRequester = playPauseFocusRequester,
-                                        onPlayPauseClick = {
-                                            userInteractedWithScroll = false
-                                            if (ttsState.isBuffering) {
-                                                viewModel.pauseTts()
-                                            } else if (ttsState.isSpeaking) {
-                                                viewModel.pauseTts()
-                                            } else if (ttsState.isPaused) {
-                                                viewModel.resumeTts()
-                                            } else {
-                                                viewModel.playTts(listState.firstVisibleItemIndex)
-                                            }
-                                        },
-                                        onStopClick = {
-                                            userInteractedWithScroll = false
-                                            viewModel.stopTts()
-                                        },
-                                        onRewindClick = {
-                                            userInteractedWithScroll = false
-                                            viewModel.rewindTts(seekStep)
-                                        },
-                                        onFastForwardClick = {
-                                            userInteractedWithScroll = false
-                                            viewModel.fastForwardTts(seekStep)
-                                        },
-                                        onPrevPageClick = {
-                                            userInteractedWithScroll = false
-                                            val targetPage = if (currentPage > 1) (currentPage - 1) else 1
-                                            val targetNodeIndex = pageStartIndices[targetPage] ?: 0
-                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
-                                            if (ttsState.isSpeaking) {
-                                                viewModel.playFromNode(targetNodeIndex)
-                                            }
-                                        },
-                                        onNextPageClick = {
-                                            userInteractedWithScroll = false
-                                            val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                            val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
-                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
-                                            if (ttsState.isSpeaking) {
-                                                viewModel.playFromNode(targetNodeIndex)
-                                            }
-                                        },
-                                        onPageBadgeClick = { showGoToPageDialog = true },
-                                        onCycleRateClick = { viewModel.cycleTtsRate() },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .padding(bottom = 12.dp)
-                                    )
-                                } else {
-                                    DocumentNavigationBar(
-                                        currentPage = currentPage,
-                                        totalPages = totalPages,
-                                        onPrevPageClick = {
-                                            userInteractedWithScroll = false
-                                            val targetPage = if (currentPage > 1) (currentPage - 1) else 1
-                                            val targetNodeIndex = pageStartIndices[targetPage] ?: 0
-                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
-                                        },
-                                        onNextPageClick = {
-                                            userInteractedWithScroll = false
-                                            val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                            val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
-                                            coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
-                                        },
-                                        onPageBadgeClick = {
-                                            showGoToPageDialog = true
-                                        },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .padding(bottom = 12.dp)
-                                    )
-                                }
                             }
                         }
                     }
@@ -679,7 +683,7 @@ private fun DocumentNodesList(
 ) {
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(top = 12.dp, bottom = 130.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
         modifier = modifier
     ) {
         itemsIndexed(
