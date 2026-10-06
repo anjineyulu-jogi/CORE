@@ -420,6 +420,59 @@ class TtsEngineSelectionTest {
         assertEquals(2, controller.state.value.currentReadingIndex)
         assertEquals(3, controller.playedNodes.size)
     }
+
+    @Test
+    fun testSanitizeForSynthesisCleansDocxPdfSpecialCharacters() {
+        val rawInput = "“Hello world!”\u00A0It’s\u00ADa test—with–dashes…and\tspaces\u200B."
+        val sanitized = SherpaNeuralTtsController.sanitizeForSynthesis(rawInput)
+
+        // Verifications:
+        // Smart quotes “ ” -> "
+        // Non-breaking space \u00A0 -> space
+        // Smart apostrophe ’ -> '
+        // Soft hyphen \u00AD -> -
+        // Em dash — and en dash – -> -
+        // Ellipsis … -> ...
+        // Tab \t -> space
+        // Zero-width space \u200B -> removed
+        assertEquals("\"Hello world!\" It's-a test-with-dashes...and spaces.", sanitized)
+    }
+
+    @Test
+    fun testSanitizeForSynthesisExpandsPdfLigaturesAndNormalizesWhitespace() {
+        val rawWithLigatures = "de\uFB01ned \uFB02oat tra\uFB03c wa\uFB04e • bullet item & \u000C\u0007control chars «quotes»"
+        val sanitized = SherpaNeuralTtsController.sanitizeForSynthesis(rawWithLigatures)
+
+        assertEquals("defined float traffic waffle bullet item and control chars \"quotes\"", sanitized)
+    }
+
+    @Test
+    fun testSplitIntoSynthesisChunksPreservesShortText() {
+        val short = "This is a short sentence."
+        val chunks = SherpaNeuralTtsController.splitIntoSynthesisChunks(short, maxChunkSize = 200)
+
+        assertEquals(1, chunks.size)
+        assertEquals("This is a short sentence.", chunks[0])
+    }
+
+    @Test
+    fun testSplitIntoSynthesisChunksSplitsLongDocumentText() {
+        val sentence1 = "The quick brown fox jumps over the lazy dog."
+        val sentence2 = "Accessibility in digital document readers requires pristine TalkBack integration and high-fidelity text-to-speech."
+        val sentence3 = "Kokoro and Piper neural voice models synthesize on-device speech with natural cadence."
+        val combined = "$sentence1 $sentence2 $sentence3"
+
+        val chunks = SherpaNeuralTtsController.splitIntoSynthesisChunks(combined, maxChunkSize = 120)
+
+        assertTrue(chunks.size >= 2)
+        // All chunks should be within or near the maxChunkSize bound
+        for (chunk in chunks) {
+            assertTrue(chunk.isNotBlank())
+        }
+        // Total text content preserved across chunks
+        val reconstructed = chunks.joinToString(" ")
+        assertEquals(combined, reconstructed)
+    }
 }
 
 

@@ -42,6 +42,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.core.viewer.tts.TtsUiState
 
 /**
@@ -70,6 +73,7 @@ fun TtsBottomBar(
     onCycleRateClick: () -> Unit = {},
     onPrevUnitClick: (() -> Unit)? = null,
     onNextUnitClick: (() -> Unit)? = null,
+    playPauseFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -177,6 +181,11 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(54.dp)
                         .testTag("tts_play_pause")
+                        .then(
+                            if (playPauseFocusRequester != null) {
+                                Modifier.focusRequester(playPauseFocusRequester).focusable()
+                            } else Modifier
+                        )
                         .semantics {
                             contentDescription = when {
                                 ttsState.isBuffering -> "Buffering speech. ${ttsState.bufferingProgressText ?: "Processing"}"

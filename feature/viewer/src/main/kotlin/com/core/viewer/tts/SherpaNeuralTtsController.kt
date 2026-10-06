@@ -41,6 +41,117 @@ class SherpaNeuralTtsController(
 
     companion object {
         private const val TAG = "SherpaNeuralTts"
+
+        internal fun sanitizeForSynthesis(raw: String): String {
+            return raw
+                // Strip non-printable ASCII / control characters that disrupt phonemizers
+                .replace(Regex("[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]"), " ")
+                .replace('\u00A0', ' ') // Non-breaking space
+                .replace('\u00AD', '-') // Soft hyphen
+                .replace("\u200B", "")  // Zero-width space
+                .replace("\u200C", "")  // Zero-width non-joiner
+                .replace("\u200D", "")  // Zero-width joiner
+                .replace("\uFEFF", "")  // Zero-width no-break space
+                .replace('“', '"')
+                .replace('”', '"')
+                .replace('„', '"')
+                .replace('«', '"')
+                .replace('»', '"')
+                .replace('‘', '\'')
+                .replace('’', '\'')
+                .replace('‚', '\'')
+                .replace('—', '-')
+                .replace('–', '-')
+                .replace('―', '-')
+                .replace('\u2010', '-')
+                .replace('\u2011', '-')
+                .replace('\u2012', '-')
+                .replace('\u2013', '-')
+                .replace('\u2014', '-')
+                .replace('\u2015', '-')
+                .replace('\u2212', '-') // Minus sign
+                .replace("…", "...")
+                .replace('\t', ' ')
+                .replace('\r', ' ')
+                .replace('\n', ' ')
+                // PDF Ligatures common in parsed documents
+                .replace("\uFB00", "ff")
+                .replace("\uFB01", "fi")
+                .replace("\uFB02", "fl")
+                .replace("\uFB03", "ffi")
+                .replace("\uFB04", "ffl")
+                .replace("\uFB05", "ft")
+                .replace("\uFB06", "st")
+                // Bullets and list markers
+                .replace('•', ' ')
+                .replace('·', ' ')
+                .replace('▪', ' ')
+                .replace('▫', ' ')
+                .replace('‣', ' ')
+                // Ampersand normalization for smoother speech synthesis
+                .replace("&", " and ")
+                // Collapse multiple whitespace
+                .replace(Regex("[ \\t]+"), " ")
+                .trim()
+        }
+
+        internal fun splitIntoSynthesisChunks(text: String, maxChunkSize: Int = 200): List<String> {
+            if (text.length <= maxChunkSize) return listOf(text)
+
+            val sentences = text.split(Regex("(?<=[.!?;\n])\\s+"))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+
+            if (sentences.isEmpty()) return listOf(text)
+
+            val chunks = mutableListOf<String>()
+            var currentChunk = StringBuilder()
+
+            for (sentence in sentences) {
+                if (sentence.length > maxChunkSize) {
+                    if (currentChunk.isNotEmpty()) {
+                        chunks.add(currentChunk.toString().trim())
+                        currentChunk = StringBuilder()
+                    }
+                    val subParts = sentence.split(Regex("(?<=[,:—–])\\s+"))
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                    for (part in subParts) {
+                        if (part.length > maxChunkSize) {
+                            val words = part.split(Regex("\\s+")).filter { it.isNotBlank() }
+                            for (word in words) {
+                                if (currentChunk.isNotEmpty() && currentChunk.length + word.length + 1 > maxChunkSize) {
+                                    chunks.add(currentChunk.toString().trim())
+                                    currentChunk = StringBuilder()
+                                }
+                                if (currentChunk.isNotEmpty()) currentChunk.append(" ")
+                                currentChunk.append(word)
+                            }
+                        } else {
+                            if (currentChunk.isNotEmpty() && currentChunk.length + part.length + 1 > maxChunkSize) {
+                                chunks.add(currentChunk.toString().trim())
+                                currentChunk = StringBuilder()
+                            }
+                            if (currentChunk.isNotEmpty()) currentChunk.append(" ")
+                            currentChunk.append(part)
+                        }
+                    }
+                } else {
+                    if (currentChunk.isNotEmpty() && currentChunk.length + sentence.length + 1 > maxChunkSize) {
+                        chunks.add(currentChunk.toString().trim())
+                        currentChunk = StringBuilder()
+                    }
+                    if (currentChunk.isNotEmpty()) currentChunk.append(" ")
+                    currentChunk.append(sentence)
+                }
+            }
+
+            if (currentChunk.isNotEmpty()) {
+                chunks.add(currentChunk.toString().trim())
+            }
+
+            return if (chunks.isNotEmpty()) chunks else listOf(text)
+        }
     }
 
     private val _state = MutableStateFlow(
@@ -194,13 +305,13 @@ class SherpaNeuralTtsController(
                         val memInfo = android.app.ActivityManager.MemoryInfo()
                         actManager?.getMemoryInfo(memInfo)
                         val availMb = memInfo.availMem / (1024 * 1024)
-                        if (availMb < 350) {
-                            throw IllegalStateException("Low device RAM (${availMb}MB free). Kokoro requires at least 350MB. Falling back to System TTS.")
+                        if (availMb < 150) {
+                            Log.w(TAG, "Low device RAM (${availMb}MB free). Attempting Kokoro initialization with caution.")
                         }
 
                         val voicesFile = modelManager.findKokoroVoicesFile(spec)
                             ?: throw IllegalStateException("Kokoro voices.bin not found")
-                        val lexiconFile = modelManager.findLexiconFile(spec)
+                        val lexiconPath = modelManager.findLexiconPath(spec)
                         val dictDir = modelManager.findDictDir(spec)
                         OfflineTtsModelConfig(
                             kokoro = OfflineTtsKokoroModelConfig(
@@ -209,7 +320,7 @@ class SherpaNeuralTtsController(
                                 tokens = tokensFile.absolutePath,
                                 dataDir = dataDir?.absolutePath ?: "",
                                 dictDir = dictDir?.absolutePath ?: "",
-                                lexicon = lexiconFile?.absolutePath ?: "",
+                                lexicon = lexiconPath,
                                 lang = "en-us",
                                 lengthScale = 1.0f / _state.value.rate
                             ),
@@ -305,7 +416,7 @@ class SherpaNeuralTtsController(
                 }
                 return
             }
-            return
+            throw IllegalStateException("Neural voice model '${currentModelSpec.displayName}' is not installed or available.")
         }
         synthesisJob?.cancel()
         synthesisJob = null
@@ -593,26 +704,67 @@ class SherpaNeuralTtsController(
         launchPlaybackLoop()
     }
 
+
     private fun generateUnitAudio(unit: NeuralSpeechUnit) {
         if (audioCache.containsKey(unit.unitIndex)) return
+        val cleanText = sanitizeForSynthesis(unit.text)
+        val defaultSampleRate = synchronized(nativeLock) { offlineTts?.sampleRate() ?: 22050 }
+        if (cleanText.isBlank()) {
+            audioCache[unit.unitIndex] = GeneratedAudio(FloatArray(0), defaultSampleRate)
+            return
+        }
         val audio = synchronized(nativeLock) {
             val tts = offlineTts ?: return@synchronized null
             try {
-                tts.generate(
-                    text = unit.text,
-                    sid = currentModelSpec.speakerId,
-                    speed = _state.value.rate
-                )
+                val chunks = splitIntoSynthesisChunks(cleanText)
+                if (chunks.size <= 1) {
+                    val gen = tts.generate(
+                        text = cleanText,
+                        sid = currentModelSpec.speakerId,
+                        speed = _state.value.rate
+                    )
+                    if (gen.samples.isNotEmpty()) {
+                        GeneratedAudio(gen.samples, gen.sampleRate)
+                    } else {
+                        null
+                    }
+                } else {
+                    val allSamples = mutableListOf<FloatArray>()
+                    var targetSampleRate = tts.sampleRate()
+                    for (chunk in chunks) {
+                        val gen = tts.generate(
+                            text = chunk,
+                            sid = currentModelSpec.speakerId,
+                            speed = _state.value.rate
+                        )
+                        if (gen.samples.isNotEmpty()) {
+                            targetSampleRate = gen.sampleRate
+                            allSamples.add(gen.samples)
+                        }
+                    }
+                    if (allSamples.isNotEmpty()) {
+                        val totalLen = allSamples.sumOf { it.size }
+                        val merged = FloatArray(totalLen)
+                        var destPos = 0
+                        for (sampleArr in allSamples) {
+                            System.arraycopy(sampleArr, 0, merged, destPos, sampleArr.size)
+                            destPos += sampleArr.size
+                        }
+                        GeneratedAudio(merged, targetSampleRate)
+                    } else {
+                        null
+                    }
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "Synthesis failed for unit ${unit.unitIndex}", t)
                 null
             }
         }
         if (audio != null && audio.samples.isNotEmpty()) {
-            audioCache[unit.unitIndex] = GeneratedAudio(audio.samples, audio.sampleRate)
+            audioCache[unit.unitIndex] = audio
         } else {
             // Stub empty audio so playback never stalls infinitely on a failed unit
-            audioCache[unit.unitIndex] = GeneratedAudio(FloatArray(0), 22050)
+            audioCache[unit.unitIndex] = GeneratedAudio(FloatArray(0), defaultSampleRate)
         }
     }
 

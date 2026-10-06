@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import com.core.viewer.ui.navigation.TtsBottomBar
 import androidx.compose.runtime.LaunchedEffect
@@ -147,6 +148,18 @@ fun DocumentViewerScreen(
     DisposableEffect(Unit) {
         onDispose {
             viewModel.stopTts()
+        }
+    }
+
+    val playPauseFocusRequester = remember { FocusRequester() }
+
+    // Automatically focus on Play/Pause control when TTS player controls are activated
+    LaunchedEffect(ttsState.isEnabled) {
+        if (ttsState.isEnabled) {
+            delay(200)
+            try {
+                playPauseFocusRequester.requestFocus()
+            } catch (_: Exception) {}
         }
     }
 
@@ -453,11 +466,14 @@ fun DocumentViewerScreen(
                                             onBookmarkAdded?.invoke("Speech disabled")
                                         }
                                     },
-                                    modifier = Modifier.testTag("tts_toggle")
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("tts_toggle")
                                 ) {
                                     Icon(
                                         imageVector = if (ttsState.isEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                                        contentDescription = if (ttsState.isEnabled) "Turn speech off" else "Turn speech on"
+                                        contentDescription = if (ttsState.isEnabled) "Turn speech off" else "Turn speech on",
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
@@ -543,6 +559,7 @@ fun DocumentViewerScreen(
                                         currentPage = currentPage,
                                         totalPages = totalPages,
                                         seekStep = seekStep,
+                                        playPauseFocusRequester = playPauseFocusRequester,
                                         onPlayPauseClick = {
                                             userInteractedWithScroll = false
                                             if (ttsState.isBuffering) {

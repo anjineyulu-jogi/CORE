@@ -117,7 +117,12 @@ class CompositeTtsController(
         stateObservationJob?.cancel()
         stateObservationJob = scope.launch {
             activeController.state.collect { childState ->
-                _state.value = childState.copy(currentEngine = activeEngine)
+                if (activeController === neuralController && !childState.isAvailable && childState.errorMessage != null && !childState.isBuffering) {
+                    Log.w(TAG, "Neural engine unavailable (${childState.errorMessage}). Falling back to System TTS.")
+                    fallbackToSystem(childState.errorMessage ?: "Neural engine unavailable. Switched to System TTS.")
+                } else {
+                    _state.value = childState.copy(currentEngine = activeEngine)
+                }
             }
         }
     }
@@ -127,6 +132,15 @@ class CompositeTtsController(
     }
 
     override fun play(nodes: List<DocumentNode>, startIndex: Int) {
+        if (activeController === neuralController) {
+            val spec = TtsModelCatalog.getDefaultModelForEngine(activeEngine) ?: TtsModelCatalog.KOKORO_MULTI
+            if (!modelManager.isModelDownloaded(spec) && !neuralController.state.value.isAvailable) {
+                Log.w(TAG, "Neural voice not downloaded for $activeEngine. Falling back to System TTS.")
+                fallbackToSystem("Selected neural voice is not installed. Reading with System speech.")
+                systemController.play(nodes, startIndex)
+                return
+            }
+        }
         try {
             activeController.play(nodes, startIndex)
         } catch (t: Throwable) {
@@ -141,7 +155,21 @@ class CompositeTtsController(
     }
 
     override fun resume() {
-        activeController.resume()
+        if (activeController === neuralController) {
+            val spec = TtsModelCatalog.getDefaultModelForEngine(activeEngine) ?: TtsModelCatalog.KOKORO_MULTI
+            if (!modelManager.isModelDownloaded(spec) && !neuralController.state.value.isAvailable) {
+                fallbackToSystem("Selected neural voice is not installed. Reading with System speech.")
+                systemController.resume()
+                return
+            }
+        }
+        try {
+            activeController.resume()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Resume failed with active engine. Falling back to System TTS.", t)
+            fallbackToSystem("Resume failed. Switched to System TTS.")
+            systemController.resume()
+        }
     }
 
     override fun stop() {

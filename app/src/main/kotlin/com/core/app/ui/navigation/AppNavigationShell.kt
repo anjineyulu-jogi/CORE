@@ -27,6 +27,9 @@ import androidx.compose.material.icons.filled.Settings
 import com.core.app.crash.BugReportDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,11 +38,10 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -75,6 +77,7 @@ import com.core.app.ui.home.HomeScreen
 import com.core.app.ui.library.LibraryScreen
 import com.core.viewer.DocumentUiState
 import com.core.app.ui.settings.SettingsScreen
+import com.core.app.ui.settings.SettingsSubgroup
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.tts.TtsModelManager
 import com.core.viewer.ui.DocumentViewerScreen
@@ -121,6 +124,7 @@ fun AppNavigationShell(
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
+    var activeSettingsSubgroup by remember { mutableStateOf<SettingsSubgroup?>(null) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showBugReportDialog by remember { mutableStateOf(false) }
 
@@ -174,8 +178,13 @@ fun AppNavigationShell(
         coroutineScope.launch { drawerState.close() }
     }
 
-    // Intercept back gesture: if in settings, return to Home
-    BackHandler(enabled = !drawerState.isOpen && showSettings) {
+    // Intercept back gesture: if in settings subgroup, return to main settings menu
+    BackHandler(enabled = !drawerState.isOpen && showSettings && activeSettingsSubgroup != null) {
+        activeSettingsSubgroup = null
+    }
+
+    // Intercept back gesture: if in settings main menu, return to Home
+    BackHandler(enabled = !drawerState.isOpen && showSettings && activeSettingsSubgroup == null) {
         showSettings = false
     }
 
@@ -207,11 +216,11 @@ fun AppNavigationShell(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(modifier = Modifier.width(310.dp)) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -220,7 +229,7 @@ fun AppNavigationShell(
                             Image(
                                 painter = painterResource(id = com.core.app.R.drawable.core_logo),
                                 contentDescription = "CORE Logo",
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(40.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
@@ -237,7 +246,8 @@ fun AppNavigationShell(
                             }
                         }
                         IconButton(
-                            onClick = { coroutineScope.launch { drawerState.close() } }
+                            onClick = { coroutineScope.launch { drawerState.close() } },
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -248,61 +258,45 @@ fun AppNavigationShell(
                 }
 
                 HorizontalDivider()
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                // Primary navigation tabs
-                AppTab.entries.forEach { tab ->
-                    NavigationDrawerItem(
-                        icon = { Icon(tab.icon, contentDescription = null) },
-                        label = { Text(tab.title) },
-                        selected = !showSettings && currentTab == tab,
-                        onClick = {
-                            showSettings = false
-                            currentTab = tab
-                            coroutineScope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Settings item in Navigation Drawer
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text("Settings & Preferences") },
+                // Dedicated action buttons in Navigation Drawer
+                DrawerActionButton(
+                    icon = Icons.Default.Settings,
+                    title = "Settings & Preferences",
+                    subtitle = "Speech, visual, haptics & updates",
                     selected = showSettings,
                     onClick = {
                         showSettings = true
+                        activeSettingsSubgroup = null
                         coroutineScope.launch { drawerState.close() }
-                    },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    }
                 )
 
-                // About Us item in Navigation Drawer
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Info, contentDescription = null) },
-                    label = { Text("About Us") },
+                Spacer(modifier = Modifier.height(8.dp))
+
+                DrawerActionButton(
+                    icon = Icons.Default.Info,
+                    title = "About Us",
+                    subtitle = "App info, accessibility mission & team",
                     selected = false,
                     onClick = {
                         coroutineScope.launch { drawerState.close() }
                         showAboutDialog = true
-                    },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    }
                 )
 
-                // Bug Report / Feedback in Navigation Drawer
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.BugReport, contentDescription = null) },
-                    label = { Text("Report a Bug / Feedback") },
+                Spacer(modifier = Modifier.height(8.dp))
+
+                DrawerActionButton(
+                    icon = Icons.Default.BugReport,
+                    title = "Report a Bug / Feedback",
+                    subtitle = "Send crash reports & suggestions",
                     selected = false,
                     onClick = {
                         coroutineScope.launch { drawerState.close() }
                         showBugReportDialog = true
-                    },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    }
                 )
             }
         }
@@ -315,10 +309,16 @@ fun AppNavigationShell(
                     TopAppBar(
                         navigationIcon = {
                             if (showSettings) {
-                                IconButton(onClick = { showSettings = false }) {
+                                IconButton(onClick = {
+                                    if (activeSettingsSubgroup != null) {
+                                        activeSettingsSubgroup = null
+                                    } else {
+                                        showSettings = false
+                                    }
+                                }) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "Back to previous screen"
+                                        contentDescription = if (activeSettingsSubgroup != null) "Navigate Up to Settings" else "Back to previous screen"
                                     )
                                 }
                             } else if (currentTab == AppTab.HOME) {
@@ -337,7 +337,7 @@ fun AppNavigationShell(
                         title = {
                             Text(
                                 text = if (showSettings) {
-                                    "Preferences & Settings"
+                                    activeSettingsSubgroup?.title ?: "Preferences & Settings"
                                 } else {
                                     when (currentTab) {
                                         AppTab.HOME -> "CORE"
@@ -434,7 +434,16 @@ fun AppNavigationShell(
                         onCheckForUpdates = { inAppUpdateManager?.checkForUpdates() },
                         onStartUpdate = { (context as? Activity)?.let { inAppUpdateManager?.startUpdate(it) } },
                         onCompleteUpdate = { inAppUpdateManager?.completeUpdate() },
-                        onReportBugClick = { showBugReportDialog = true }
+                        onReportBugClick = { showBugReportDialog = true },
+                        activeSubgroup = activeSettingsSubgroup,
+                        onActiveSubgroupChange = { activeSettingsSubgroup = it },
+                        onNavigateUp = {
+                            if (activeSettingsSubgroup != null) {
+                                activeSettingsSubgroup = null
+                            } else {
+                                showSettings = false
+                            }
+                        }
                     )
                 } else {
                     when (currentTab) {
@@ -527,6 +536,90 @@ fun AppNavigationShell(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dedicated styled Action Button for Navigation Drawer.
+ * Replaces tab-like NavigationDrawerItem with an accessible action card.
+ */
+@Composable
+private fun DrawerActionButton(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            }
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.12f)
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                if (subtitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
                 }
             }
         }

@@ -62,4 +62,25 @@ class UserPreferencesRepositoryTest {
         assertEquals(0.9f, prefs.ttsPitch, 0.001f)
         assertTrue(prefs.ttsEnabled)
     }
+
+    @Test
+    fun testSettingsSubgroupsCompleteness() {
+        val subgroups = com.core.app.ui.settings.SettingsSubgroup.entries
+        assertEquals("Expected exactly 7 settings subgroups", 7, subgroups.size)
+
+        subgroups.forEach { subgroup ->
+            assertTrue("Title must not be blank for ${subgroup.name}", subgroup.title.isNotBlank())
+            assertTrue("Subtitle must not be blank for ${subgroup.name}", subgroup.subtitle.isNotBlank())
+            org.junit.Assert.assertNotNull("Icon must be defined for ${subgroup.name}", subgroup.icon)
+        }
+
+        val names = subgroups.map { it.name }
+        assertTrue(names.contains("VISUAL"))
+        assertTrue(names.contains("HAPTICS"))
+        assertTrue(names.contains("SPEECH"))
+        assertTrue(names.contains("PLAYER"))
+        assertTrue(names.contains("SCREEN_READER"))
+        assertTrue(names.contains("DIAGNOSTICS"))
+        assertTrue(names.contains("UPDATES"))
+    }
 }
