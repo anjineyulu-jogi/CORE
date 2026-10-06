@@ -67,8 +67,8 @@ android {
             firebaseAppDistribution {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
-                groups = "internal-testers, accessibility-testers"
-                testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
+                groups = "internal-testers"
+                testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in, vijay.palakodeti@gmail.com"
                 releaseNotes = """
                     CORE v1.0.7-beta:
                     - Redesigned Navigation Drawer: replaced redundant tabs with dedicated accessible buttons (Settings, About Us, Report Bug) with recommended 48dp touch targets and removed duplicate close button.
@@ -90,9 +90,9 @@ android {
             firebaseAppDistribution {
                 appId = "1:615472965967:android:09c7c5c0a804a04c423d3a"
                 artifactType = "APK"
-                groups = "internal-testers, accessibility-testers"
-                testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
-                releaseNotes = "CORE Debug v1.0.4-beta: Neural TTS lag fix, table column preservation, smooth scrolling, and accessible player controls."
+                groups = "internal-testers"
+                testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in, vijay.palakodeti@gmail.com"
+                releaseNotes = "CORE Debug v1.0.7-beta: Redesigned drawer, hierarchical settings, Kokoro TTS fix, and updated internal testers."
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }
