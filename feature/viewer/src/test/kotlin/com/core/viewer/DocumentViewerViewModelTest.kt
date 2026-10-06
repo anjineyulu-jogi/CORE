@@ -175,4 +175,21 @@ class DocumentViewerViewModelTest {
         viewModel.cycleTtsRate()
         assertEquals(0.75f, viewModel.ttsState.value.rate, 0.01f)
     }
+
+    @Test
+    fun `playTts and playFromNode automatically enable TTS state for sticky controls`() = runTest(testDispatcher) {
+        viewModel.loadDocument(DocumentMeta("test.doc", "test/mime")) {
+            "dummy".byteInputStream()
+        }
+
+        assertEquals(false, viewModel.ttsState.value.isEnabled)
+        viewModel.playTts(startIndex = 0)
+        assertEquals(true, viewModel.ttsState.value.isEnabled)
+
+        viewModel.toggleTts(false)
+        assertEquals(false, viewModel.ttsState.value.isEnabled)
+
+        viewModel.playFromNode(nodeIndex = 1)
+        assertEquals(true, viewModel.ttsState.value.isEnabled)
+    }
 }
