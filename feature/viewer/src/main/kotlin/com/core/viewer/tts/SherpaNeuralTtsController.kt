@@ -47,7 +47,7 @@ class SherpaNeuralTtsController(
                 // Strip non-printable ASCII / control characters that disrupt phonemizers
                 .replace(Regex("[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]"), " ")
                 .replace('\u00A0', ' ') // Non-breaking space
-                .replace('\u00AD', '-') // Soft hyphen
+                .replace("\u00AD", "")  // Soft hyphen (strip completely so words are not fragmented)
                 .replace("\u200B", "")  // Zero-width space
                 .replace("\u200C", "")  // Zero-width non-joiner
                 .replace("\u200D", "")  // Zero-width joiner
@@ -88,14 +88,34 @@ class SherpaNeuralTtsController(
                 .replace('▪', ' ')
                 .replace('▫', ' ')
                 .replace('‣', ' ')
-                // Ampersand normalization for smoother speech synthesis
+                // Ampersand and symbol normalization for natural reading
                 .replace("&", " and ")
+                .replace("%", " percent ")
+                .replace("$", " dollar ")
+                .replace("€", " euro ")
+                .replace("£", " pound ")
+                .replace("@", " at ")
+                .replace("#", " number ")
+                .replace("/", " ")
+                .replace("\\", " ")
+                // Remove bracket characters and punctuation markers that break phonemizers
+                .replace('[', ' ')
+                .replace(']', ' ')
+                .replace('{', ' ')
+                .replace('}', ' ')
+                .replace('<', ' ')
+                .replace('>', ' ')
+                .replace('^', ' ')
+                .replace('~', ' ')
+                .replace('*', ' ')
+                .replace('_', ' ')
+                .replace('|', ' ')
                 // Collapse multiple whitespace
                 .replace(Regex("[ \\t]+"), " ")
                 .trim()
         }
 
-        internal fun splitIntoSynthesisChunks(text: String, maxChunkSize: Int = 200): List<String> {
+        internal fun splitIntoSynthesisChunks(text: String, maxChunkSize: Int = 120): List<String> {
             if (text.length <= maxChunkSize) return listOf(text)
 
             val sentences = text.split(Regex("(?<=[.!?;\n])\\s+"))
@@ -344,7 +364,10 @@ class SherpaNeuralTtsController(
                     }
                 }
 
-                val ttsConfig = OfflineTtsConfig(model = modelConfig)
+                val ttsConfig = OfflineTtsConfig(
+                    model = modelConfig,
+                    maxNumSentences = 1
+                )
                 synchronized(nativeLock) {
                     offlineTts = OfflineTts(assetManager = null, config = ttsConfig)
                     isInitialized = true
@@ -829,10 +852,15 @@ class SherpaNeuralTtsController(
                             )
                         }
                         var waitCount = 0
-                        while (cached == null && isPlaying && waitCount < 100) {
+                        while (cached == null && isPlaying && (synthesisJob?.isActive == true || waitCount < 50) && waitCount < 450) {
                             kotlinx.coroutines.delay(100)
                             cached = audioCache[unit.unitIndex]
                             waitCount++
+                        }
+                        // Direct on-demand synthesis fallback if worker loop did not populate it in time
+                        if (cached == null && isPlaying) {
+                            generateUnitAudio(unit)
+                            cached = audioCache[unit.unitIndex]
                         }
                     }
 

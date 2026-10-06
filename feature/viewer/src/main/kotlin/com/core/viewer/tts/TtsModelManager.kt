@@ -76,7 +76,7 @@ class TtsModelManager(
 
         return if (spec.engineType == TtsEngineType.NEURAL_KOKORO) {
             val hasVoices = findKokoroVoicesFile(spec) != null
-            hasOnnx && hasTokens && hasVoices && (hasDataDir || hasDictDir)
+            hasOnnx && hasTokens && hasVoices && hasDataDir
         } else {
             hasOnnx && hasTokens && hasDataDir
         }
@@ -94,12 +94,9 @@ class TtsModelManager(
 
     fun findDataDir(spec: TtsModelSpec): File? {
         val dir = spec.getModelDir(context)
-        if (dir.exists()) {
-            val local = dir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) }
-            if (local != null) return local
-        }
-        val rootDir = File(context.filesDir, "tts_models")
-        return if (rootDir.exists()) rootDir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) } else null
+        return if (dir.exists()) {
+            dir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) }
+        } else null
     }
 
     fun findKokoroVoicesFile(spec: TtsModelSpec): File? {
@@ -109,12 +106,9 @@ class TtsModelManager(
 
     fun findDictDir(spec: TtsModelSpec): File? {
         val dir = spec.getModelDir(context)
-        if (dir.exists()) {
-            val local = dir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("dict", ignoreCase = true) }
-            if (local != null) return local
-        }
-        val rootDir = File(context.filesDir, "tts_models")
-        return if (rootDir.exists()) rootDir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("dict", ignoreCase = true) } else null
+        return if (dir.exists()) {
+            dir.walkTopDown().firstOrNull { it.isDirectory && it.name.equals("dict", ignoreCase = true) }
+        } else null
     }
 
     fun findLexiconPath(spec: TtsModelSpec): String {
@@ -124,8 +118,11 @@ class TtsModelManager(
             .filter { it.isFile && it.name.startsWith("lexicon", ignoreCase = true) && it.extension.equals("txt", ignoreCase = true) }
             .toList()
         if (lexiconFiles.isEmpty()) return ""
-        val sorted = lexiconFiles.sortedByDescending { it.name.contains("us-en", ignoreCase = true) || it.name.contains("en", ignoreCase = true) }
-        return sorted.joinToString(",") { it.absolutePath }
+        val usEn = lexiconFiles.find { it.name.contains("us-en", ignoreCase = true) }
+        val zh = lexiconFiles.find { it.name.contains("zh", ignoreCase = true) }
+        val gb = lexiconFiles.find { it.name.contains("gb-en", ignoreCase = true) }
+        val ordered = listOfNotNull(usEn, zh, gb).ifEmpty { lexiconFiles }
+        return ordered.distinct().joinToString(",") { it.absolutePath }
     }
 
     fun findLexiconFile(spec: TtsModelSpec): File? {

@@ -430,20 +430,20 @@ class TtsEngineSelectionTest {
         // Smart quotes “ ” -> "
         // Non-breaking space \u00A0 -> space
         // Smart apostrophe ’ -> '
-        // Soft hyphen \u00AD -> -
+        // Soft hyphen \u00AD -> stripped (words not fragmented)
         // Em dash — and en dash – -> -
         // Ellipsis … -> ...
         // Tab \t -> space
         // Zero-width space \u200B -> removed
-        assertEquals("\"Hello world!\" It's-a test-with-dashes...and spaces.", sanitized)
+        assertEquals("\"Hello world!\" It'sa test-with-dashes...and spaces.", sanitized)
     }
 
     @Test
     fun testSanitizeForSynthesisExpandsPdfLigaturesAndNormalizesWhitespace() {
-        val rawWithLigatures = "de\uFB01ned \uFB02oat tra\uFB03c wa\uFB04e • bullet item & \u000C\u0007control chars «quotes»"
+        val rawWithLigatures = "de\uFB01ned \uFB02oat tra\uFB03c wa\uFB04e • bullet item & \u000C\u0007control chars «quotes» [1] {2} 50%"
         val sanitized = SherpaNeuralTtsController.sanitizeForSynthesis(rawWithLigatures)
 
-        assertEquals("defined float traffic waffle bullet item and control chars \"quotes\"", sanitized)
+        assertEquals("defined float traffic waffle bullet item and control chars \"quotes\" 1 2 50 percent", sanitized)
     }
 
     @Test

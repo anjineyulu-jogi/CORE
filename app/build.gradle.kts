@@ -70,10 +70,11 @@ android {
                 groups = "internal-testers, accessibility-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in"
                 releaseNotes = """
-                    CORE v1.0.6-beta:
-                    - Table column & row consolidation: strictly fixed table column mixing and multi-line row fragmentation in PDF & DOCX tables, consolidating wrapped text across all cell columns.
-                    - Full typography & alignment preservation: enabled uniform column width lanes, text alignments (LEFT, CENTER, RIGHT, JUSTIFY), bold/italic styling, and custom font scaling for sighted users while retaining 100% TalkBack accessibility.
-                    - Performance & Lag Fix: eliminated TTS audio playback desynchronization and scroll lag by debouncing reading position disk writes, offloading page processing from UI thread, and synchronizing hardware audio track drain.
+                    CORE v1.0.7-beta:
+                    - Redesigned Navigation Drawer: replaced redundant tabs with dedicated accessible buttons (Settings, About Us, Report Bug) with recommended 48dp touch targets and removed duplicate close button.
+                    - Hierarchical Settings Redesign: organized preferences into dedicated subcollections (Speech & Audio, Display & Typography, Reading & Navigation, System & Maintenance) with dedicated up-navigation.
+                    - Kokoro Neural TTS Fix: resolved DOCX/PDF text processing stall with symbol expansion, soft-hyphen stripping, model directory isolation, and sequential chunk synthesis.
+                    - Player Autofocus & Touch Targets: increased TTS toggle button to recommended 48dp minimum interactive touch target and added automatic focus transfer to the Play/Pause button upon activation.
                 """.trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath

@@ -156,10 +156,15 @@ fun DocumentViewerScreen(
     // Automatically focus on Play/Pause control when TTS player controls are activated
     LaunchedEffect(ttsState.isEnabled) {
         if (ttsState.isEnabled) {
-            delay(200)
+            delay(150)
             try {
                 playPauseFocusRequester.requestFocus()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                delay(150)
+                try {
+                    playPauseFocusRequester.requestFocus()
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -467,6 +472,7 @@ fun DocumentViewerScreen(
                                         }
                                     },
                                     modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .size(48.dp)
                                         .testTag("tts_toggle")
                                 ) {
