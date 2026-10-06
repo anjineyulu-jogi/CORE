@@ -27,7 +27,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,12 +105,12 @@ fun TableNodeItem(
     val headerTexts = node.rows.firstOrNull()?.cells?.map { it.text.trim() } ?: emptyList()
 
     val columnWidths = remember(node.rows, fontScale, totalCols) {
-        val widths = FloatArray(totalCols) { (100f * fontScale) }
+        val widths = FloatArray(totalCols) { (80f * fontScale) }
         for (row in node.rows) {
             for ((cIdx, cell) in row.cells.withIndex()) {
                 if (cIdx < totalCols && cell.colSpan == 1) {
                     val longestLine = cell.text.lines().maxOfOrNull { it.length } ?: cell.text.length
-                    val estimatedDp = (longestLine * 8.5f * fontScale + 28f).coerceIn(100f * fontScale, 280f * fontScale)
+                    val estimatedDp = (longestLine * 8.5f * fontScale + 24f).coerceIn(80f * fontScale, 280f * fontScale)
                     if (estimatedDp > widths[cIdx]) {
                         widths[cIdx] = estimatedDp
                     }
@@ -285,6 +287,7 @@ fun TableNodeItem(
                                 shape = RoundedCornerShape(8.dp)
                             )
                             .semantics {
+                                isTraversalGroup = true
                                 collectionInfo = CollectionInfo(
                                     rowCount = totalRows,
                                     columnCount = totalCols
@@ -302,6 +305,10 @@ fun TableNodeItem(
                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 }
                             )
+                            .semantics {
+                                isTraversalGroup = true
+                                traversalIndex = rowIndex.toFloat()
+                            }
                     ) {
                         row.cells.forEachIndexed { colIndex, cell ->
                             val cellWidth = if (colIndex < columnWidths.size) {
@@ -404,6 +411,7 @@ private fun TableCellComposable(
             .padding(horizontal = (10f * fontScale).dp, vertical = (8f * fontScale).dp)
             .clearAndSetSemantics {
                 contentDescription = accessibilityDescriptor
+                this.traversalIndex = colIndex.toFloat()
                 collectionItemInfo = CollectionItemInfo(
                     rowIndex = rowIndex,
                     rowSpan = cell.rowSpan,

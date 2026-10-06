@@ -758,6 +758,73 @@ class SpatialLayoutSegmenterTest {
         assertEquals("20 hours", r2Cells[1].text)
         assertEquals("$3,000", r2Cells[2].text)
     }
+
+    @Test
+    fun testNineRowThreeColumnTablePreservesAllRowsAndParagraphIsNotSwallowed() {
+        val pageWidth = 600f
+        val pageHeight = 900f
+        val lines = mutableListOf<TextLine>()
+
+        // Header: [ID Code] [Department Name] [Budget Allocation]
+        lines.add(createTabularLine(
+            words = listOf(
+                Pair("ID Code", 50f),
+                Pair("Department Name", 220f),
+                Pair("Budget Allocation", 400f)
+            ),
+            y = 80f,
+            isBold = true
+        ))
+
+        // 8 Data Rows (total 9 rows in table)
+        for (i in 1..8) {
+            val yPos = 80f + (i * 24f)
+            val words = mutableListOf<Pair<String, Float>>()
+            // Even if some columns are empty, rows must NOT be collapsed
+            if (i != 3) words.add(Pair("DEP-00$i", 50f))
+            words.add(Pair("Division $i", 220f))
+            if (i != 5 && i != 7) words.add(Pair("${'$'}$i,000,000", 400f))
+
+            lines.add(createTabularLine(words = words, y = yPos))
+        }
+
+        // Subsequent body paragraph line following the table
+        val paragraphLine = createLine(
+            text = "The above budgetary table reflects fiscal allocations approved for Q1 through Q4.",
+            x = 50f,
+            y = 80f + (9 * 24f) + 20f,
+            width = 480f,
+            height = 12f,
+            fontSize = 11f
+        )
+        lines.add(paragraphLine)
+
+        val pageData = PageSpatialData(
+            pageIndex = 0,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            lines = lines
+        )
+
+        val nodes = segmenter.segmentPage(pageData, startingReadingOrder = 0)
+        assertEquals("Expected exactly 2 nodes (Table followed by Paragraph)", 2, nodes.size)
+        assertTrue("Node 0 must be Table", nodes[0] is DocumentNode.Table)
+        assertTrue("Node 1 must be Paragraph", nodes[1] is DocumentNode.Paragraph)
+
+        val table = nodes[0] as DocumentNode.Table
+        assertEquals("Table must strictly retain all 9 rows", 9, table.rows.size)
+        for (r in 0 until 9) {
+            assertEquals("Row $r must have 3 columns", 3, table.rows[r].cells.size)
+        }
+
+        assertEquals("ID Code", table.rows[0].cells[0].text)
+        assertEquals("DEP-001", table.rows[1].cells[0].text)
+        assertEquals("Division 1", table.rows[1].cells[1].text)
+        assertEquals("${'$'}1,000,000", table.rows[1].cells[2].text)
+
+        val paragraph = nodes[1] as DocumentNode.Paragraph
+        assertTrue("Paragraph text must not be empty", paragraph.text.contains("fiscal allocations"))
+    }
 }
 
 

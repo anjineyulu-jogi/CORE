@@ -132,6 +132,33 @@
         }
       ],
       "expectedResult": "Accessibility tree is 100% compliant with WCAG/TalkBack guidelines, and support dialog presents official contact details."
+    },
+    {
+      "id": "TC06_Table_TalkBack_Traversal_And_Parser_Integrity",
+      "title": "Table TalkBack Row-by-Row Reading Order & Parser Integrity Test",
+      "goal": "Verify TalkBack traverses multi-column tables strictly row-by-row across all columns, table rows with blank fields are never merged, and nav drawer has single close button.",
+      "prerequisite": null,
+      "steps": [
+        {
+          "stepNumber": 1,
+          "goal": "Swipe through a multi-column table (9 rows by 3 columns) using TalkBack.",
+          "hint": "Perform swipe-right gestures across the table in GRID view.",
+          "finalScreenAssertion": "TalkBack reads Cell (0,0), (0,1), (0,2), then moves to (1,0), (1,1), (1,2) in strict row order without jumping to the 3rd column at the end."
+        },
+        {
+          "stepNumber": 2,
+          "goal": "Inspect PDF and DOCX documents with missing fields or blank cells in tables.",
+          "hint": "Open documents with irregular tables where column 0 or column 2 contains empty cells.",
+          "finalScreenAssertion": "All 9 rows and 3 columns are retained with correct column assignments; trailing body paragraphs are never absorbed into tables."
+        },
+        {
+          "stepNumber": 3,
+          "goal": "Open the Navigation Drawer from the Home screen.",
+          "hint": "Tap the hamburger menu button in the top app bar.",
+          "finalScreenAssertion": "Drawer opens cleanly with dedicated buttons (Settings, About Us, Report Bug); exactly one clean dismiss mechanism exists without duplicate X buttons."
+        }
+      ],
+      "expectedResult": "TalkBack reads all columns sequentially row-by-row; tables in PDF and DOCX preserve all rows without mixing; nav drawer has a single clean dismiss action."
     }
   ]
 }

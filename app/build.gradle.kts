@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.0.7-beta"
+        versionCode = 9
+        versionName = "1.0.8-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -70,11 +70,12 @@ android {
                 groups = "internal-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in, vijay.palakodeti@gmail.com"
                 releaseNotes = """
-                    CORE v1.0.7-beta:
-                    - Redesigned Navigation Drawer: replaced redundant tabs with dedicated accessible buttons (Settings, About Us, Report Bug) with recommended 48dp touch targets and removed duplicate close button.
-                    - Hierarchical Settings Redesign: organized preferences into dedicated subcollections (Speech & Audio, Display & Typography, Reading & Navigation, System & Maintenance) with dedicated up-navigation.
-                    - Kokoro Neural TTS Fix: resolved DOCX/PDF text processing stall with symbol expansion, soft-hyphen stripping, model directory isolation, and sequential chunk synthesis.
-                    - Player Autofocus & Touch Targets: increased TTS toggle button to recommended 48dp minimum interactive touch target and added automatic focus transfer to the Play/Pause button upon activation.
+                    CORE v1.0.8-beta:
+                    - Fixed TalkBack Table Reading Order: added isTraversalGroup and indexed traversal semantics to table rows and cells, ensuring TalkBack reads row-by-row across all columns in order without jumping to the 3rd column after the 9th row.
+                    - Fixed PDF Table Retrieval & Column Mixing: eliminated aggressive row collapsing; preserved independent table rows with missing cells; ensured subsequent body paragraphs are never absorbed into tables.
+                    - Fixed DOCX Table Retrieval: stopped collapsing rows with blank fields into previous rows, ensuring all rows and columns are retained exactly as authored in Word documents.
+                    - Navigation Drawer Clean-up: removed duplicate X/close button from navigation drawer header, keeping clean, accessible dismiss actions.
+                    - All 7 internal testers included in distribution.
                 """.trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath

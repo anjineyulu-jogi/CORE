@@ -6,8 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -348,5 +350,49 @@ class AccessibilityRegressionTest {
         composeTestRule
             .onNodeWithText("github.com", substring = true)
             .assertDoesNotExist()
+    }
+
+    /**
+     * Requirement: TableNodeItem in GRID mode MUST expose IsTraversalGroup on the Table
+     * and Rows so TalkBack traverses cells row-by-row sequentially across all columns.
+     */
+    @Test
+    fun tableGridExposesTraversalGroupAndIndexedSemantics() {
+        val sampleTable = DocumentNode.Table(
+            rows = listOf(
+                TableRow(
+                    cells = listOf(
+                        TableCell(text = "Header 1", isHeader = true),
+                        TableCell(text = "Header 2", isHeader = true),
+                        TableCell(text = "Header 3", isHeader = true)
+                    )
+                ),
+                TableRow(
+                    cells = listOf(
+                        TableCell(text = "R1C1"),
+                        TableCell(text = "R1C2"),
+                        TableCell(text = "R1C3")
+                    )
+                )
+            ),
+            readingOrder = 1
+        )
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                TableNodeItem(node = sampleTable)
+            }
+        }
+
+        // Table container must define CollectionInfo
+        composeTestRule
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.CollectionInfo))
+            .assertExists()
+            .assertIsDisplayed()
+
+        // Table container and Rows must define IsTraversalGroup
+        composeTestRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup))
+            .assertCountEquals(3) // 1 table column container + 2 rows
     }
 }

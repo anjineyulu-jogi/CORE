@@ -431,7 +431,7 @@ class SpatialLayoutSegmenter {
 
                 val isInternalTableElement = isCloseToPrevRow &&
                     row.cells.isNotEmpty() &&
-                    (hasNextTabularRow || isWithinTableBounds) &&
+                    hasNextTabularRow &&
                     (row.cells[0].isBold || row.cells[0].width < pageWidth * 0.70f)
 
                 if (isInternalTableElement) {
@@ -466,8 +466,17 @@ class SpatialLayoutSegmenter {
 
         val allStartX = referenceRows.flatMap { r -> r.cells.map { it.x } }.sorted()
 
+        val bestRow = tableRows.maxByOrNull { it.cells.size }
+        val baseAnchors = if (bestRow != null && bestRow.cells.size >= 2) {
+            bestRow.cells.map { it.x }.sorted()
+        } else emptyList()
+
         val columnClusters = mutableListOf<MutableList<Float>>()
-        val clusterTolerance = max(14f, (400f / maxCols) * 0.30f)
+        for (a in baseAnchors) {
+            columnClusters.add(mutableListOf(a))
+        }
+
+        val clusterTolerance = max(12f, (300f / maxCols) * 0.20f)
         for (startX in allStartX) {
             var added = false
             for (cluster in columnClusters) {
@@ -549,11 +558,18 @@ class SpatialLayoutSegmenter {
             val isWideSpanSubheader = row.cells.size == 1 &&
                 (row.cells[0].isBold && (row.cells[0].width > 120f || row.y - lastRowY > max(lastRowHeight, 14f) * 1.5f))
 
+            // A row is ONLY a wrapped continuation if:
+            // Text explicitly starts with lowercase or continuation symbol (e.g. "with ...", "(onsite)", "and ...", "- ")
+            // Distinct data rows starting with uppercase/digits are NEVER merged, even if leading or trailing columns are blank!
             val isContinuation = isCloseToLast &&
                 hasMatchingColumns &&
                 !startsWithNewItemCode &&
                 !isWideSpanSubheader &&
-                (cellColMapping.size < numCols || row.cells.size < numCols)
+                run {
+                    val startsWithContinuationChar = firstCellText.isNotEmpty() &&
+                        (firstCellText.first().isLowerCase() || firstCellText.startsWith("(") || firstCellText.startsWith("-") || firstCellText.startsWith("/"))
+                    startsWithContinuationChar && (cellColMapping.size < numCols)
+                }
 
             if (isContinuation) {
                 val prevRowCells = assembledRows.last()

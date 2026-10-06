@@ -359,4 +359,66 @@ class DocxDocumentParserTest {
         assertEquals("10", r2.cells[1].text)
         assertEquals("${'$'}100", r2.cells[2].text)
     }
+
+    @Test
+    fun `nine row three column table preserves all rows and columns without mixing`() = runBlocking {
+        val rowsBuilder = StringBuilder()
+        // Header
+        rowsBuilder.append("""
+            <w:tr>
+                <w:tc><w:p><w:r><w:t>Header 1</w:t></w:r></w:p></w:tc>
+                <w:tc><w:p><w:r><w:t>Header 2</w:t></w:r></w:p></w:tc>
+                <w:tc><w:p><w:r><w:t>Header 3</w:t></w:r></w:p></w:tc>
+            </w:tr>
+        """.trimIndent())
+
+        // 8 Data Rows (total 9 rows), some with missing fields
+        for (i in 1..8) {
+            val c1 = if (i == 3) "" else "Row $i Col 1"
+            val c2 = if (i == 5) "" else "Row $i Col 2"
+            val c3 = if (i == 2 || i == 7) "" else "Row $i Col 3"
+            rowsBuilder.append("""
+                <w:tr>
+                    <w:tc><w:p><w:r><w:t>$c1</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>$c2</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>$c3</w:t></w:r></w:p></w:tc>
+                </w:tr>
+            """.trimIndent())
+        }
+
+        val sampleXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:tbl>
+                        $rowsBuilder
+                    </w:tbl>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val zipBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("word/document.xml"))
+                zos.write(sampleXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+
+        val nodes = parser.parse(ByteArrayInputStream(zipBytes))
+        assertEquals(1, nodes.size)
+        assertTrue(nodes[0] is DocumentNode.Table)
+
+        val table = nodes[0] as DocumentNode.Table
+        assertEquals("Table must have strictly 9 rows", 9, table.rows.size)
+        for (r in 0 until 9) {
+            assertEquals("Row $r must have strictly 3 columns", 3, table.rows[r].cells.size)
+        }
+        assertEquals("Header 1", table.rows[0].cells[0].text)
+        assertEquals("Row 1 Col 1", table.rows[1].cells[0].text)
+        assertEquals("", table.rows[2].cells[2].text) // Col 3 missing in Row 2
+        assertEquals("", table.rows[3].cells[0].text) // Col 1 missing in Row 3
+        assertEquals("Row 3 Col 2", table.rows[3].cells[1].text)
+        assertEquals("Row 8 Col 3", table.rows[8].cells[2].text)
+    }
 }

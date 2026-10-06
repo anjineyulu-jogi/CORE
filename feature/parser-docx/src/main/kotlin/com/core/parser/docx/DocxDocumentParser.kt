@@ -785,23 +785,25 @@ class DocxDocumentParser : DocumentParser {
                 val hasVMergeContinue = parsedRowCells.any { it.isVMergeContinue }
                 if (hasVMergeContinue) return@run true
 
+                // In Word DOCX, each <w:tr> represents an authentic table row.
+                // It must NEVER be merged into the previous row if it contains multiple data columns,
+                // or if its text represents a new entity/item (starting with uppercase/digit/symbol).
                 val prevRowCells = rows.last()
-                val nonBlankCount = parsedRowCells.count { it.cell.text.isNotBlank() }
-                val prevNonBlankCount = prevRowCells.count { it.text.isNotBlank() }
+                val nonBlankCells = gridColMappedCells.filter { it.second.cell.text.isNotBlank() }
 
-                val hasMatchingColumns = gridColMappedCells.any { (col, data) ->
-                    data.cell.text.isNotBlank() && col < prevRowCells.size && prevRowCells[col].text.isNotBlank()
+                // Only merge if exactly ONE cell has text, all other cells are empty,
+                // and that single text starts with lowercase (e.g. "and TalkBack Accessibility Testing")
+                // explicitly continuing a sentence from the corresponding column above.
+                if (nonBlankCells.size == 1) {
+                    val (colIdx, cellData) = nonBlankCells.first()
+                    val text = cellData.cell.text.trim()
+                    val isSentenceContinuation = text.isNotEmpty() && text.first().isLowerCase()
+                    if (isSentenceContinuation && colIdx < prevRowCells.size && prevRowCells[colIdx].text.isNotBlank()) {
+                        return@run true
+                    }
                 }
 
-                val firstNonBlankText = parsedRowCells.firstOrNull { it.cell.text.isNotBlank() }?.cell?.text.orEmpty()
-                val isNewNumberedRecord = Regex("^(\\d+|[A-Z])([.)]|-\\d+)\\s+.*").matches(firstNonBlankText)
-
-                val isPartialWrap = nonBlankCount in 1 until parsedRowCells.size &&
-                    hasMatchingColumns &&
-                    !isNewNumberedRecord &&
-                    (nonBlankCount < prevNonBlankCount || parsedRowCells.first().cell.text.isBlank() || parsedRowCells.last().cell.text.isBlank())
-
-                isPartialWrap
+                false
             }
 
             if (isWrappedContinuation) {
