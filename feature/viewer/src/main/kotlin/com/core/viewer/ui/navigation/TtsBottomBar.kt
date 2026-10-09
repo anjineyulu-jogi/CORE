@@ -254,7 +254,6 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_rewind")
-                        .testTag("tts_prev_unit")
                         .semantics {
                             contentDescription = "Rewind $seekStep section"
                         }
@@ -320,7 +319,6 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_fast_forward")
-                        .testTag("tts_next_unit")
                         .semantics {
                             contentDescription = "Fast forward $seekStep section"
                         }

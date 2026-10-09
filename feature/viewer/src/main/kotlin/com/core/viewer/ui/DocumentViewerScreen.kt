@@ -174,9 +174,6 @@ fun DocumentViewerScreen(
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
             userInteractedWithScroll = true
-        } else if (userInteractedWithScroll) {
-            delay(2500)
-            userInteractedWithScroll = false
         }
     }
 
@@ -524,7 +521,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = if (currentPage > 1) (currentPage - 1) else 1
-                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: 0).coerceIn(0, nodes.size - 1)
+                                    val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
                                             listState.animateScrollToItem(targetNodeIndex)
@@ -532,6 +529,8 @@ fun DocumentViewerScreen(
                                     }
                                     if (ttsState.isSpeaking) {
                                         viewModel.playFromNode(targetNodeIndex)
+                                    } else if (ttsState.isEnabled) {
+                                        viewModel.seekToNode(targetNodeIndex)
                                     }
                                 }
                             },
@@ -539,7 +538,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: (nodes.size - 1)).coerceIn(0, nodes.size - 1)
+                                    val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
                                             listState.animateScrollToItem(targetNodeIndex)
@@ -547,6 +546,8 @@ fun DocumentViewerScreen(
                                     }
                                     if (ttsState.isSpeaking) {
                                         viewModel.playFromNode(targetNodeIndex)
+                                    } else if (ttsState.isEnabled) {
+                                        viewModel.seekToNode(targetNodeIndex)
                                     }
                                 }
                             },
@@ -566,7 +567,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = if (currentPage > 1) (currentPage - 1) else 1
-                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: 0).coerceIn(0, nodes.size - 1)
+                                    val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
                                             listState.animateScrollToItem(targetNodeIndex)
@@ -578,7 +579,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: (nodes.size - 1)).coerceIn(0, nodes.size - 1)
+                                    val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
                                             listState.animateScrollToItem(targetNodeIndex)
@@ -681,7 +682,7 @@ fun DocumentViewerScreen(
             onPageSelected = { selectedPage ->
                 userInteractedWithScroll = false
                 if (nodes.isNotEmpty()) {
-                    val targetIndex = (pageStartIndices[selectedPage] ?: 0).coerceIn(0, nodes.size - 1)
+                    val targetIndex = getPageStartNodeIndex(selectedPage, totalPages, nodes, pageStartIndices)
                     coroutineScope.launch {
                         try {
                             listState.animateScrollToItem(targetIndex)
@@ -689,6 +690,8 @@ fun DocumentViewerScreen(
                     }
                     if (ttsState.isSpeaking) {
                         viewModel.playFromNode(targetIndex)
+                    } else if (ttsState.isEnabled) {
+                        viewModel.seekToNode(targetIndex)
                     }
                 }
             },
@@ -924,5 +927,51 @@ private fun EmptyDocumentView(
             Text("Select Another Document")
         }
     }
+}
+
+/**
+ * Resolves the starting node index for a given page gracefully, avoiding crashes
+ * or jumping to the end of the document if a page break node is missing.
+ */
+private fun getPageStartNodeIndex(
+    page: Int,
+    totalPages: Int,
+    nodes: List<DocumentNode>,
+    pageStartIndices: Map<Int, Int>
+): Int {
+    if (nodes.isEmpty()) return 0
+    val safePage = page.coerceIn(1, totalPages.coerceAtLeast(1))
+    // 1. Direct hit in precomputed map
+    pageStartIndices[safePage]?.let { return it.coerceIn(0, nodes.size - 1) }
+
+    // 2. Search for the PageBreak node with matching or closest preceding pageNumber
+    var bestMatchIndex: Int? = null
+    var bestPageDiff = Int.MAX_VALUE
+    for (i in nodes.indices) {
+        val node = nodes[i]
+        if (node is DocumentNode.PageBreak) {
+            if (node.pageNumber == safePage) {
+                return i
+            }
+            if (node.pageNumber < safePage) {
+                val diff = safePage - node.pageNumber
+                if (diff < bestPageDiff) {
+                    bestPageDiff = diff
+                    bestMatchIndex = i
+                }
+            }
+        }
+    }
+    if (bestMatchIndex != null) {
+        return bestMatchIndex.coerceIn(0, nodes.size - 1)
+    }
+
+    // 3. Fallback: linear fractional interpolation across nodes based on page fraction
+    if (totalPages > 1) {
+        val fraction = (safePage - 1).toFloat() / (totalPages - 1).toFloat()
+        return ((nodes.size - 1) * fraction).toInt().coerceIn(0, nodes.size - 1)
+    }
+
+    return 0
 }
 

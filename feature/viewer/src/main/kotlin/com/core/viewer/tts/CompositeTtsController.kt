@@ -197,6 +197,10 @@ class CompositeTtsController(
         activeController.fastForward(step)
     }
 
+    override fun seekToNode(nodeIndex: Int) {
+        activeController.seekToNode(nodeIndex)
+    }
+
     override fun setRate(rate: Float) {
         systemController.setRate(rate)
         neuralController.setRate(rate)

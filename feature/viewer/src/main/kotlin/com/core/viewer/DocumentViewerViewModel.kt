@@ -125,6 +125,14 @@ class DocumentViewerViewModel(
         _ttsController?.play(nodes, startIndex = safeIndex)
     }
 
+    fun seekToNode(nodeIndex: Int) {
+        val nodes = (_uiState.value as? DocumentUiState.Success)?.nodes ?: return
+        if (nodes.isEmpty()) return
+        val safeIndex = nodeIndex.coerceIn(0, nodes.size - 1)
+        _ttsController?.prepare(nodes)
+        _ttsController?.seekToNode(safeIndex)
+    }
+
     fun updateTtsRate(rate: Float) {
         _ttsController?.setRate(rate)
             ?: run { _fallbackTtsState.value = _fallbackTtsState.value.copy(rate = rate) }

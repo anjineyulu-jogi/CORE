@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material3.ButtonDefaults
@@ -344,14 +345,13 @@ fun TableNodeItem(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val availableWidth = maxWidth
-                    val totalEstimatedWidth = columnWidths.sumOf { it.value.toDouble() }.toFloat().dp
-                    val needsHorizontalScroll = totalEstimatedWidth > availableWidth
+                    // Responsive article-style tables: up to 5 columns fit proportionally across available screen width without horizontal scroll
+                    val needsHorizontalScroll = totalCols > 5
                     val finalColumnWidths = remember(columnWidths, availableWidth, totalCols, needsHorizontalScroll) {
-                        if (!needsHorizontalScroll && totalCols > 0) {
-                            val extraPerCol = (availableWidth - totalEstimatedWidth) / totalCols
-                            columnWidths.map { it + extraPerCol }
-                        } else {
+                        if (needsHorizontalScroll) {
                             columnWidths
+                        } else {
+                            emptyList()
                         }
                     }
 
@@ -365,7 +365,7 @@ fun TableNodeItem(
                     ) {
                         Column(
                             modifier = Modifier
-                                .then(if (!needsHorizontalScroll) Modifier.fillMaxWidth() else Modifier)
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(
                                     width = 1.dp,
@@ -384,7 +384,7 @@ fun TableNodeItem(
                                 val gridCells = layoutRowCells(row, totalCols)
                                 Row(
                                     modifier = Modifier
-                                        .then(if (!needsHorizontalScroll) Modifier.fillMaxWidth() else Modifier)
+                                        .fillMaxWidth()
                                         .height(IntrinsicSize.Min)
                                         .background(
                                             if (rowIndex % 2 == 0) {
@@ -400,14 +400,21 @@ fun TableNodeItem(
                                 ) {
                                     for (gridCell in gridCells) {
                                         val span = gridCell.columnSpan
-                                        val cellWidth = if (gridCell.columnIndex < finalColumnWidths.size) {
-                                            if (span <= 1) {
-                                                finalColumnWidths[gridCell.columnIndex]
-                                            } else {
-                                                val endCol = minOf(finalColumnWidths.size, gridCell.columnIndex + span)
-                                                (gridCell.columnIndex until endCol).sumOf { finalColumnWidths[it].value.toDouble() }.toFloat().dp
-                                            }
-                                        } else (120f * fontScale).dp
+                                        val cellModifier = if (!needsHorizontalScroll) {
+                                            Modifier.weight(span.toFloat())
+                                        } else {
+                                            Modifier
+                                        }
+                                        val cellWidth = if (needsHorizontalScroll) {
+                                            if (gridCell.columnIndex < finalColumnWidths.size) {
+                                                if (span <= 1) {
+                                                    finalColumnWidths[gridCell.columnIndex]
+                                                } else {
+                                                    val endCol = minOf(finalColumnWidths.size, gridCell.columnIndex + span)
+                                                    (gridCell.columnIndex until endCol).sumOf { finalColumnWidths[it].value.toDouble() }.toFloat().dp
+                                                }
+                                            } else (120f * fontScale).dp
+                                        } else null
 
                                         TableCellComposable(
                                             cell = gridCell.cell,
@@ -421,7 +428,8 @@ fun TableNodeItem(
                                                 selectedRow = r
                                                 selectedCol = if (gridCell.cellIndex >= 0) gridCell.cellIndex else 0
                                                 showInteractiveViewer = true
-                                            }
+                                            },
+                                            modifier = cellModifier
                                         )
                                     }
                                 }
@@ -450,7 +458,7 @@ private fun TableCellComposable(
     cell: TableCell,
     rowIndex: Int,
     colIndex: Int,
-    cellWidth: androidx.compose.ui.unit.Dp,
+    cellWidth: androidx.compose.ui.unit.Dp? = null,
     headerDescription: String?,
     fontScale: Float,
     searchQuery: String,
@@ -460,10 +468,13 @@ private fun TableCellComposable(
     val isHeader = cell.isHeader || rowIndex == 0
     val cellText = cell.text.trim()
     val accessibilityDescriptor = buildString {
+        append("Row ${rowIndex + 1}, Column ${colIndex + 1}")
         if (isHeader) {
-            append("Header ")
+            append(", Header: ")
         } else if (!headerDescription.isNullOrBlank() && !headerDescription.equals(cellText, ignoreCase = true)) {
-            append("$headerDescription: ")
+            append(", $headerDescription: ")
+        } else {
+            append(": ")
         }
         if (cellText.isNotEmpty()) {
             append(cellText)
@@ -503,9 +514,16 @@ private fun TableCellComposable(
     Box(
         contentAlignment = boxAlignment,
         modifier = modifier
-            .width(cellWidth)
+            .then(if (cellWidth != null) Modifier.width(cellWidth) else Modifier)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             .bringIntoViewRequester(bringIntoViewRequester)
+            .onFocusChanged { focusState ->
+                if (focusState.isFocused) {
+                    coroutineScope.launch {
+                        bringIntoViewRequester.bringIntoView()
+                    }
+                }
+            }
             .clickable {
                 coroutineScope.launch {
                     bringIntoViewRequester.bringIntoView()
@@ -515,7 +533,7 @@ private fun TableCellComposable(
             .padding(horizontal = (10f * fontScale).dp, vertical = (8f * fontScale).dp)
             .semantics(mergeDescendants = true) {
                 this.contentDescription = accessibilityDescriptor
-                this.traversalIndex = colIndex.toFloat()
+                this.traversalIndex = (rowIndex * 1000 + colIndex).toFloat()
                 this.role = Role.Button
                 this.collectionItemInfo = CollectionItemInfo(
                     rowIndex = rowIndex,

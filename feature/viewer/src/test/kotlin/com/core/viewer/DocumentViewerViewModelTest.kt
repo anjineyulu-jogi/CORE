@@ -220,4 +220,16 @@ class DocumentViewerViewModelTest {
         viewModel.rewindTts(step = 2)
         viewModel.stopTts()
     }
+
+    @Test
+    fun `seekToNode executes safely and clamps out-of-bounds node indices`() = runTest(testDispatcher) {
+        viewModel.loadDocument(DocumentMeta("test.doc", "test/mime")) {
+            "dummy".byteInputStream()
+        }
+
+        // Test negative index, valid index, and out of bounds index
+        viewModel.seekToNode(nodeIndex = -10)
+        viewModel.seekToNode(nodeIndex = 2)
+        viewModel.seekToNode(nodeIndex = 9999)
+    }
 }

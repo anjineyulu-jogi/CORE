@@ -1,24 +1,22 @@
-CORE v1.0.10-beta Release Notes & Update Logs:
+CORE v1.0.11-beta Release Notes & Update Logs:
 
-1. Table Accessibility & Linear Navigation Fix:
-   - Fixed Column Skipping: Corrected calculation of total columns in tables with merged cells (colSpan > 1) and fixed column rendering indexing so finger swiping and linear TalkBack navigation seamlessly traverse every single column in both PDF and DOCX tables.
-   - Screen-Fit Responsive Layout: Made horizontal scrolling conditional on table width exceeding viewport width, allowing columns to flex and fit the screen naturally without nested scroll container conflicts.
-   - Preserved Traversal Indices: Each cell in a row maintains exact 0-based column traversalIndex and CollectionItemInfo attributes so TalkBack reading order never skips or jumps cells.
+1. Table Accessibility & Column Exploration:
+   - Screen-Fit Responsive Layout: Tables with up to 5 columns fit 100% of the viewport width with proportional column weights, completely removing nested horizontal scroll traps and offscreen column clipping.
+   - Smooth Linear Exploration: Sequential traversal indexing (rowIndex * 1000 + colIndex) ensures TalkBack linear navigation reads cells left-to-right, row-by-row without skipping columns in PDF and DOCX tables.
+   - Comprehensive Semantics: Every cell announces "Row X, Column Y, Header: ... Content" with spans, and brings itself into view automatically on focus change for wide (>5 col) tables.
 
-2. Web-Like Smooth Scrolling & Swiping:
-   - Replaced abrupt scroll behavior and nested scroll traps with smooth continuous navigation following Google TalkBack accessibility best practices.
-   - Safely clamped and synchronized visible index tracking and auto-scroll transitions so reading canvas never jumps or skips entire pages.
+2. Web-Like Smooth Article Scrolling:
+   - Eliminated violent page jumps: Removed the 2.5-second auto-scroll timer that interrupted user finger scrolling and pulled the viewport back across pages to the TTS position.
+   - Aligned with Google TalkBack and web article standards: Manual scrolling retains full user control until explicit playback navigation actions are taken.
 
 3. TTS Fast-Forward and Rewind Seek Fix:
-   - Pre-populated and prepared readable speech units across AndroidTtsController, SherpaNeuralTtsController, and CompositeTtsController so seeking works reliably before and during playback.
-   - Added seek-in-progress guards to prevent asynchronous TTS stop callbacks from resetting playback state.
-   - Flushed stale audio buffers cleanly on seek in Sherpa neural engine.
+   - Utterance Cancellation Race Condition Resolved: Generated unique timestamped utterance IDs so stale onStop/onError callbacks from interrupted utterances are ignored and do not cancel newly started playback.
+   - Added seekToNode() across TtsController, AndroidTtsController, SherpaNeuralTtsController, CompositeTtsController, and DocumentViewerViewModel.
 
-4. TTS Page Controls Crash Fix:
-   - Eliminated race conditions where playback jobs accessed speech units concurrently while navigating previous/next pages.
-   - Synchronized native AudioTrack writing to prevent SIGSEGV and IllegalStateException crashes.
-   - Clamped target node indices across all Previous Page, Next Page, and Go-to-Page controls so navigating at page boundaries never throws exceptions.
+4. TTS Prev & Next Page Controls Crash Fix:
+   - Fixed missing page index jump: Replaced defaulting to `nodes.size - 1` with intelligent `getPageStartNodeIndex` fallback that resolves closest preceding page breaks or fractional node positions.
+   - Synchronized TTS state on page flips: Prev/Next page buttons cleanly seek or play from the target page without buffer corruption.
+   - Non-blocking AudioTrack Writes: Updated neural TTS audio streaming to use WRITE_NON_BLOCKING and cooperative coroutine yields, preventing native AudioTrack SIGSEGV / IllegalStateException deadlocks.
 
 5. Testing & Verification:
    - 100% test pass rate across unit tests and accessibility regression suites.
-   - All internal testers configured for Firebase App Distribution.

@@ -437,6 +437,7 @@ class SherpaNeuralTtsController(
     }
 
     override fun play(nodes: List<DocumentNode>, startIndex: Int) {
+        currentNodes = nodes
         if (!_state.value.isAvailable || !isInitialized) {
             if (modelManager.isModelDownloaded(currentModelSpec)) {
                 pendingPlayStartIndex = startIndex
@@ -578,6 +579,26 @@ class SherpaNeuralTtsController(
             startPipelinedPlayback(newIndex)
         } else {
             val targetUnit = speechUnits.getOrNull(newIndex)
+            if (targetUnit != null) {
+                _state.value = _state.value.copy(currentReadingIndex = targetUnit.nodeIndex)
+            }
+        }
+    }
+
+    override fun seekToNode(nodeIndex: Int) {
+        if (speechUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
+        if (speechUnits.isEmpty()) return
+        val targetIndex = speechUnits.indexOfFirst { it.nodeIndex >= nodeIndex }.let {
+            if (it != -1) it else (speechUnits.size - 1).coerceAtLeast(0)
+        }
+        activeUnitIndex = targetIndex
+        if (isPlaying || _state.value.isSpeaking) {
+            stopAudioTrack()
+            startPipelinedPlayback(targetIndex)
+        } else {
+            val targetUnit = speechUnits.getOrNull(targetIndex)
             if (targetUnit != null) {
                 _state.value = _state.value.copy(currentReadingIndex = targetUnit.nodeIndex)
             }
@@ -1044,7 +1065,7 @@ class SherpaNeuralTtsController(
             val written = try {
                 synchronized(audioTrackLock) {
                     if (activeAudioTrack === track && track.state == AudioTrack.STATE_INITIALIZED && (isPlaying || isPreview)) {
-                        track.write(samples, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+                        track.write(samples, offset, toWrite, AudioTrack.WRITE_NON_BLOCKING)
                     } else -1
                 }
             } catch (e: Exception) {
@@ -1053,16 +1074,19 @@ class SherpaNeuralTtsController(
             }
             if (written > 0) {
                 offset += written
+            } else if (written == 0 && (isPlaying || isPreview)) {
+                kotlinx.coroutines.delay(10)
             } else {
                 break
             }
         }
 
-        // WRITE_BLOCKING streams continuously into the AudioTrack ring buffer.
         // Wait for buffer to drain to prevent activeUnitIndex and visual highlighting from racing ahead of audio output.
-        val remainingSamples = minOf(samples.size, 32768 / 4)
-        val tailDrainMs = ((remainingSamples.toDouble() / sampleRate) * 1000).toLong().coerceIn(40L, 350L)
-        kotlinx.coroutines.delay(tailDrainMs)
+        if (isPlaying || isPreview) {
+            val remainingSamples = minOf(samples.size, 32768 / 4)
+            val tailDrainMs = ((remainingSamples.toDouble() / sampleRate) * 1000).toLong().coerceIn(40L, 350L)
+            kotlinx.coroutines.delay(tailDrainMs)
+        }
 
         if (isPreview) {
             stopAudioTrack()

@@ -60,6 +60,7 @@ interface TtsController {
     fun previousUnit()
     fun rewind(step: Int = 1)
     fun fastForward(step: Int = 1)
+    fun seekToNode(nodeIndex: Int) {}
     fun setRate(rate: Float)
     fun setPitch(pitch: Float)
     fun setVoice(voiceName: String)
@@ -91,6 +92,7 @@ class AndroidTtsController(
     private var isPreviewingSample: Boolean = false
     private var isDocumentPlaying: Boolean = false
     private var isSeeking: Boolean = false
+    private var currentUtteranceId: String? = null
 
     init {
         try {
@@ -130,6 +132,7 @@ class AndroidTtsController(
 
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
+                    if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     isSeeking = false
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
@@ -148,6 +151,7 @@ class AndroidTtsController(
                 }
 
                 override fun onDone(utteranceId: String?) {
+                    if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
@@ -161,6 +165,7 @@ class AndroidTtsController(
                 }
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
@@ -173,6 +178,7 @@ class AndroidTtsController(
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+                    if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
@@ -184,6 +190,7 @@ class AndroidTtsController(
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
+                    if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     Log.w(TAG, "TTS utterance error: $errorCode for $utteranceId")
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
@@ -352,6 +359,7 @@ class AndroidTtsController(
         isDocumentPlaying = false
         isPreviewingSample = false
         isSeeking = false
+        currentUtteranceId = null
         try {
             textToSpeech?.stop()
         } catch (_: Exception) {}
@@ -382,15 +390,12 @@ class AndroidTtsController(
         if (readableUnits.isEmpty()) return
         val newIndex = (activeUnitIndex - step.coerceAtLeast(1)).coerceAtLeast(0)
         activeUnitIndex = newIndex
+        val nodeIdx = readableUnits.getOrNull(activeUnitIndex)?.first ?: 0
         if (_state.value.isSpeaking) {
             isSeeking = true
             isDocumentPlaying = true
-            try {
-                textToSpeech?.stop()
-            } catch (_: Exception) {}
             speakCurrentUnit()
         } else {
-            val nodeIdx = readableUnits.getOrNull(activeUnitIndex)?.first ?: 0
             _state.value = _state.value.copy(currentReadingIndex = nodeIdx)
         }
     }
@@ -402,16 +407,31 @@ class AndroidTtsController(
         if (readableUnits.isEmpty()) return
         val newIndex = (activeUnitIndex + step.coerceAtLeast(1)).coerceAtMost(readableUnits.size - 1)
         activeUnitIndex = newIndex
+        val nodeIdx = readableUnits.getOrNull(activeUnitIndex)?.first ?: 0
         if (_state.value.isSpeaking) {
             isSeeking = true
             isDocumentPlaying = true
-            try {
-                textToSpeech?.stop()
-            } catch (_: Exception) {}
             speakCurrentUnit()
         } else {
-            val nodeIdx = readableUnits.getOrNull(activeUnitIndex)?.first ?: 0
             _state.value = _state.value.copy(currentReadingIndex = nodeIdx)
+        }
+    }
+
+    override fun seekToNode(nodeIndex: Int) {
+        if (readableUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
+        if (readableUnits.isEmpty()) return
+        val targetIndex = readableUnits.indexOfFirst { it.first >= nodeIndex }.let {
+            if (it != -1) it else (readableUnits.size - 1).coerceAtLeast(0)
+        }
+        activeUnitIndex = targetIndex
+        if (_state.value.isSpeaking) {
+            isSeeking = true
+            isDocumentPlaying = true
+            speakCurrentUnit()
+        } else {
+            _state.value = _state.value.copy(currentReadingIndex = nodeIndex)
         }
     }
 
@@ -477,7 +497,8 @@ class AndroidTtsController(
         }
 
         val (nodeIdx, text) = readableUnits[activeUnitIndex]
-        val utteranceId = "$UTTERANCE_PREFIX${activeUnitIndex}_$nodeIdx"
+        val utteranceId = "$UTTERANCE_PREFIX${activeUnitIndex}_${System.currentTimeMillis()}_$nodeIdx"
+        currentUtteranceId = utteranceId
 
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
