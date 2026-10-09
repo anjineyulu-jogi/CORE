@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.model.DocumentNode
 import com.core.model.TableCell
+import com.core.model.TableRow
 import com.core.model.TextAlignment
 import com.core.viewer.ui.util.buildHighlightedText
 
@@ -77,6 +78,36 @@ enum class TableDisplayMode {
     COLUMN_WISE
 }
 
+private data class TableGridCell(
+    val cell: TableCell,
+    val cellIndex: Int,
+    val columnIndex: Int,
+    val columnSpan: Int
+)
+
+private fun layoutRowCells(row: TableRow, totalCols: Int): List<TableGridCell> {
+    val result = mutableListOf<TableGridCell>()
+    var currentCol = 0
+    for ((cellIdx, cell) in row.cells.withIndex()) {
+        if (currentCol >= totalCols) break
+        val span = cell.colSpan.coerceAtLeast(1).coerceAtMost(maxOf(1, totalCols - currentCol))
+        result.add(TableGridCell(cell = cell, cellIndex = cellIdx, columnIndex = currentCol, columnSpan = span))
+        currentCol += span
+    }
+    while (currentCol < totalCols) {
+        result.add(
+            TableGridCell(
+                cell = TableCell(text = "", colSpan = 1, rowSpan = 1),
+                cellIndex = -1,
+                columnIndex = currentCol,
+                columnSpan = 1
+            )
+        )
+        currentCol += 1
+    }
+    return result
+}
+
 /**
  * Reconstructs a document table using native Compose Column and Row wrappers.
  * Enforces TalkBack spatial navigation using [collectionInfo] and [collectionItemInfo],
@@ -95,7 +126,9 @@ fun TableNodeItem(
     if (node.rows.isEmpty()) return
 
     val totalRows = node.rows.size
-    val totalCols = node.rows.maxOfOrNull { it.cells.size } ?: 0
+    val totalCols = node.rows.maxOfOrNull { row ->
+        row.cells.sumOf { it.colSpan.coerceAtLeast(1) }
+    } ?: 0
     val scrollState = rememberScrollState()
     val haptic = LocalHapticFeedback.current
 
@@ -110,17 +143,34 @@ fun TableNodeItem(
     var selectedRow by remember { mutableStateOf(0) }
     var selectedCol by remember { mutableStateOf(0) }
 
-    val headerTexts = node.rows.firstOrNull()?.cells?.map { it.text.trim() } ?: emptyList()
+    val headerCells = remember(node.rows, totalCols) {
+        node.rows.firstOrNull()?.let { layoutRowCells(it, totalCols) } ?: emptyList()
+    }
+    val headerTexts = remember(headerCells, totalCols) {
+        val headers = MutableList(totalCols) { "" }
+        for (gridCell in headerCells) {
+            val txt = gridCell.cell.text.trim()
+            for (i in 0 until gridCell.columnSpan) {
+                val idx = gridCell.columnIndex + i
+                if (idx in 0 until totalCols) {
+                    headers[idx] = txt
+                }
+            }
+        }
+        headers
+    }
 
     val columnWidths = remember(node.rows, fontScale, totalCols) {
         val widths = FloatArray(totalCols) { (80f * fontScale) }
         for (row in node.rows) {
-            for ((cIdx, cell) in row.cells.withIndex()) {
-                if (cIdx < totalCols && cell.colSpan == 1) {
+            val gridCells = layoutRowCells(row, totalCols)
+            for (gridCell in gridCells) {
+                if (gridCell.columnSpan == 1 && gridCell.columnIndex < totalCols) {
+                    val cell = gridCell.cell
                     val longestLine = cell.text.lines().maxOfOrNull { it.length } ?: cell.text.length
                     val estimatedDp = (longestLine * 8.5f * fontScale + 24f).coerceIn(80f * fontScale, 280f * fontScale)
-                    if (estimatedDp > widths[cIdx]) {
-                        widths[cIdx] = estimatedDp
+                    if (estimatedDp > widths[gridCell.columnIndex]) {
+                        widths[gridCell.columnIndex] = estimatedDp
                     }
                 }
             }
@@ -195,10 +245,10 @@ fun TableNodeItem(
                 ) {
                     node.rows.forEachIndexed { rIdx, row ->
                         val rowLabel = if (rIdx == 0 && row.cells.any { it.isHeader }) "Header Row" else "Row ${rIdx + 1}"
-                        val rowSummary = (0 until totalCols).map { cIdx ->
-                            val cell = row.cells.getOrNull(cIdx)
-                            val text = cell?.text?.trim() ?: ""
-                            val hdr = headerTexts.getOrNull(cIdx)?.takeIf { rIdx > 0 && it.isNotBlank() }
+                        val gridCells = layoutRowCells(row, totalCols)
+                        val rowSummary = gridCells.map { gridCell ->
+                            val text = gridCell.cell.text.trim()
+                            val hdr = headerTexts.getOrNull(gridCell.columnIndex)?.takeIf { rIdx > 0 && it.isNotBlank() }
                             if (hdr != null) "$hdr: ${if (text.isNotBlank()) text else "Empty"}"
                             else if (text.isNotBlank()) text else "Empty"
                         }.joinToString(" • ")
@@ -247,7 +297,9 @@ fun TableNodeItem(
                     (0 until totalCols).forEach { cIdx ->
                         val colHdr = headerTexts.getOrNull(cIdx)?.takeIf { it.isNotBlank() } ?: "Column ${cIdx + 1}"
                         val values = node.rows.drop(1).map { r ->
-                            r.cells.getOrNull(cIdx)?.text?.trim()?.takeIf { it.isNotBlank() } ?: "Empty"
+                            val gridCells = layoutRowCells(r, totalCols)
+                            val cellAtCol = gridCells.firstOrNull { cIdx in it.columnIndex until (it.columnIndex + it.columnSpan) }?.cell
+                            cellAtCol?.text?.trim()?.takeIf { it.isNotBlank() } ?: "Empty"
                         }
                         val colSummary = if (values.isEmpty()) "Empty" else values.joinToString(" • ")
 
@@ -260,7 +312,9 @@ fun TableNodeItem(
                                 .fillMaxWidth()
                                 .clickable {
                                     selectedRow = 0
-                                    selectedCol = cIdx
+                                    val firstRowGridCells = node.rows.firstOrNull()?.let { layoutRowCells(it, totalCols) } ?: emptyList()
+                                    val headerCellAtCol = firstRowGridCells.firstOrNull { cIdx in it.columnIndex until (it.columnIndex + it.columnSpan) }
+                                    selectedCol = if (headerCellAtCol != null && headerCellAtCol.cellIndex >= 0) headerCellAtCol.cellIndex else 0
                                     showInteractiveViewer = true
                                 }
                                 .semantics(mergeDescendants = true) {
@@ -291,8 +345,9 @@ fun TableNodeItem(
                 ) {
                     val availableWidth = maxWidth
                     val totalEstimatedWidth = columnWidths.sumOf { it.value.toDouble() }.toFloat().dp
-                    val finalColumnWidths = remember(columnWidths, availableWidth, totalCols) {
-                        if (totalEstimatedWidth < availableWidth && totalCols > 0) {
+                    val needsHorizontalScroll = totalEstimatedWidth > availableWidth
+                    val finalColumnWidths = remember(columnWidths, availableWidth, totalCols, needsHorizontalScroll) {
+                        if (!needsHorizontalScroll && totalCols > 0) {
                             val extraPerCol = (availableWidth - totalEstimatedWidth) / totalCols
                             columnWidths.map { it + extraPerCol }
                         } else {
@@ -303,10 +358,14 @@ fun TableNodeItem(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(scrollState)
+                            .then(
+                                if (needsHorizontalScroll) Modifier.horizontalScroll(scrollState)
+                                else Modifier
+                            )
                     ) {
                         Column(
                             modifier = Modifier
+                                .then(if (!needsHorizontalScroll) Modifier.fillMaxWidth() else Modifier)
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(
                                     width = 1.dp,
@@ -322,8 +381,10 @@ fun TableNodeItem(
                                 }
                         ) {
                             node.rows.forEachIndexed { rowIndex, row ->
+                                val gridCells = layoutRowCells(row, totalCols)
                                 Row(
                                     modifier = Modifier
+                                        .then(if (!needsHorizontalScroll) Modifier.fillMaxWidth() else Modifier)
                                         .height(IntrinsicSize.Min)
                                         .background(
                                             if (rowIndex % 2 == 0) {
@@ -337,34 +398,31 @@ fun TableNodeItem(
                                             traversalIndex = rowIndex.toFloat()
                                         }
                                 ) {
-                                    var currentRenderedCol = 0
-                                    while (currentRenderedCol < totalCols) {
-                                        val cell = row.cells.getOrNull(currentRenderedCol) ?: TableCell(text = "", colSpan = 1, rowSpan = 1)
-                                        val span = cell.colSpan.coerceAtLeast(1)
-                                        val cellWidth = if (currentRenderedCol < finalColumnWidths.size) {
+                                    for (gridCell in gridCells) {
+                                        val span = gridCell.columnSpan
+                                        val cellWidth = if (gridCell.columnIndex < finalColumnWidths.size) {
                                             if (span <= 1) {
-                                                finalColumnWidths[currentRenderedCol]
+                                                finalColumnWidths[gridCell.columnIndex]
                                             } else {
-                                                val endCol = minOf(finalColumnWidths.size, currentRenderedCol + span)
-                                                (currentRenderedCol until endCol).sumOf { finalColumnWidths[it].value.toDouble() }.toFloat().dp
+                                                val endCol = minOf(finalColumnWidths.size, gridCell.columnIndex + span)
+                                                (gridCell.columnIndex until endCol).sumOf { finalColumnWidths[it].value.toDouble() }.toFloat().dp
                                             }
                                         } else (120f * fontScale).dp
 
                                         TableCellComposable(
-                                            cell = cell,
+                                            cell = gridCell.cell,
                                             rowIndex = rowIndex,
-                                            colIndex = currentRenderedCol,
+                                            colIndex = gridCell.columnIndex,
                                             cellWidth = cellWidth,
-                                            headerDescription = headerTexts.getOrNull(currentRenderedCol),
+                                            headerDescription = headerTexts.getOrNull(gridCell.columnIndex),
                                             fontScale = fontScale,
                                             searchQuery = searchQuery,
-                                            onCellClick = { r, c ->
+                                            onCellClick = { r, _ ->
                                                 selectedRow = r
-                                                selectedCol = c
+                                                selectedCol = if (gridCell.cellIndex >= 0) gridCell.cellIndex else 0
                                                 showInteractiveViewer = true
                                             }
                                         )
-                                        currentRenderedCol += span
                                     }
                                 }
                             }

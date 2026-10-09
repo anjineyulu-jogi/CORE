@@ -87,10 +87,18 @@ class DocumentViewerViewModel(
     }
 
     fun rewindTts(step: Int = 1) {
+        val nodes = (_uiState.value as? DocumentUiState.Success)?.nodes
+        if (nodes != null) {
+            _ttsController?.prepare(nodes)
+        }
         _ttsController?.rewind(step)
     }
 
     fun fastForwardTts(step: Int = 1) {
+        val nodes = (_uiState.value as? DocumentUiState.Success)?.nodes
+        if (nodes != null) {
+            _ttsController?.prepare(nodes)
+        }
         _ttsController?.fastForward(step)
     }
 
@@ -109,10 +117,12 @@ class DocumentViewerViewModel(
 
     fun playFromNode(nodeIndex: Int) {
         val nodes = (_uiState.value as? DocumentUiState.Success)?.nodes ?: return
+        if (nodes.isEmpty()) return
+        val safeIndex = nodeIndex.coerceIn(0, nodes.size - 1)
         if (!_fallbackTtsState.value.isEnabled && _ttsController?.state?.value?.isEnabled != true) {
             toggleTts(true)
         }
-        _ttsController?.play(nodes, startIndex = nodeIndex)
+        _ttsController?.play(nodes, startIndex = safeIndex)
     }
 
     fun updateTtsRate(rate: Float) {

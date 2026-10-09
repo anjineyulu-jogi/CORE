@@ -127,6 +127,11 @@ class CompositeTtsController(
         }
     }
 
+    override fun prepare(nodes: List<DocumentNode>) {
+        systemController.prepare(nodes)
+        neuralController.prepare(nodes)
+    }
+
     override fun setEnabled(enabled: Boolean) {
         activeController.setEnabled(enabled)
     }

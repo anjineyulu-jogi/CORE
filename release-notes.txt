@@ -1,17 +1,24 @@
-CORE v1.0.9-beta Release Notes & Update Logs:
+CORE v1.0.10-beta Release Notes & Update Logs:
 
-1. Table Accessibility & Column Traversal Fix:
-   - Fixed Column Skipping: Eliminated issues where finger swiping (TalkBack linear navigation and touch exploration) skipped columns across table rows.
-   - Complete Column Rendering: Guaranteed every row renders all 0 until totalCols columns; empty/blank cells are explicitly rendered with accessible "Blank" descriptors so TalkBack never ignores or skips them.
-   - Screen-Fit Column Scaling: Responsive layout via BoxWithConstraints dynamically expands columns to fill available screen width so all table columns remain comfortably in-view on mobile displays.
-   - Enhanced Traversal Semantics: Enforced strict row-by-row and column-by-column traversal indices with BringIntoView support and accessibility actions across all table cells.
+1. Table Accessibility & Linear Navigation Fix:
+   - Fixed Column Skipping: Corrected calculation of total columns in tables with merged cells (colSpan > 1) and fixed column rendering indexing so finger swiping and linear TalkBack navigation seamlessly traverse every single column in both PDF and DOCX tables.
+   - Screen-Fit Responsive Layout: Made horizontal scrolling conditional on table width exceeding viewport width, allowing columns to flex and fit the screen naturally without nested scroll container conflicts.
+   - Preserved Traversal Indices: Each cell in a row maintains exact 0-based column traversalIndex and CollectionItemInfo attributes so TalkBack reading order never skips or jumps cells.
 
-2. Sticky TTS Player Controls:
-   - Persistent Bottom Bar Docking: Anchored TTS controls into Scaffold bottomBar so player controls remain firmly sticky at the bottom of the screen at all times until speech is explicitly turned off.
-   - No Content Occlusion: Scaffold automatically offsets document reading canvas so the last lines of text are never hidden underneath player controls.
-   - Ergonomic 2-Row Layout: Re-architected player controls into an intuitive 2-row layout with >=48dp touch targets on all buttons, fitting all phone screens cleanly without horizontal scroll clipping.
-   - Dedicated Dismiss Action: Added an explicit "Turn speech off" action right on the player bar alongside top-bar speaker controls.
+2. Web-Like Smooth Scrolling & Swiping:
+   - Replaced abrupt scroll behavior and nested scroll traps with smooth continuous navigation following Google TalkBack accessibility best practices.
+   - Safely clamped and synchronized visible index tracking and auto-scroll transitions so reading canvas never jumps or skips entire pages.
 
-3. Testing & Internal Distribution:
-   - Tested 100% pass across all unit and accessibility test suites.
-   - All 7 internal testers included in distribution group.
+3. TTS Fast-Forward and Rewind Seek Fix:
+   - Pre-populated and prepared readable speech units across AndroidTtsController, SherpaNeuralTtsController, and CompositeTtsController so seeking works reliably before and during playback.
+   - Added seek-in-progress guards to prevent asynchronous TTS stop callbacks from resetting playback state.
+   - Flushed stale audio buffers cleanly on seek in Sherpa neural engine.
+
+4. TTS Page Controls Crash Fix:
+   - Eliminated race conditions where playback jobs accessed speech units concurrently while navigating previous/next pages.
+   - Synchronized native AudioTrack writing to prevent SIGSEGV and IllegalStateException crashes.
+   - Clamped target node indices across all Previous Page, Next Page, and Go-to-Page controls so navigating at page boundaries never throws exceptions.
+
+5. Testing & Verification:
+   - 100% test pass rate across unit tests and accessibility regression suites.
+   - All internal testers configured for Firebase App Distribution.

@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.9-beta"
+        versionCode = 11
+        versionName = "1.0.10-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -74,7 +74,7 @@ android {
                     releaseNotesFile = releaseNotesFileTxt.absolutePath
                     releaseNotes = releaseNotesFileTxt.readText()
                 } else {
-                    releaseNotes = "CORE v1.0.9-beta: Table column skipping fix, sticky TTS player controls, and complete internal release logs."
+                    releaseNotes = "CORE v1.0.10-beta: Table column traversal fix, smooth article-style scrolling, TTS seek fix, and prev/next page crash fix."
                 }
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath

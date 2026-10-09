@@ -50,6 +50,7 @@ data class TtsUiState(
 interface TtsController {
     val state: StateFlow<TtsUiState>
 
+    fun prepare(nodes: List<DocumentNode>) {}
     fun setEnabled(enabled: Boolean)
     fun play(nodes: List<DocumentNode>, startIndex: Int = 0)
     fun pause()
@@ -89,6 +90,7 @@ class AndroidTtsController(
     private var activeUnitIndex: Int = -1
     private var isPreviewingSample: Boolean = false
     private var isDocumentPlaying: Boolean = false
+    private var isSeeking: Boolean = false
 
     init {
         try {
@@ -128,6 +130,7 @@ class AndroidTtsController(
 
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
+                    isSeeking = false
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
                             _state.value = _state.value.copy(isSpeaking = true, isPaused = false)
@@ -162,7 +165,9 @@ class AndroidTtsController(
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                         }
-                        _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                        if (!isSeeking) {
+                            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                        }
                     }
                 }
 
@@ -172,7 +177,9 @@ class AndroidTtsController(
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                         }
-                        _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                        if (!isSeeking) {
+                            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                        }
                     }
                 }
 
@@ -182,7 +189,9 @@ class AndroidTtsController(
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                         }
-                        _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                        if (!isSeeking) {
+                            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+                        }
                     }
                 }
             })
@@ -263,12 +272,26 @@ class AndroidTtsController(
         _state.value = _state.value.copy(isEnabled = enabled)
     }
 
+    override fun prepare(nodes: List<DocumentNode>) {
+        if (nodes.isEmpty()) return
+        currentNodes = nodes
+        if (readableUnits.isEmpty()) {
+            populateReadableUnits(nodes)
+            if (activeUnitIndex < 0 && readableUnits.isNotEmpty()) {
+                activeUnitIndex = 0
+            }
+        }
+    }
+
     override fun play(nodes: List<DocumentNode>, startIndex: Int) {
         if (!_state.value.isAvailable) return
         isDocumentPlaying = true
         isPreviewingSample = false
+        val sameNodes = (currentNodes === nodes || currentNodes == nodes) && readableUnits.isNotEmpty()
         currentNodes = nodes
-        populateReadableUnits(nodes)
+        if (!sameNodes) {
+            populateReadableUnits(nodes)
+        }
 
         if (readableUnits.isEmpty()) {
             _state.value = _state.value.copy(
@@ -295,10 +318,14 @@ class AndroidTtsController(
 
         // Determine starting unit index based on node startIndex
         val targetIndex = readableUnits.indexOfFirst { it.first >= startIndex }.let {
-            if (it != -1) it else 0
+            if (it != -1) it else (readableUnits.size - 1).coerceAtLeast(0)
         }
 
         activeUnitIndex = targetIndex
+        isSeeking = true
+        try {
+            textToSpeech?.stop()
+        } catch (_: Exception) {}
         speakCurrentUnit()
     }
 
@@ -324,6 +351,7 @@ class AndroidTtsController(
     override fun stop() {
         isDocumentPlaying = false
         isPreviewingSample = false
+        isSeeking = false
         try {
             textToSpeech?.stop()
         } catch (_: Exception) {}
@@ -348,17 +376,43 @@ class AndroidTtsController(
     }
 
     override fun rewind(step: Int) {
+        if (readableUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
         if (readableUnits.isEmpty()) return
-        textToSpeech?.stop()
-        activeUnitIndex = (activeUnitIndex - step.coerceAtLeast(1)).coerceAtLeast(0)
-        speakCurrentUnit()
+        val newIndex = (activeUnitIndex - step.coerceAtLeast(1)).coerceAtLeast(0)
+        activeUnitIndex = newIndex
+        if (_state.value.isSpeaking) {
+            isSeeking = true
+            isDocumentPlaying = true
+            try {
+                textToSpeech?.stop()
+            } catch (_: Exception) {}
+            speakCurrentUnit()
+        } else {
+            val nodeIdx = readableUnits.getOrNull(activeUnitIndex)?.first ?: 0
+            _state.value = _state.value.copy(currentReadingIndex = nodeIdx)
+        }
     }
 
     override fun fastForward(step: Int) {
+        if (readableUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
         if (readableUnits.isEmpty()) return
-        textToSpeech?.stop()
-        activeUnitIndex = (activeUnitIndex + step.coerceAtLeast(1)).coerceAtMost(readableUnits.size - 1)
-        speakCurrentUnit()
+        val newIndex = (activeUnitIndex + step.coerceAtLeast(1)).coerceAtMost(readableUnits.size - 1)
+        activeUnitIndex = newIndex
+        if (_state.value.isSpeaking) {
+            isSeeking = true
+            isDocumentPlaying = true
+            try {
+                textToSpeech?.stop()
+            } catch (_: Exception) {}
+            speakCurrentUnit()
+        } else {
+            val nodeIdx = readableUnits.getOrNull(activeUnitIndex)?.first ?: 0
+            _state.value = _state.value.copy(currentReadingIndex = nodeIdx)
+        }
     }
 
     override fun setVoice(voiceName: String) {

@@ -522,20 +522,32 @@ fun DocumentViewerScreen(
                             },
                             onPrevPageClick = {
                                 userInteractedWithScroll = false
-                                val targetPage = if (currentPage > 1) (currentPage - 1) else 1
-                                val targetNodeIndex = pageStartIndices[targetPage] ?: 0
-                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
-                                if (ttsState.isSpeaking) {
-                                    viewModel.playFromNode(targetNodeIndex)
+                                if (nodes.isNotEmpty()) {
+                                    val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: 0).coerceIn(0, nodes.size - 1)
+                                    coroutineScope.launch {
+                                        try {
+                                            listState.animateScrollToItem(targetNodeIndex)
+                                        } catch (_: Exception) {}
+                                    }
+                                    if (ttsState.isSpeaking) {
+                                        viewModel.playFromNode(targetNodeIndex)
+                                    }
                                 }
                             },
                             onNextPageClick = {
                                 userInteractedWithScroll = false
-                                val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
-                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
-                                if (ttsState.isSpeaking) {
-                                    viewModel.playFromNode(targetNodeIndex)
+                                if (nodes.isNotEmpty()) {
+                                    val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: (nodes.size - 1)).coerceIn(0, nodes.size - 1)
+                                    coroutineScope.launch {
+                                        try {
+                                            listState.animateScrollToItem(targetNodeIndex)
+                                        } catch (_: Exception) {}
+                                    }
+                                    if (ttsState.isSpeaking) {
+                                        viewModel.playFromNode(targetNodeIndex)
+                                    }
                                 }
                             },
                             onPageBadgeClick = { showGoToPageDialog = true },
@@ -552,15 +564,27 @@ fun DocumentViewerScreen(
                             totalPages = totalPages,
                             onPrevPageClick = {
                                 userInteractedWithScroll = false
-                                val targetPage = if (currentPage > 1) (currentPage - 1) else 1
-                                val targetNodeIndex = pageStartIndices[targetPage] ?: 0
-                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                                if (nodes.isNotEmpty()) {
+                                    val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: 0).coerceIn(0, nodes.size - 1)
+                                    coroutineScope.launch {
+                                        try {
+                                            listState.animateScrollToItem(targetNodeIndex)
+                                        } catch (_: Exception) {}
+                                    }
+                                }
                             },
                             onNextPageClick = {
                                 userInteractedWithScroll = false
-                                val targetPage = (currentPage + 1).coerceAtMost(totalPages)
-                                val targetNodeIndex = pageStartIndices[targetPage] ?: (nodes.size - 1).coerceAtLeast(0)
-                                coroutineScope.launch { listState.animateScrollToItem(targetNodeIndex) }
+                                if (nodes.isNotEmpty()) {
+                                    val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                    val targetNodeIndex = (pageStartIndices[targetPage] ?: (nodes.size - 1)).coerceIn(0, nodes.size - 1)
+                                    coroutineScope.launch {
+                                        try {
+                                            listState.animateScrollToItem(targetNodeIndex)
+                                        } catch (_: Exception) {}
+                                    }
+                                }
                             },
                             onPageBadgeClick = {
                                 showGoToPageDialog = true
@@ -656,10 +680,16 @@ fun DocumentViewerScreen(
             totalPages = totalPages,
             onPageSelected = { selectedPage ->
                 userInteractedWithScroll = false
-                val targetIndex = pageStartIndices[selectedPage] ?: 0
-                coroutineScope.launch { listState.animateScrollToItem(targetIndex) }
-                if (ttsState.isSpeaking) {
-                    viewModel.playFromNode(targetIndex)
+                if (nodes.isNotEmpty()) {
+                    val targetIndex = (pageStartIndices[selectedPage] ?: 0).coerceIn(0, nodes.size - 1)
+                    coroutineScope.launch {
+                        try {
+                            listState.animateScrollToItem(targetIndex)
+                        } catch (_: Exception) {}
+                    }
+                    if (ttsState.isSpeaking) {
+                        viewModel.playFromNode(targetIndex)
+                    }
                 }
             },
             onDismissRequest = { showGoToPageDialog = false }

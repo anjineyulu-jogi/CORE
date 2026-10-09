@@ -192,4 +192,32 @@ class DocumentViewerViewModelTest {
         viewModel.playFromNode(nodeIndex = 1)
         assertEquals(true, viewModel.ttsState.value.isEnabled)
     }
+
+    @Test
+    fun `playFromNode safely clamps negative and out-of-bounds node indices`() = runTest(testDispatcher) {
+        viewModel.loadDocument(DocumentMeta("test.doc", "test/mime")) {
+            "dummy".byteInputStream()
+        }
+
+        // Test with negative index - should safely coerce to 0 without crashing
+        viewModel.playFromNode(nodeIndex = -5)
+        assertEquals(true, viewModel.ttsState.value.isEnabled)
+
+        // Test with way out of bounds index - should safely coerce to nodes.size - 1 without crashing
+        viewModel.playFromNode(nodeIndex = 999)
+        assertEquals(true, viewModel.ttsState.value.isEnabled)
+    }
+
+    @Test
+    fun `fastForwardTts and rewindTts execute safely without throwing exceptions`() = runTest(testDispatcher) {
+        viewModel.loadDocument(DocumentMeta("test.doc", "test/mime")) {
+            "dummy".byteInputStream()
+        }
+
+        viewModel.playTts(startIndex = 0)
+        // Seek forward and backward
+        viewModel.fastForwardTts(step = 3)
+        viewModel.rewindTts(step = 2)
+        viewModel.stopTts()
+    }
 }

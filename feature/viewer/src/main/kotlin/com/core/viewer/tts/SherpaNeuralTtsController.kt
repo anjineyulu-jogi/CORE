@@ -425,8 +425,18 @@ class SherpaNeuralTtsController(
         _state.value = _state.value.copy(isEnabled = enabled)
     }
 
-    override fun play(nodes: List<DocumentNode>, startIndex: Int) {
+    override fun prepare(nodes: List<DocumentNode>) {
+        if (nodes.isEmpty()) return
         currentNodes = nodes
+        if (speechUnits.isEmpty()) {
+            populateReadableUnits(nodes)
+            if (activeUnitIndex < 0 && speechUnits.isNotEmpty()) {
+                activeUnitIndex = 0
+            }
+        }
+    }
+
+    override fun play(nodes: List<DocumentNode>, startIndex: Int) {
         if (!_state.value.isAvailable || !isInitialized) {
             if (modelManager.isModelDownloaded(currentModelSpec)) {
                 pendingPlayStartIndex = startIndex
@@ -441,13 +451,18 @@ class SherpaNeuralTtsController(
             }
             throw IllegalStateException("Neural voice model '${currentModelSpec.displayName}' is not installed or available.")
         }
+        val sameNodes = (currentNodes === nodes || currentNodes == nodes) && speechUnits.isNotEmpty()
+        currentNodes = nodes
+        isPlaying = false
         synthesisJob?.cancel()
         synthesisJob = null
         playbackJob?.cancel()
         playbackJob = null
         stopAudioTrack()
 
-        populateReadableUnits(nodes)
+        if (!sameNodes) {
+            populateReadableUnits(nodes)
+        }
 
         if (speechUnits.isEmpty()) {
             _state.value = _state.value.copy(
@@ -462,7 +477,7 @@ class SherpaNeuralTtsController(
         }
 
         val targetIndex = speechUnits.indexOfFirst { it.nodeIndex >= startIndex }.let {
-            if (it != -1) it else 0
+            if (it != -1) it else (speechUnits.size - 1).coerceAtLeast(0)
         }
 
         activeUnitIndex = targetIndex
@@ -534,18 +549,38 @@ class SherpaNeuralTtsController(
     }
 
     override fun rewind(step: Int) {
+        if (speechUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
         if (speechUnits.isEmpty()) return
-        activeUnitIndex = (activeUnitIndex - step).coerceAtLeast(0)
-        startPipelinedPlayback(activeUnitIndex)
+        val newIndex = (activeUnitIndex - step.coerceAtLeast(1)).coerceAtLeast(0)
+        activeUnitIndex = newIndex
+        if (isPlaying || _state.value.isSpeaking) {
+            stopAudioTrack()
+            startPipelinedPlayback(newIndex)
+        } else {
+            val targetUnit = speechUnits.getOrNull(newIndex)
+            if (targetUnit != null) {
+                _state.value = _state.value.copy(currentReadingIndex = targetUnit.nodeIndex)
+            }
+        }
     }
 
     override fun fastForward(step: Int) {
+        if (speechUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
         if (speechUnits.isEmpty()) return
-        if (activeUnitIndex + step < speechUnits.size) {
-            activeUnitIndex += step
-            startPipelinedPlayback(activeUnitIndex)
+        val newIndex = (activeUnitIndex + step.coerceAtLeast(1)).coerceAtMost(speechUnits.size - 1)
+        activeUnitIndex = newIndex
+        if (isPlaying || _state.value.isSpeaking) {
+            stopAudioTrack()
+            startPipelinedPlayback(newIndex)
         } else {
-            stop()
+            val targetUnit = speechUnits.getOrNull(newIndex)
+            if (targetUnit != null) {
+                _state.value = _state.value.copy(currentReadingIndex = targetUnit.nodeIndex)
+            }
         }
     }
 
@@ -700,6 +735,7 @@ class SherpaNeuralTtsController(
     private fun startPipelinedPlayback(startUnitIndex: Int) {
         synthesisJob?.cancel()
         playbackJob?.cancel()
+        stopAudioTrack()
         isPlaying = true
         isPaused = false
         activeUnitIndex = startUnitIndex
@@ -832,7 +868,7 @@ class SherpaNeuralTtsController(
         playbackJob = scope.launch(Dispatchers.Default) {
             try {
                 while (activeUnitIndex in speechUnits.indices && isPlaying) {
-                    val unit = speechUnits[activeUnitIndex]
+                    val unit = speechUnits.getOrNull(activeUnitIndex) ?: break
 
                     // Memory management: evict stale audio units far behind active reading position
                     if (audioCache.size > 40) {
@@ -1005,7 +1041,16 @@ class SherpaNeuralTtsController(
         var offset = 0
         while (offset < samples.size && (isPlaying || isPreview)) {
             val toWrite = minOf(4096, samples.size - offset)
-            val written = track.write(samples, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+            val written = try {
+                synchronized(audioTrackLock) {
+                    if (activeAudioTrack === track && track.state == AudioTrack.STATE_INITIALIZED && (isPlaying || isPreview)) {
+                        track.write(samples, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+                    } else -1
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "AudioTrack write exception", e)
+                -1
+            }
             if (written > 0) {
                 offset += written
             } else {
