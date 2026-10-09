@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.0.11-beta"
+        versionCode = 13
+        versionName = "1.0.12-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -72,10 +72,28 @@ android {
                 val releaseNotesFileTxt = rootProject.file("release-notes.txt")
                 if (releaseNotesFileTxt.exists()) {
                     releaseNotesFile = releaseNotesFileTxt.absolutePath
-                    releaseNotes = releaseNotesFileTxt.readText()
-                } else {
-                    releaseNotes = "CORE v1.0.10-beta: Table column traversal fix, smooth article-style scrolling, TTS seek fix, and prev/next page crash fix."
                 }
+                releaseNotes = """
+CORE v1.0.12-beta Update Logs:
+1. Table Column Swiping & Linear Navigation:
+- Screen-Fit Responsive Layout: Tables with up to 5 columns fit 100% of viewport width without horizontal scroll traps.
+- Sequential Traversal Indexing: TalkBack linear swiping reads cells left-to-right, row-by-row without skipping columns in PDF & DOCX.
+- Full row/column/header announcements on every cell.
+
+2. Web-Like Smooth Article Scrolling:
+- Removed disruptive 2.5s auto-scroll pull timer.
+- Smooth manual finger scrolling and TalkBack exploration behave like reading an online web article.
+
+3. TTS Seeking & Audio Stability:
+- Fixed Fast-Forward and Rewind seek controls without AudioTrack lockups or canceled utterances.
+- Non-blocking audio writes prevent native audio crashes.
+
+4. Page Jump Crash Fix:
+- Safe navigation and fallback bounds for Previous/Next Page in TTS player.
+
+5. Sticky Player Bar:
+- Persistent bottom controls remain accessible until speech is explicitly stopped.
+""".trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }

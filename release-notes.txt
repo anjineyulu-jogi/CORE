@@ -1,4 +1,4 @@
-CORE v1.0.11-beta Release Notes & Update Logs:
+CORE v1.0.12-beta Release Notes & Update Logs:
 
 1. Table Accessibility & Column Exploration:
    - Screen-Fit Responsive Layout: Tables with up to 5 columns fit 100% of the viewport width with proportional column weights, completely removing nested horizontal scroll traps and offscreen column clipping.
