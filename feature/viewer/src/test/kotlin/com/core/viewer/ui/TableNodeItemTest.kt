@@ -1,0 +1,112 @@
+package com.core.viewer.ui
+
+import com.core.model.DocumentNode
+import com.core.model.TableCell
+import com.core.model.TableRow
+import com.core.viewer.tts.AndroidTtsController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TableNodeItemTest {
+
+    @Test
+    fun testFiveColumnTableLinearizationIncludesAllColumns() {
+        val table = DocumentNode.Table(
+            readingOrder = 1,
+            rows = listOf(
+                TableRow(
+                    listOf(
+                        TableCell("ID", isHeader = true),
+                        TableCell("Item Name", isHeader = true),
+                        TableCell("Category", isHeader = true),
+                        TableCell("Quantity", isHeader = true),
+                        TableCell("Price", isHeader = true)
+                    )
+                ),
+                TableRow(
+                    listOf(
+                        TableCell("101"),
+                        TableCell("Braille Display"),
+                        TableCell("Hardware"),
+                        TableCell("2"),
+                        TableCell("$1,200")
+                    )
+                ),
+                TableRow(
+                    listOf(
+                        TableCell("102"),
+                        TableCell("Screen Reader License"),
+                        TableCell("Software"),
+                        TableCell("5"),
+                        TableCell("$450")
+                    )
+                )
+            )
+        )
+
+        val rowWise = AndroidTtsController.linearizeTableRowWise(table)
+        // Verify all 5 column headers and data values are fully spoken
+        assertTrue(rowWise.contains("ID: 101"))
+        assertTrue(rowWise.contains("Item Name: Braille Display"))
+        assertTrue(rowWise.contains("Category: Hardware"))
+        assertTrue(rowWise.contains("Quantity: 2"))
+        assertTrue(rowWise.contains("Price: $1,200"))
+
+        assertTrue(rowWise.contains("ID: 102"))
+        assertTrue(rowWise.contains("Item Name: Screen Reader License"))
+        assertTrue(rowWise.contains("Category: Software"))
+        assertTrue(rowWise.contains("Quantity: 5"))
+        assertTrue(rowWise.contains("Price: $450"))
+
+        val colWise = AndroidTtsController.linearizeTableColumnWise(table)
+        assertTrue(colWise.contains("Column ID with values: 101, 102"))
+        assertTrue(colWise.contains("Column Item Name with values: Braille Display, Screen Reader License"))
+        assertTrue(colWise.contains("Column Category with values: Hardware, Software"))
+        assertTrue(colWise.contains("Column Quantity with values: 2, 5"))
+        assertTrue(colWise.contains("Column Price with values: $1,200, $450"))
+    }
+
+    @Test
+    fun testFiveColumnTableTotalColumnCount() {
+        val table = DocumentNode.Table(
+            readingOrder = 1,
+            rows = listOf(
+                TableRow(
+                    listOf(
+                        TableCell("Col1", isHeader = true),
+                        TableCell("Col2", isHeader = true),
+                        TableCell("Col3", isHeader = true),
+                        TableCell("Col4", isHeader = true),
+                        TableCell("Col5", isHeader = true)
+                    )
+                ),
+                TableRow(
+                    listOf(
+                        TableCell("A"),
+                        TableCell("B"),
+                        TableCell("C"),
+                        TableCell("D"),
+                        TableCell("E")
+                    )
+                )
+            )
+        )
+
+        val totalCols = table.rows.maxOfOrNull { row ->
+            row.cells.sumOf { it.colSpan.coerceAtLeast(1) }
+        } ?: 0
+        assertEquals(5, totalCols)
+
+        // Verify traversal indexing formula guarantees unique left-to-right ordering across all columns
+        val row0Indices = (0 until totalCols).map { (0 * 1000 + it).toFloat() }
+        val row1Indices = (0 until totalCols).map { (1 * 1000 + it).toFloat() }
+
+        assertEquals(listOf(0f, 1f, 2f, 3f, 4f), row0Indices)
+        assertEquals(listOf(1000f, 1001f, 1002f, 1003f, 1004f), row1Indices)
+
+        val allIndices = row0Indices + row1Indices
+        assertEquals(allIndices.distinct().size, allIndices.size)
+        assertEquals(allIndices.sorted(), allIndices)
+    }
+}

@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.0.12-beta"
+        versionCode = 14
+        versionName = "1.0.13-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -74,25 +74,15 @@ android {
                     releaseNotesFile = releaseNotesFileTxt.absolutePath
                 }
                 releaseNotes = """
-CORE v1.0.12-beta Update Logs:
-1. Table Column Swiping & Linear Navigation:
-- Screen-Fit Responsive Layout: Tables with up to 5 columns fit 100% of viewport width without horizontal scroll traps.
-- Sequential Traversal Indexing: TalkBack linear swiping reads cells left-to-right, row-by-row without skipping columns in PDF & DOCX.
-- Full row/column/header announcements on every cell.
+CORE v1.0.13-beta Update Logs:
+1. Responsive Table Screen-Fit (DOCX & PDF):
+- Proportional Content-Weighted Columns: Tables with up to 6 columns automatically apportion widths based on text length to fit 100% within the device viewport.
+- Compact Cell Padding & Scaled Typography: Compact padding and multi-line wrapping ensure all columns (e.g. 5-column tables) fit cleanly on screen without offscreen clipping or horizontal scroll traps.
 
-2. Web-Like Smooth Article Scrolling:
-- Removed disruptive 2.5s auto-scroll pull timer.
-- Smooth manual finger scrolling and TalkBack exploration behave like reading an online web article.
-
-3. TTS Seeking & Audio Stability:
-- Fixed Fast-Forward and Rewind seek controls without AudioTrack lockups or canceled utterances.
-- Non-blocking audio writes prevent native audio crashes.
-
-4. Page Jump Crash Fix:
-- Safe navigation and fallback bounds for Previous/Next Page in TTS player.
-
-5. Sticky Player Bar:
-- Persistent bottom controls remain accessible until speech is explicitly stopped.
+2. Complete TalkBack Table Linear Swiping:
+- Resolved Column Skipping: Removed row-level traversal boundaries so TalkBack navigates every column sequentially (Row 1 Col 1 -> Col 2 -> Col 3 -> Col 4 -> Col 5 -> Row 2...).
+- All table cells remain in the active accessibility exploration tree; TalkBack swiping visits 100% of cells across all rows without skipping columns.
+- Preserved BringIntoViewRequester and linear card skimming modes for dense multi-column tables.
 """.trimIndent()
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath

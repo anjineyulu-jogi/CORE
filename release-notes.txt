@@ -1,22 +1,14 @@
-CORE v1.0.12-beta Release Notes & Update Logs:
+CORE v1.0.13-beta Release Notes & Update Logs:
 
-1. Table Accessibility & Column Exploration:
-   - Screen-Fit Responsive Layout: Tables with up to 5 columns fit 100% of the viewport width with proportional column weights, completely removing nested horizontal scroll traps and offscreen column clipping.
-   - Smooth Linear Exploration: Sequential traversal indexing (rowIndex * 1000 + colIndex) ensures TalkBack linear navigation reads cells left-to-right, row-by-row without skipping columns in PDF and DOCX tables.
-   - Comprehensive Semantics: Every cell announces "Row X, Column Y, Header: ... Content" with spans, and brings itself into view automatically on focus change for wide (>5 col) tables.
+1. Responsive Table Screen-Fit (DOCX & PDF):
+   - Proportional Content-Weighted Columns: Tables with up to 6 columns automatically apportion widths based on text length to fit 100% within the device viewport.
+   - Compact Cell Padding & Scaled Typography: Compact padding and multi-line wrapping ensure all columns (e.g. 5-column tables) fit cleanly on screen without offscreen clipping or horizontal scroll traps.
 
-2. Web-Like Smooth Article Scrolling:
-   - Eliminated violent page jumps: Removed the 2.5-second auto-scroll timer that interrupted user finger scrolling and pulled the viewport back across pages to the TTS position.
-   - Aligned with Google TalkBack and web article standards: Manual scrolling retains full user control until explicit playback navigation actions are taken.
+2. Complete TalkBack Table Linear Swiping:
+   - Resolved Column Skipping: Removed row-level traversal boundaries so TalkBack navigates every column sequentially (Row 1 Col 1 -> Col 2 -> Col 3 -> Col 4 -> Col 5 -> Row 2...).
+   - All table cells remain in the active accessibility exploration tree; TalkBack swiping visits 100% of cells across all rows without skipping columns.
+   - Preserved BringIntoViewRequester and linear card skimming modes for dense multi-column tables.
 
-3. TTS Fast-Forward and Rewind Seek Fix:
-   - Utterance Cancellation Race Condition Resolved: Generated unique timestamped utterance IDs so stale onStop/onError callbacks from interrupted utterances are ignored and do not cancel newly started playback.
-   - Added seekToNode() across TtsController, AndroidTtsController, SherpaNeuralTtsController, CompositeTtsController, and DocumentViewerViewModel.
-
-4. TTS Prev & Next Page Controls Crash Fix:
-   - Fixed missing page index jump: Replaced defaulting to `nodes.size - 1` with intelligent `getPageStartNodeIndex` fallback that resolves closest preceding page breaks or fractional node positions.
-   - Synchronized TTS state on page flips: Prev/Next page buttons cleanly seek or play from the target page without buffer corruption.
-   - Non-blocking AudioTrack Writes: Updated neural TTS audio streaming to use WRITE_NON_BLOCKING and cooperative coroutine yields, preventing native AudioTrack SIGSEGV / IllegalStateException deadlocks.
-
-5. Testing & Verification:
+3. Testing & Verification:
    - 100% test pass rate across unit tests and accessibility regression suites.
+

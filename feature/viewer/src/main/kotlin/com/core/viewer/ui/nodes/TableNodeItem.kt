@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -161,22 +163,26 @@ fun TableNodeItem(
         headers
     }
 
-    val columnWidths = remember(node.rows, fontScale, totalCols) {
-        val widths = FloatArray(totalCols) { (80f * fontScale) }
-        for (row in node.rows) {
-            val gridCells = layoutRowCells(row, totalCols)
-            for (gridCell in gridCells) {
-                if (gridCell.columnSpan == 1 && gridCell.columnIndex < totalCols) {
-                    val cell = gridCell.cell
-                    val longestLine = cell.text.lines().maxOfOrNull { it.length } ?: cell.text.length
-                    val estimatedDp = (longestLine * 8.5f * fontScale + 24f).coerceIn(80f * fontScale, 280f * fontScale)
-                    if (estimatedDp > widths[gridCell.columnIndex]) {
-                        widths[gridCell.columnIndex] = estimatedDp
+    val columnWeights = remember(node.rows, totalCols) {
+        val weights = FloatArray(totalCols) { 1.0f }
+        for (c in 0 until totalCols) {
+            var maxLen = headerTexts.getOrNull(c)?.length ?: 3
+            for (row in node.rows) {
+                val gridCells = layoutRowCells(row, totalCols)
+                for (gc in gridCells) {
+                    if (gc.columnIndex == c && gc.columnSpan == 1) {
+                        val len = gc.cell.text.trim().length
+                        if (len > maxLen) maxLen = len
                     }
                 }
             }
+            // Sub-linear scaling (sqrt) balances compact numeric columns with wider narrative text
+            weights[c] = kotlin.math.max(1.0f, kotlin.math.min(3.2f, kotlin.math.sqrt(maxLen.toFloat() + 1f)))
         }
-        widths.map { it.dp }
+        weights
+    }
+    val totalWeight = remember(columnWeights) {
+        columnWeights.sum().coerceAtLeast(1f)
     }
 
     Column(
@@ -345,13 +351,23 @@ fun TableNodeItem(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val availableWidth = maxWidth
-                    // Responsive article-style tables: up to 5 columns fit proportionally across available screen width without horizontal scroll
-                    val needsHorizontalScroll = totalCols > 5
-                    val finalColumnWidths = remember(columnWidths, availableWidth, totalCols, needsHorizontalScroll) {
-                        if (needsHorizontalScroll) {
-                            columnWidths
+                    // Screen fit: on mobile viewports (320-420dp), tables with up to 6 columns can cleanly fit 100% within the screen width
+                    // without horizontal scrolling traps by allocating column widths proportionally to content.
+                    val minReadableColWidth = (42f * fontScale).dp
+                    val canFitOnScreen = (totalCols <= 6) || (availableWidth / maxOf(1, totalCols) >= minReadableColWidth)
+                    val needsHorizontalScroll = !canFitOnScreen
+
+                    val finalColumnWidths = remember(columnWeights, availableWidth, totalCols, needsHorizontalScroll, fontScale) {
+                        if (!needsHorizontalScroll) {
+                            val availableDp = availableWidth.value
+                            columnWeights.map { w ->
+                                (availableDp * (w / totalWeight)).dp
+                            }
                         } else {
-                            emptyList()
+                            val baseColDp = (60f * fontScale)
+                            columnWeights.map { w ->
+                                (baseColDp * (w / 1.5f).coerceIn(1.0f, 2.5f)).dp
+                            }
                         }
                     }
 
@@ -365,7 +381,7 @@ fun TableNodeItem(
                     ) {
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .then(if (needsHorizontalScroll) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(
                                     width = 1.dp,
@@ -384,7 +400,7 @@ fun TableNodeItem(
                                 val gridCells = layoutRowCells(row, totalCols)
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .then(if (needsHorizontalScroll) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
                                         .height(IntrinsicSize.Min)
                                         .background(
                                             if (rowIndex % 2 == 0) {
@@ -393,33 +409,23 @@ fun TableNodeItem(
                                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                             }
                                         )
-                                        .semantics {
-                                            isTraversalGroup = true
-                                            traversalIndex = rowIndex.toFloat()
-                                        }
                                 ) {
                                     for (gridCell in gridCells) {
                                         val span = gridCell.columnSpan
-                                        val cellModifier = if (!needsHorizontalScroll) {
-                                            Modifier.weight(span.toFloat())
-                                        } else {
-                                            Modifier
-                                        }
-                                        val cellWidth = if (needsHorizontalScroll) {
+                                        val cellWidth = if (span <= 1) {
                                             if (gridCell.columnIndex < finalColumnWidths.size) {
-                                                if (span <= 1) {
-                                                    finalColumnWidths[gridCell.columnIndex]
-                                                } else {
-                                                    val endCol = minOf(finalColumnWidths.size, gridCell.columnIndex + span)
-                                                    (gridCell.columnIndex until endCol).sumOf { finalColumnWidths[it].value.toDouble() }.toFloat().dp
-                                                }
-                                            } else (120f * fontScale).dp
-                                        } else null
+                                                finalColumnWidths[gridCell.columnIndex]
+                                            } else (availableWidth.value / maxOf(1, totalCols)).dp
+                                        } else {
+                                            val endCol = minOf(finalColumnWidths.size, gridCell.columnIndex + span)
+                                            (gridCell.columnIndex until endCol).map { finalColumnWidths[it].value }.sum().dp
+                                        }
 
                                         TableCellComposable(
                                             cell = gridCell.cell,
                                             rowIndex = rowIndex,
                                             colIndex = gridCell.columnIndex,
+                                            totalCols = totalCols,
                                             cellWidth = cellWidth,
                                             headerDescription = headerTexts.getOrNull(gridCell.columnIndex),
                                             fontScale = fontScale,
@@ -428,8 +434,7 @@ fun TableNodeItem(
                                                 selectedRow = r
                                                 selectedCol = if (gridCell.cellIndex >= 0) gridCell.cellIndex else 0
                                                 showInteractiveViewer = true
-                                            },
-                                            modifier = cellModifier
+                                            }
                                         )
                                     }
                                 }
@@ -458,7 +463,8 @@ private fun TableCellComposable(
     cell: TableCell,
     rowIndex: Int,
     colIndex: Int,
-    cellWidth: androidx.compose.ui.unit.Dp? = null,
+    totalCols: Int,
+    cellWidth: androidx.compose.ui.unit.Dp,
     headerDescription: String?,
     fontScale: Float,
     searchQuery: String,
@@ -489,7 +495,21 @@ private fun TableCellComposable(
         }
     }
 
-    val baseFontSize = cell.fontSize ?: if (isHeader) 14f else 13f
+    val horizontalPadding = when {
+        totalCols <= 3 -> (6f * fontScale).dp
+        totalCols <= 5 -> (3.5f * fontScale).dp
+        else -> (2.5f * fontScale).dp
+    }
+    val verticalPadding = when {
+        totalCols <= 3 -> (6f * fontScale).dp
+        else -> (4.5f * fontScale).dp
+    }
+
+    val baseFontSize = cell.fontSize ?: when {
+        totalCols <= 3 -> if (isHeader) 13f else 12f
+        totalCols <= 5 -> if (isHeader) 11.5f else 10.5f
+        else -> if (isHeader) 10.5f else 9.5f
+    }
     val fontSize = (baseFontSize * fontScale).sp
     val fontWeight = if (cell.isBold || isHeader) FontWeight.Bold else FontWeight.Normal
     val fontStyle = if (cell.isItalic) FontStyle.Italic else FontStyle.Normal
@@ -514,7 +534,8 @@ private fun TableCellComposable(
     Box(
         contentAlignment = boxAlignment,
         modifier = modifier
-            .then(if (cellWidth != null) Modifier.width(cellWidth) else Modifier)
+            .width(cellWidth)
+            .fillMaxHeight()
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             .bringIntoViewRequester(bringIntoViewRequester)
             .onFocusChanged { focusState ->
@@ -530,7 +551,7 @@ private fun TableCellComposable(
                 }
                 onCellClick(rowIndex, colIndex)
             }
-            .padding(horizontal = (10f * fontScale).dp, vertical = (8f * fontScale).dp)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding)
             .semantics(mergeDescendants = true) {
                 this.contentDescription = accessibilityDescriptor
                 this.traversalIndex = (rowIndex * 1000 + colIndex).toFloat()
@@ -557,6 +578,7 @@ private fun TableCellComposable(
             fontStyle = fontStyle,
             textAlign = composeTextAlign,
             color = if (isHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            softWrap = true,
             modifier = Modifier.fillMaxWidth()
         )
     }
