@@ -390,9 +390,9 @@ class AccessibilityRegressionTest {
             .assertExists()
             .assertIsDisplayed()
 
-        // Table container and Rows must define IsTraversalGroup
+        // Table container defines IsTraversalGroup for unified traversal ordering
         composeTestRule
             .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup))
-            .assertCountEquals(3) // 1 table column container + 2 rows
+            .assertCountEquals(1) // 1 unified table container traversal group
     }
 }
