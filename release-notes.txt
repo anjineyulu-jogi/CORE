@@ -1,17 +1,21 @@
-CORE v1.0.14-beta Release Notes & Update Logs:
+CORE v1.0.15-beta Release Notes & Update Logs:
 
-1. Comprehensive Spreadsheet & Excel Support (.xlsx, .csv, .tsv, .xls):
-   - OpenXML (.xlsx) Engine: Streaming parser extracts multi-sheet workbooks, resolves shared strings, cell formulas, numeric formatting, booleans, and merged cells (colSpan & rowSpan).
-   - Delimited (.csv, .tsv) Engine: RFC 4180 streaming reader supporting embedded quotes, multiline values, and automatic rectangular grid normalization.
-   - Non-blocking execution on background coroutines (Dispatchers.IO) with zero UI lag or Compose thread blocking.
+1. Device Storage Permissions & Direct File Access:
+   - Added support for MANAGE_EXTERNAL_STORAGE (Android 11+) and READ_EXTERNAL_STORAGE (Android 10 and below) to ensure seamless loading of PDF, DOCX, and Spreadsheet files from Downloads, SD cards, and shared device folders.
+   - Accessible Error Flow: When opening files without storage access, CORE presents an accessible 1-tap "Grant Storage Permission" button and automatically retries opening the document immediately upon grant.
 
-2. Interactive Multi-Sheet Navigator:
-   - Interactive Sheet Switcher tab bar dynamically appears at the top of multi-sheet workbooks with 48dp touch targets and clear TalkBack announcements.
-   - One-tap smooth scroll jumping between sheets with automated reading position and TTS synchronization.
+2. In-App Updates & Firebase App Tester Integration:
+   - Integrated the Firebase App Distribution in-app update SDK directly into release builds.
+   - Added a dedicated "Check for Updates" button in the Navigation Drawer and "Open Firebase App Tester" action in Settings.
+   - 1-tap redirect automatically launches the Firebase App Tester app if installed on the device or opens the tester web portal with zero manual APK hunting.
 
-3. Accessible Table Integration & TalkBack 1:1 Navigation:
-   - Spreadsheet grids render with proportional content-weighted columns, 100% TalkBack accessibility linear swiping, and matrix inspector dialog support.
-   - Full Text-To-Speech (TTS) row-wise and column-wise linearization across all sheets.
+3. Firebase Changelog Synchronization:
+   - Dynamically mapped release notes across both Release and Debug build variants to ensure Firebase App Distribution and App Tester display the exact, up-to-date changelog rather than legacy cached notes.
 
-4. Testing & Verification:
-   - 100% pass rate across all 142 unit test tasks and accessibility regression suites.
+4. Spreadsheet & Multi-Sheet Navigation:
+   - Full support for Microsoft Excel (.xlsx), CSV (.csv), TSV (.tsv), and classic spreadsheets with streaming parsers.
+   - Interactive sheet switcher with 48dp touch targets and TalkBack announcements.
+   - Strict 1:1 column swiping, table matrix navigation, and row/column linearization.
+
+5. Verification & Stability:
+   - 100% pass rate across all unit tests and accessibility regression suites.

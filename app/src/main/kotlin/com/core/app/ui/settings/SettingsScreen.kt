@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cancel
@@ -156,6 +157,7 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
     onCompleteUpdate: () -> Unit = {},
+    onOpenFirebaseAppTester: () -> Unit = {},
     onReportBugClick: () -> Unit = {},
     activeSubgroup: SettingsSubgroup? = null,
     onActiveSubgroupChange: ((SettingsSubgroup?) -> Unit)? = null,
@@ -309,7 +311,8 @@ fun SettingsScreen(
                         updateStatus = updateStatus,
                         onCheckForUpdates = onCheckForUpdates,
                         onStartUpdate = onStartUpdate,
-                        onCompleteUpdate = onCompleteUpdate
+                        onCompleteUpdate = onCompleteUpdate,
+                        onOpenFirebaseAppTester = onOpenFirebaseAppTester
                     )
                 }
             }
@@ -1149,7 +1152,8 @@ private fun UpdatesSettingsContent(
     updateStatus: UpdateStatus,
     onCheckForUpdates: () -> Unit,
     onStartUpdate: () -> Unit,
-    onCompleteUpdate: () -> Unit
+    onCompleteUpdate: () -> Unit,
+    onOpenFirebaseAppTester: () -> Unit = {}
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1164,7 +1168,7 @@ private fun UpdatesSettingsContent(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Updates are delivered directly within the application without requiring you to manually re-download or reinstall APK files.",
+                text = "Updates are delivered directly within the application. If you have the Firebase App Tester app installed, you can also download new beta releases directly from it.",
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1231,7 +1235,7 @@ private fun UpdatesSettingsContent(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("CORE is up to date (Version 1.0.0)", fontWeight = FontWeight.SemiBold)
+                            Text("CORE is up to date (Version 1.0.15-beta)", fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
@@ -1266,6 +1270,19 @@ private fun UpdatesSettingsContent(
                         Text("Check for Updates")
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Button(
+                onClick = onOpenFirebaseAppTester,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Open Firebase App Tester")
             }
         }
     }

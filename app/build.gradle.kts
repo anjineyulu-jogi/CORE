@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.0.14-beta"
+        versionCode = 16
+        versionName = "1.0.15-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -72,23 +72,7 @@ android {
                 val releaseNotesFileTxt = rootProject.file("release-notes.txt")
                 if (releaseNotesFileTxt.exists()) {
                     releaseNotesFile = releaseNotesFileTxt.absolutePath
-                    releaseNotes = releaseNotesFileTxt.readText()
-                } else {
-                    releaseNotes = """
-CORE v1.0.14-beta Update Logs:
-1. Comprehensive Spreadsheet & Excel Support (.xlsx, .csv, .tsv, .xls):
-- OpenXML (.xlsx) Engine: Streaming parser extracts multi-sheet workbooks, resolves shared strings, cell formulas, numeric formatting, booleans, and merged cells (colSpan & rowSpan).
-- Delimited (.csv, .tsv) Engine: RFC 4180 streaming reader supporting embedded quotes, multiline values, and automatic rectangular grid normalization.
-- Non-blocking execution on background coroutines (Dispatchers.IO) with zero UI lag.
-
-2. Interactive Multi-Sheet Navigator:
-- Interactive Sheet Switcher tab bar dynamically appears at the top of multi-sheet workbooks with 48dp touch targets and clear TalkBack announcements.
-- One-tap smooth scroll jumping between sheets with automated reading position and TTS synchronization.
-
-3. Accessible Table Integration & TalkBack 1:1 Navigation:
-- Spreadsheet grids render with proportional content-weighted columns, 100% TalkBack accessibility linear swiping, and matrix inspector dialog support.
-- Full Text-To-Speech (TTS) row-wise and column-wise linearization across all sheets.
-""".trimIndent()
+                    releaseNotes = releaseNotesFileTxt.readText().trim()
                 }
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
@@ -106,7 +90,11 @@ CORE v1.0.14-beta Update Logs:
                 artifactType = "APK"
                 groups = "internal-testers"
                 testers = "ashokashok66361@gmail.com, jogi.workdocs@gmail.com, jogianji62@gmail.com, kakasuribabu707@gmail.com, maheshdhoni7633@gmail.com, hello@cocalit.in, vijay.palakodeti@gmail.com"
-                releaseNotes = "CORE Debug v1.0.7-beta: Redesigned drawer, hierarchical settings, Kokoro TTS fix, and updated internal testers."
+                val releaseNotesFileTxt = rootProject.file("release-notes.txt")
+                if (releaseNotesFileTxt.exists()) {
+                    releaseNotesFile = releaseNotesFileTxt.absolutePath
+                    releaseNotes = releaseNotesFileTxt.readText().trim()
+                }
                 if (serviceKeyFile.exists()) {
                     serviceCredentialsFile = serviceKeyFile.absolutePath
                 }
@@ -139,7 +127,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.play.app.update)
     implementation("com.google.firebase:firebase-appdistribution-api-ktx:16.0.0-beta14")
-    debugImplementation("com.google.firebase:firebase-appdistribution:16.0.0-beta14")
+    implementation("com.google.firebase:firebase-appdistribution:16.0.0-beta14")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

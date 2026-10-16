@@ -124,6 +124,7 @@ fun DocumentViewerScreen(
     onBookmarkAdded: ((String) -> Unit)? = null,
     onSaveBookmark: ((nodeIndex: Int, snippet: String) -> Unit)? = null,
     onReadingPositionChanged: ((nodeIndex: Int, page: Int) -> Unit)? = null,
+    onGrantStoragePermissionClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -628,6 +629,7 @@ fun DocumentViewerScreen(
                         ErrorView(
                             errorMessage = state.message,
                             onRetryClick = onSelectDocumentClick,
+                            onGrantPermissionClick = onGrantStoragePermissionClick,
                             modifier = Modifier.align(Alignment.Center)
                         )
                     }
@@ -930,8 +932,14 @@ private fun LoadingView(
 private fun ErrorView(
     errorMessage: String,
     onRetryClick: () -> Unit,
+    onGrantPermissionClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isPermissionIssue = errorMessage.contains("permission", ignoreCase = true) ||
+        errorMessage.contains("SecurityException", ignoreCase = true) ||
+        errorMessage.contains("requires permission", ignoreCase = true) ||
+        errorMessage.contains("access", ignoreCase = true)
+
     Column(
         modifier = modifier.padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -956,8 +964,29 @@ private fun ErrorView(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(20.dp))
-        Button(onClick = onRetryClick) {
-            Text("Select Another Document")
+        if (isPermissionIssue) {
+            Button(
+                onClick = onGrantPermissionClick,
+                modifier = Modifier.fillMaxWidth(0.85f)
+            ) {
+                Icon(Icons.Default.FileOpen, contentDescription = null)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Grant Storage Permission")
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onRetryClick,
+                modifier = Modifier.fillMaxWidth(0.85f)
+            ) {
+                Text("Select Another Document")
+            }
+        } else {
+            Button(
+                onClick = onRetryClick,
+                modifier = Modifier.fillMaxWidth(0.85f)
+            ) {
+                Text("Select Another Document")
+            }
         }
     }
 }

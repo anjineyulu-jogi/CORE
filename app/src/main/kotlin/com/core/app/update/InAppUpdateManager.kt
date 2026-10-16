@@ -137,6 +137,47 @@ class InAppUpdateManager(
         }
     }
 
+    /**
+     * Checks Firebase App Distribution for newer releases.
+     * If an update is available, displays the native Firebase update dialog.
+     * If not signed in or standalone, redirects to the Firebase App Tester app or web portal.
+     */
+    fun triggerFirebaseAppDistributionUpdate(activity: Activity) {
+        try {
+            val appDistribution = com.google.firebase.appdistribution.FirebaseAppDistribution.getInstance()
+            appDistribution.updateIfNewReleaseAvailable()
+                .addOnFailureListener {
+                    openFirebaseAppTesterOrDownloadPage(activity)
+                }
+        } catch (_: Exception) {
+            openFirebaseAppTesterOrDownloadPage(activity)
+        }
+    }
+
+    /**
+     * Launches the Firebase App Tester app if installed on the device,
+     * or opens the Firebase App Distribution web portal for CORE testers.
+     */
+    fun openFirebaseAppTesterOrDownloadPage(context: Context) {
+        val testerPackageName = "com.google.firebase.appdistribution.tester"
+        val pm = context.packageManager
+        val launchIntent = pm.getLaunchIntentForPackage(testerPackageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+        } else {
+            val testerWebUri = android.net.Uri.parse(
+                "https://appdistribution.firebase.google.com/testerapps/1:615472965967:android:09c7c5c0a804a04c423d3a"
+            )
+            val webIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, testerWebUri).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(webIntent)
+            } catch (_: Exception) {}
+        }
+    }
+
     fun onResume(activity: Activity) {
         try {
             appUpdateManager.appUpdateInfo.addOnSuccessListener { info ->

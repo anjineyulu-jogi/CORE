@@ -1,15 +1,22 @@
 package com.core.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.OpenableColumns
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.core.app.data.BookmarkRepository
 import com.core.app.data.DocumentHistoryRepository
@@ -84,6 +91,80 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: DocumentViewerViewModel by viewModels {
         DocumentViewerViewModel.Factory(parserRegistry)
+    }
+
+    private var lastAttemptedUri: Uri? = null
+    private var pendingPermissionAction: (() -> Unit)? = null
+
+    private val manageStorageLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (hasStoragePermission()) {
+            Toast.makeText(this, "Storage access granted", Toast.LENGTH_SHORT).show()
+            lastAttemptedUri?.let { uri ->
+                loadDocumentFromUri(uri)
+            }
+            pendingPermissionAction?.invoke()
+            pendingPermissionAction = null
+        } else {
+            Toast.makeText(this, "Storage access was not granted", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            Toast.makeText(this, "Storage access granted", Toast.LENGTH_SHORT).show()
+            lastAttemptedUri?.let { uri ->
+                loadDocumentFromUri(uri)
+            }
+            pendingPermissionAction?.invoke()
+            pendingPermissionAction = null
+        } else {
+            Toast.makeText(this, "Storage access was not granted", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun hasStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun requestStoragePermission(pendingUri: Uri? = null, onGranted: (() -> Unit)? = null) {
+        if (pendingUri != null) {
+            lastAttemptedUri = pendingUri
+        }
+        if (hasStoragePermission()) {
+            pendingUri?.let { loadDocumentFromUri(it) }
+            onGranted?.invoke()
+            return
+        }
+        pendingPermissionAction = onGranted
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                manageStorageLauncher.launch(intent)
+            } catch (_: Exception) {
+                try {
+                    val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    manageStorageLauncher.launch(intent)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Please enable storage access in system settings.", Toast.LENGTH_LONG).show()
+                }
+            }
+        } else {
+            requestPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -178,6 +259,9 @@ class MainActivity : ComponentActivity() {
                     },
                     onLoadDemoPdfClick = {
                         loadDocumentFromAsset("sample_accessible_guide.pdf", "application/pdf")
+                    },
+                    onGrantStoragePermissionClick = {
+                        requestStoragePermission(pendingUri = lastAttemptedUri)
                     }
                 )
             }
@@ -233,7 +317,7 @@ class MainActivity : ComponentActivity() {
             val path = uri.path
             if (!path.isNullOrBlank()) {
                 val f = File(path)
-                if (f.exists() && f.canRead()) {
+                if (f.exists()) {
                     try {
                         return FileInputStream(f)
                     } catch (_: Exception) {}
@@ -258,7 +342,7 @@ class MainActivity : ComponentActivity() {
         // 4. Fallback for raw paths encoded in uri
         uri.path?.let { p ->
             val f = File(p)
-            if (f.exists() && f.canRead()) {
+            if (f.exists()) {
                 try {
                     return FileInputStream(f)
                 } catch (_: Exception) {}
@@ -334,6 +418,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadDocumentFromUri(uri: Uri, originalId: String? = null) {
+        lastAttemptedUri = uri
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Exception) {}
@@ -384,7 +469,12 @@ class MainActivity : ComponentActivity() {
                             openInputStreamForUri(uri)
                         }
                     } else {
-                        viewModel.setError("Could not access '$displayName'. The file may have been moved, deleted, or requires permission.", e)
+                        val message = if (!hasStoragePermission()) {
+                            "Could not access '$displayName'. CORE requires storage permission to open documents from device storage. Please tap 'Grant Storage Permission' below."
+                        } else {
+                            "Could not access '$displayName'. The file may have been moved, deleted, or requires permission."
+                        }
+                        viewModel.setError(message, e)
                     }
                 } catch (err: Exception) {
                     viewModel.setError("Could not load $displayName: ${err.localizedMessage ?: err.javaClass.simpleName}", err)

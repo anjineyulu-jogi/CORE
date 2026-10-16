@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import com.core.app.crash.BugReportDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -109,6 +110,7 @@ fun AppNavigationShell(
     onOpenLibraryRecord: (DocumentRecord) -> Unit,
     onLoadDemoDocxClick: () -> Unit = {},
     onLoadDemoPdfClick: () -> Unit = {},
+    onGrantStoragePermissionClick: () -> Unit = {},
     inAppUpdateManager: InAppUpdateManager? = null,
     modelManager: TtsModelManager? = null,
     modifier: Modifier = Modifier
@@ -283,6 +285,19 @@ fun AppNavigationShell(
                         showBugReportDialog = true
                     }
                 )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                DrawerActionButton(
+                    icon = Icons.Default.SystemUpdate,
+                    title = "Check for Updates",
+                    subtitle = "Open Firebase App Tester",
+                    selected = false,
+                    onClick = {
+                        coroutineScope.launch { drawerState.close() }
+                        inAppUpdateManager?.openFirebaseAppTesterOrDownloadPage(context)
+                    }
+                )
             }
         }
     ) {
@@ -419,6 +434,7 @@ fun AppNavigationShell(
                         onCheckForUpdates = { inAppUpdateManager?.checkForUpdates() },
                         onStartUpdate = { (context as? Activity)?.let { inAppUpdateManager?.startUpdate(it) } },
                         onCompleteUpdate = { inAppUpdateManager?.completeUpdate() },
+                        onOpenFirebaseAppTester = { inAppUpdateManager?.openFirebaseAppTesterOrDownloadPage(context) },
                         onReportBugClick = { showBugReportDialog = true },
                         activeSubgroup = activeSettingsSubgroup,
                         onActiveSubgroupChange = { activeSettingsSubgroup = it },
@@ -499,7 +515,8 @@ fun AppNavigationShell(
                                             snippet = snippet
                                         )
                                     }
-                                }
+                                },
+                                onGrantStoragePermissionClick = onGrantStoragePermissionClick
                             )
                         }
 
