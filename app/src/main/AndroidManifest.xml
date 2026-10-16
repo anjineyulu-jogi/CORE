@@ -47,6 +47,8 @@
                 <data android:mimeType="text/html" />
                 <data android:mimeType="text/csv" />
                 <data android:mimeType="text/tab-separated-values" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
             </intent-filter>
 
             <!-- Also match without scheme constraint for apps that omit explicit scheme in intent -->
@@ -60,6 +62,8 @@
                 <data android:mimeType="text/html" />
                 <data android:mimeType="text/csv" />
                 <data android:mimeType="text/tab-separated-values" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
             </intent-filter>
 
             <!-- Support sharing documents into CORE from external apps (ACTION_SEND) -->
@@ -73,6 +77,8 @@
                 <data android:mimeType="text/html" />
                 <data android:mimeType="text/csv" />
                 <data android:mimeType="text/tab-separated-values" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
             </intent-filter>
         </activity>
     </application>

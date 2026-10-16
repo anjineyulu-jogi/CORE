@@ -118,7 +118,7 @@ fun HomeScreen(
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
-                text = "Open Document (.docx, .pdf)",
+                text = "Open Document (PDF, Word, Excel, CSV)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )

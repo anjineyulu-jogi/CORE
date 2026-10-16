@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
@@ -41,6 +42,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -636,37 +639,111 @@ fun DocumentViewerScreen(
                                 modifier = Modifier.align(Alignment.Center)
                             )
                         } else {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                DocumentNodesList(
-                                    nodes = state.nodes,
-                                    listState = listState,
-                                    fontScale = fontScale,
-                                    searchQuery = searchQuery,
-                                    onReadFromHere = { idx ->
-                                        userInteractedWithScroll = false
-                                        viewModel.playFromNode(idx)
-                                    },
-                                    onCopySection = handleCopySection,
-                                    onShareSection = handleShareSection,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            val sheetLandmarks = remember(state.nodes) {
+                                val list = mutableListOf<Pair<String, Int>>()
+                                state.nodes.forEachIndexed { index, node ->
+                                    if (node is DocumentNode.Heading && node.level == 1 && node.text.startsWith("Sheet: ", ignoreCase = true)) {
+                                        val name = node.text.substringAfter(": ").trim()
+                                        list.add(name to index)
+                                    }
+                                }
+                                list
+                            }
 
-                                // High-performance vertical scrubber with live position pill
-                                val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
-                                FastScrollScrubber(
-                                    totalItems = state.nodes.size,
-                                    firstVisibleIndex = firstVisibleIndex,
-                                    currentPage = currentPage,
-                                    totalPages = totalPages,
-                                    currentHeading = currentHeadingText,
-                                    onScrollToFraction = { fraction ->
-                                        coroutineScope.launch {
-                                            val targetIndex = (fraction * (state.nodes.size - 1)).roundToInt().coerceIn(0, state.nodes.size - 1)
-                                            listState.scrollToItem(targetIndex)
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (sheetLandmarks.size > 1) {
+                                    val firstVis = listState.firstVisibleItemIndex
+                                    val activeSheetIdx = remember(firstVis, sheetLandmarks) {
+                                        val match = sheetLandmarks.indexOfLast { it.second <= firstVis }
+                                        if (match >= 0) match else 0
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        tonalElevation = 2.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        ScrollableTabRow(
+                                            selectedTabIndex = activeSheetIdx,
+                                            edgePadding = 12.dp,
+                                            divider = {},
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("sheet_switcher_tabs")
+                                        ) {
+                                            sheetLandmarks.forEachIndexed { sIdx, (sheetName, nodeIdx) ->
+                                                val isSelected = sIdx == activeSheetIdx
+                                                Tab(
+                                                    selected = isSelected,
+                                                    onClick = {
+                                                        userInteractedWithScroll = false
+                                                        coroutineScope.launch {
+                                                            listState.animateScrollToItem(nodeIdx)
+                                                        }
+                                                        if (ttsState.isEnabled) {
+                                                            viewModel.seekToNode(nodeIdx)
+                                                        }
+                                                    },
+                                                    text = {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.GridOn,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Text(
+                                                                text = sheetName,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .semantics {
+                                                            contentDescription = "Sheet ${sIdx + 1} of ${sheetLandmarks.size}: $sheetName" + (if (isSelected) ", selected" else "")
+                                                        }
+                                                )
+                                            }
                                         }
-                                    },
-                                    modifier = Modifier.align(Alignment.CenterEnd)
-                                )
+                                    }
+                                }
+
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    DocumentNodesList(
+                                        nodes = state.nodes,
+                                        listState = listState,
+                                        fontScale = fontScale,
+                                        searchQuery = searchQuery,
+                                        onReadFromHere = { idx ->
+                                            userInteractedWithScroll = false
+                                            viewModel.playFromNode(idx)
+                                        },
+                                        onCopySection = handleCopySection,
+                                        onShareSection = handleShareSection,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+
+                                    // High-performance vertical scrubber with live position pill
+                                    val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+                                    FastScrollScrubber(
+                                        totalItems = state.nodes.size,
+                                        firstVisibleIndex = firstVisibleIndex,
+                                        currentPage = currentPage,
+                                        totalPages = totalPages,
+                                        currentHeading = currentHeadingText,
+                                        onScrollToFraction = { fraction ->
+                                            coroutineScope.launch {
+                                                val targetIndex = (fraction * (state.nodes.size - 1)).roundToInt().coerceIn(0, state.nodes.size - 1)
+                                                listState.scrollToItem(targetIndex)
+                                            }
+                                        },
+                                        modifier = Modifier.align(Alignment.CenterEnd)
+                                    )
+                                }
                             }
                         }
                     }

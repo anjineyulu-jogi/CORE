@@ -23,6 +23,7 @@ import com.core.parser.docx.DocxDocumentParser
 import com.core.parser.pdf.PdfDocumentParser
 import com.core.parser.text.TxtDocumentParser
 import com.core.parser.text.HtmlDocumentParser
+import com.core.parser.spreadsheet.SpreadsheetDocumentParser
 import com.core.app.update.InAppUpdateManager
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.tts.AndroidTtsController
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
             listOf(
                 DocxDocumentParser(),
                 PdfDocumentParser(applicationContext),
+                SpreadsheetDocumentParser(),
                 TxtDocumentParser(),
                 HtmlDocumentParser()
             )
@@ -107,10 +109,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Handle document if opened via external intent (e.g. file manager or share)
-        extractUriFromIntent(intent)?.let { uri ->
-            loadDocumentFromUri(uri)
-        }
+        // Handle document if opened via external intent (e.g. file manager, share, or asset extra)
+        handleIncomingIntent(intent)
 
         setContent {
             CORETheme {
@@ -142,7 +142,10 @@ class MainActivity : ComponentActivity() {
                                 "text/plain",
                                 "text/html",
                                 "text/csv",
-                                "text/tab-separated-values"
+                                "text/tab-separated-values",
+                                "application/csv",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                "application/vnd.ms-excel"
                             )
                         )
                     },
@@ -184,6 +187,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val assetName = intent.getStringExtra("asset") ?: intent.getStringExtra("EXTRA_LOAD_ASSET")
+        if (!assetName.isNullOrBlank()) {
+            loadDocumentFromAsset(assetName, "")
+            return
+        }
         extractUriFromIntent(intent)?.let { uri ->
             loadDocumentFromUri(uri)
         }
@@ -284,6 +297,14 @@ class MainActivity : ComponentActivity() {
             "application/pdf"
         } else if (assetName.endsWith(".txt", ignoreCase = true)) {
             "text/plain"
+        } else if (assetName.endsWith(".csv", ignoreCase = true)) {
+            "text/csv"
+        } else if (assetName.endsWith(".tsv", ignoreCase = true)) {
+            "text/tab-separated-values"
+        } else if (assetName.endsWith(".xlsx", ignoreCase = true) || assetName.endsWith(".xlsm", ignoreCase = true)) {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        } else if (assetName.endsWith(".xls", ignoreCase = true)) {
+            "application/vnd.ms-excel"
         } else {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         }
@@ -441,9 +462,15 @@ class MainActivity : ComponentActivity() {
                             return "application/pdf"
                         }
                         if (header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) {
+                            if (name.endsWith(".xlsx", ignoreCase = true) || name.endsWith(".xlsm", ignoreCase = true)) {
+                                return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            }
                             return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         }
                         if (header[0] == 0xD0.toByte() && header[1] == 0xCF.toByte() && header[2] == 0x11.toByte() && header[3] == 0xE0.toByte()) {
+                            if (name.endsWith(".xls", ignoreCase = true)) {
+                                return "application/vnd.ms-excel"
+                            }
                             return "application/msword"
                         }
                     }
@@ -491,6 +518,9 @@ class MainActivity : ComponentActivity() {
 
     private fun inferMimeTypeFromName(name: String): String {
         return when {
+            name.endsWith(".xlsx", ignoreCase = true) || name.endsWith(".xlsm", ignoreCase = true) ->
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            name.endsWith(".xls", ignoreCase = true) -> "application/vnd.ms-excel"
             name.endsWith(".docx", ignoreCase = true) ->
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             name.endsWith(".doc", ignoreCase = true) -> "application/msword"

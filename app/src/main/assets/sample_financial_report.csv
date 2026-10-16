@@ -1,0 +1,8 @@
+Quarter,Department,Revenue,Expenses,Net Profit,Status
+Q1 2026,Engineering,$450000,$280000,$170000,On Track
+Q1 2026,Marketing,$180000,$125000,$55000,Under Budget
+Q1 2026,Operations,$320000,$210000,$110000,On Track
+Q2 2026,Engineering,$520000,$310000,$210000,Exceeded
+Q2 2026,Marketing,$220000,$140000,$80000,On Track
+Q2 2026,Operations,$360000,$240000,$120000,On Track
+Total,All Departments,$2050000,$1305000,$745000,Approved

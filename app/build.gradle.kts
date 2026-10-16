@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.0.13-beta"
+        versionCode = 15
+        versionName = "1.0.14-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -122,6 +122,7 @@ dependencies {
     implementation(project(":core:parser-api"))
     implementation(project(":feature:parser-docx"))
     implementation(project(":feature:parser-pdf"))
+    implementation(project(":feature:parser-spreadsheet"))
     implementation(project(":feature:viewer"))
 
     implementation(libs.androidx.core.ktx)

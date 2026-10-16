@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -217,8 +218,15 @@ private fun DocumentRecordCard(
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
+                val isSpreadsheet = record.mimeType.contains("sheet") ||
+                    record.mimeType.contains("excel") ||
+                    record.mimeType.contains("csv") ||
+                    record.displayName.endsWith(".xlsx", ignoreCase = true) ||
+                    record.displayName.endsWith(".xls", ignoreCase = true) ||
+                    record.displayName.endsWith(".csv", ignoreCase = true) ||
+                    record.displayName.endsWith(".tsv", ignoreCase = true)
                 Icon(
-                    imageVector = Icons.Default.Description,
+                    imageVector = if (isSpreadsheet) Icons.Default.GridOn else Icons.Default.Description,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(24.dp)

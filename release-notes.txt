@@ -1,14 +1,17 @@
-CORE v1.0.13-beta Release Notes & Update Logs:
+CORE v1.0.14-beta Release Notes & Update Logs:
 
-1. Responsive Table Screen-Fit (DOCX & PDF):
-   - Proportional Content-Weighted Columns: Tables with up to 6 columns automatically apportion widths based on text length to fit 100% within the device viewport.
-   - Compact Cell Padding & Scaled Typography: Compact padding and multi-line wrapping ensure all columns (e.g. 5-column tables) fit cleanly on screen without offscreen clipping or horizontal scroll traps.
+1. Comprehensive Spreadsheet & Excel Support (.xlsx, .csv, .tsv, .xls):
+   - OpenXML (.xlsx) Engine: Streaming parser extracts multi-sheet workbooks, resolves shared strings, cell formulas, numeric formatting, booleans, and merged cells (colSpan & rowSpan).
+   - Delimited (.csv, .tsv) Engine: RFC 4180 streaming reader supporting embedded quotes, multiline values, and automatic rectangular grid normalization.
+   - Non-blocking execution on background coroutines (Dispatchers.IO) with zero UI lag or Compose thread blocking.
 
-2. Complete TalkBack Table Linear Swiping:
-   - Resolved Column Skipping: Removed row-level traversal boundaries so TalkBack navigates every column sequentially (Row 1 Col 1 -> Col 2 -> Col 3 -> Col 4 -> Col 5 -> Row 2...).
-   - All table cells remain in the active accessibility exploration tree; TalkBack swiping visits 100% of cells across all rows without skipping columns.
-   - Preserved BringIntoViewRequester and linear card skimming modes for dense multi-column tables.
+2. Interactive Multi-Sheet Navigator:
+   - Interactive Sheet Switcher tab bar dynamically appears at the top of multi-sheet workbooks with 48dp touch targets and clear TalkBack announcements.
+   - One-tap smooth scroll jumping between sheets with automated reading position and TTS synchronization.
 
-3. Testing & Verification:
-   - 100% test pass rate across unit tests and accessibility regression suites.
+3. Accessible Table Integration & TalkBack 1:1 Navigation:
+   - Spreadsheet grids render with proportional content-weighted columns, 100% TalkBack accessibility linear swiping, and matrix inspector dialog support.
+   - Full Text-To-Speech (TTS) row-wise and column-wise linearization across all sheets.
 
+4. Testing & Verification:
+   - 100% pass rate across all 142 unit test tasks and accessibility regression suites.

@@ -52,8 +52,12 @@ class DocumentParserRegistry(
                     val pdfParser = parsers.firstOrNull { it.canParse("application/pdf") }
                     if (pdfParser != null) return pdfParser
                 }
-                // Zip/DOCX: PK\x03\x04 (0x50, 0x4B, 0x03, 0x04)
+                // Zip/DOCX/XLSX: PK\x03\x04 (0x50, 0x4B, 0x03, 0x04)
                 if (header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) {
+                    if (mimeType.contains("sheet", ignoreCase = true) || mimeType.contains("excel", ignoreCase = true) || mimeType.endsWith(".xlsx", ignoreCase = true)) {
+                        val xlsxParser = parsers.firstOrNull { it.canParse("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") }
+                        if (xlsxParser != null) return xlsxParser
+                    }
                     val docxParser = parsers.firstOrNull { it.canParse("application/vnd.openxmlformats-officedocument.wordprocessingml.document") }
                     if (docxParser != null) return docxParser
                 }

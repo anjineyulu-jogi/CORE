@@ -385,4 +385,74 @@ class StressAndEdgeCaseTest {
 
         assertTrue("Search across 1,000 nodes should take < 20ms, took ${searchElapsed}ms", searchElapsed < 20)
     }
+
+    // =========================================================================
+    // 8. SPREADSHEET TABLE STRUCTURE & MULTI-SHEET TTS LINEARIZATION
+    // =========================================================================
+
+    @Test
+    fun testMultiSheetWorkbookLinearization() {
+        val sheet1Table = DocumentNode.Table(
+            readingOrder = 1,
+            rows = listOf(
+                TableRow(listOf(TableCell("Region", isHeader = true), TableCell("Revenue", isHeader = true))),
+                TableRow(listOf(TableCell("North"), TableCell("$450,000"))),
+                TableRow(listOf(TableCell("South"), TableCell("$320,000")))
+            )
+        )
+        val sheet2Table = DocumentNode.Table(
+            readingOrder = 4,
+            rows = listOf(
+                TableRow(listOf(TableCell("Quarter", isHeader = true), TableCell("Margin", isHeader = true))),
+                TableRow(listOf(TableCell("Q1"), TableCell("24.5%"))),
+                TableRow(listOf(TableCell("Q2"), TableCell("28.1%")))
+            )
+        )
+
+        val workbookNodes = listOf(
+            DocumentNode.Heading(readingOrder = 0, text = "Sheet: Regional Revenue", level = 1, isBold = true),
+            sheet1Table,
+            DocumentNode.PageBreak(readingOrder = 2, pageNumber = 1, totalPages = 2),
+            DocumentNode.Heading(readingOrder = 3, text = "Sheet: Margin Targets", level = 1, isBold = true),
+            sheet2Table,
+            DocumentNode.PageBreak(readingOrder = 5, pageNumber = 2, totalPages = 2)
+        )
+
+        assertEquals(6, workbookNodes.size)
+
+        // Verify TTS linearization of sheet 1 table
+        val s1Text = AndroidTtsController.linearizeTableRowWise(sheet1Table)
+        assertTrue(s1Text.contains("Table with 3 rows"))
+        assertTrue(s1Text.contains("Row 1: Region: North, Revenue: $450,000"))
+
+        // Verify TTS linearization of sheet 2 table
+        val s2Text = AndroidTtsController.linearizeTableColumnWise(sheet2Table)
+        assertTrue(s2Text.contains("Table by column with 2 columns"))
+        assertTrue(s2Text.contains("Column Quarter with values: Q1, Q2"))
+        assertTrue(s2Text.contains("Column Margin with values: 24.5%, 28.1%"))
+    }
+
+    @Test
+    fun testDenseSpreadsheetTableLinearizationPerformance() {
+        // 200 rows x 6 columns = 1,200 cells
+        val headers = TableRow((1..6).map { TableCell("Col$it", isHeader = true) })
+        val rows = mutableListOf(headers)
+        for (r in 1..200) {
+            rows.add(TableRow((1..6).map { TableCell("Val_${r}_$it") }))
+        }
+        val denseTable = DocumentNode.Table(readingOrder = 0, rows = rows)
+
+        val rowElapsed = measureTimeMillis {
+            val text = AndroidTtsController.linearizeTableRowWise(denseTable)
+            assertTrue(text.isNotBlank())
+        }
+
+        val colElapsed = measureTimeMillis {
+            val text = AndroidTtsController.linearizeTableColumnWise(denseTable)
+            assertTrue(text.isNotBlank())
+        }
+
+        assertTrue("Row-wise linearization of 1,200 cells should take < 100ms, took ${rowElapsed}ms", rowElapsed < 100)
+        assertTrue("Column-wise linearization of 1,200 cells should take < 100ms, took ${colElapsed}ms", colElapsed < 100)
+    }
 }

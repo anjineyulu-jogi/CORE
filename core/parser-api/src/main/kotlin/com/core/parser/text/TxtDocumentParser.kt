@@ -18,18 +18,14 @@ class TxtDocumentParser : DocumentParser {
     override val engineName: String = "TXT_PARSER"
 
     override val supportedMimeTypes: Set<String> = setOf(
-        "text/plain",
-        "text/csv",
-        "text/tab-separated-values"
+        "text/plain"
     )
 
     override fun canParse(mimeType: String): Boolean {
         val lower = mimeType.lowercase()
         return supportedMimeTypes.any { lower.contains(it) } ||
             lower.endsWith(".txt") ||
-            lower.endsWith(".log") ||
-            lower.endsWith(".csv") ||
-            lower.endsWith(".tsv")
+            lower.endsWith(".log")
     }
 
     override suspend fun parse(inputStream: InputStream): List<DocumentNode> = withContext(Dispatchers.IO) {
