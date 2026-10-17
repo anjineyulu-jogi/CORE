@@ -552,13 +552,25 @@ class MainActivity : ComponentActivity() {
                             return "application/pdf"
                         }
                         if (header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) {
-                            if (name.endsWith(".xlsx", ignoreCase = true) || name.endsWith(".xlsm", ignoreCase = true)) {
+                            if (name.endsWith(".xlsx", ignoreCase = true) ||
+                                name.endsWith(".xlsm", ignoreCase = true) ||
+                                fallback.contains("sheet", ignoreCase = true) ||
+                                fallback.contains("excel", ignoreCase = true)
+                            ) {
                                 return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                             }
+                            // Deep inspection of zip entries if ambiguous
+                            try {
+                                java.util.zip.ZipFile(file).use { zip ->
+                                    if (zip.getEntry("xl/workbook.xml") != null) {
+                                        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    }
+                                }
+                            } catch (_: Exception) {}
                             return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         }
                         if (header[0] == 0xD0.toByte() && header[1] == 0xCF.toByte() && header[2] == 0x11.toByte() && header[3] == 0xE0.toByte()) {
-                            if (name.endsWith(".xls", ignoreCase = true)) {
+                            if (name.endsWith(".xls", ignoreCase = true) || fallback.contains("excel", ignoreCase = true)) {
                                 return "application/vnd.ms-excel"
                             }
                             return "application/msword"

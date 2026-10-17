@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -36,15 +37,16 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /**
- * Accessible "Go to Page" navigation dialog.
- * Allows jumping to any page via direct numeric input or an interactive slider.
+ * Accessible "Go to Page" / "Jump to Sheet" navigation dialog.
+ * Allows jumping to any page or spreadsheet sheet via direct numeric input or an interactive slider.
  */
 @Composable
 fun GoToPageDialog(
     currentPage: Int,
     totalPages: Int,
     onPageSelected: (Int) -> Unit,
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    isSpreadsheet: Boolean = false
 ) {
     var inputPageText by remember { mutableStateOf(currentPage.toString()) }
     var sliderValue by remember { mutableFloatStateOf(currentPage.toFloat()) }
@@ -60,14 +62,14 @@ fun GoToPageDialog(
         onDismissRequest = onDismissRequest,
         icon = {
             Icon(
-                imageVector = Icons.Default.FindInPage,
+                imageVector = if (isSpreadsheet) Icons.Default.GridOn else Icons.Default.FindInPage,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
         },
         title = {
             Text(
-                text = "Go to Page",
+                text = if (isSpreadsheet) "Jump to Sheet" else "Go to Page",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -75,7 +77,7 @@ fun GoToPageDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Page $currentPage of $totalPages",
+                    text = if (isSpreadsheet) "Sheet $currentPage of $totalPages" else "Page $currentPage of $totalPages",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -95,7 +97,7 @@ fun GoToPageDialog(
                             isError = digits.isNotEmpty() && (parsed == null || parsed < 1 || parsed > totalPages)
                         }
                     },
-                    label = { Text("Page Number (1-$totalPages)") },
+                    label = { Text(if (isSpreadsheet) "Sheet Number (1-$totalPages)" else "Page Number (1-$totalPages)") },
                     singleLine = true,
                     isError = isError,
                     supportingText = if (isError) {

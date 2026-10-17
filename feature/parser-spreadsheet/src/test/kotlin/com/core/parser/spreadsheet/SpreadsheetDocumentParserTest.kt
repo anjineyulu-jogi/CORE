@@ -223,6 +223,65 @@ class SpreadsheetDocumentParserTest {
     }
 
     @Test
+    fun testXlsxParser_verticalMergeNoColumnShift() = runBlocking {
+        // A1:A2 merged (Category). B1 = Sub1, B2 = Sub2.
+        // In row 1 (0-based index 1), column A must contain continuation and B must remain at column 1.
+        val xlsxBytes = buildSampleXlsx(
+            sheets = listOf(
+                SampleSheet(
+                    name = "VerticalMerge",
+                    sharedStrings = listOf("Category", "Sub1", "Sub2"),
+                    rows = listOf(
+                        listOf(CellSpec("A1", "s", "0"), CellSpec("B1", "s", "1")),
+                        listOf(CellSpec("B2", "s", "2"))
+                    ),
+                    merges = listOf("A1:A2")
+                )
+            )
+        )
+
+        val nodes = parser.parse(ByteArrayInputStream(xlsxBytes))
+        val table = nodes.filterIsInstance<DocumentNode.Table>().first()
+        assertEquals(2, table.rows.size)
+
+        // Row 0: Category, Sub1
+        assertEquals("Category", table.rows[0].cells[0].text)
+        assertEquals("Sub1", table.rows[0].cells[1].text)
+
+        // Row 1: Category (continuation cell at col 0), Sub2 (at col 1)
+        assertEquals("Category", table.rows[1].cells[0].text)
+        assertEquals("Sub2", table.rows[1].cells[1].text)
+    }
+
+    @Test
+    fun testXlsxParser_preservesIntentionalBlankSpacerRow() = runBlocking {
+        // Row 1: Header (A1, B1)
+        // Row 2: <blank row>
+        // Row 3: Data (A3, B3)
+        val xlsxBytes = buildSampleXlsx(
+            sheets = listOf(
+                SampleSheet(
+                    name = "SpacerRow",
+                    sharedStrings = listOf("TitleA", "TitleB", "DataA", "DataB"),
+                    rows = listOf(
+                        listOf(CellSpec("A1", "s", "0"), CellSpec("B1", "s", "1")),
+                        emptyList(),
+                        listOf(CellSpec("A3", "s", "2"), CellSpec("B3", "s", "3"))
+                    )
+                )
+            )
+        )
+
+        val nodes = parser.parse(ByteArrayInputStream(xlsxBytes))
+        val table = nodes.filterIsInstance<DocumentNode.Table>().first()
+        // Must preserve 3 rows: Header, Spacer Row, Data
+        assertEquals(3, table.rows.size)
+        assertEquals("TitleA", table.rows[0].cells[0].text)
+        assertTrue(table.rows[1].cells.all { it.text.isBlank() })
+        assertEquals("DataA", table.rows[2].cells[0].text)
+    }
+
+    @Test
     fun testSpreadsheetParser_stressTest() = runBlocking {
         // Build 100 rows x 10 cols = 1,000 cells CSV
         val sb = StringBuilder()

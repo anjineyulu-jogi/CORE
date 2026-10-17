@@ -192,6 +192,15 @@ fun DocumentViewerScreen(
     }
 
     val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
+    val isSpreadsheet = (uiState as? DocumentUiState.Success)?.meta?.isSpreadsheet == true
+
+    // Spreadsheets do not use speech/TTS player
+    LaunchedEffect(isSpreadsheet) {
+        if (isSpreadsheet && ttsState.isEnabled) {
+            viewModel.toggleTts(false)
+        }
+    }
+
     var initialPositionRestored by remember(nodes) { mutableStateOf(false) }
     var lastHandledScrollIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -329,7 +338,7 @@ fun DocumentViewerScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = uiState is DocumentUiState.Success && tocItems.isNotEmpty(),
+        gesturesEnabled = !isSpreadsheet && uiState is DocumentUiState.Success && tocItems.isNotEmpty(),
         drawerContent = {
             TableOfContentsDrawer(
                 headings = tocItems,
@@ -406,7 +415,11 @@ fun DocumentViewerScreen(
                                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .clickable { showGoToPageDialog = true }
                                         .clearAndSetSemantics {
-                                            contentDescription = "Page $currentPage of $totalPages. Double tap to choose page"
+                                            contentDescription = if (isSpreadsheet) {
+                                                "Sheet $currentPage of $totalPages. Double tap to choose sheet"
+                                            } else {
+                                                "Page $currentPage of $totalPages. Double tap to choose page"
+                                            }
                                         }
                                 ) {
                                     Box(
@@ -414,7 +427,7 @@ fun DocumentViewerScreen(
                                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     ) {
                                         Text(
-                                            text = "$currentPage / $totalPages",
+                                            text = if (isSpreadsheet) "Sheet $currentPage / $totalPages" else "$currentPage / $totalPages",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary,
@@ -422,7 +435,7 @@ fun DocumentViewerScreen(
                                         )
                                     }
                                 }
-                                if (tocItems.isNotEmpty()) {
+                                if (!isSpreadsheet && tocItems.isNotEmpty()) {
                                     IconButton(
                                         onClick = {
                                             coroutineScope.launch { drawerState.open() }
@@ -444,13 +457,13 @@ fun DocumentViewerScreen(
                                     val firstVisible = listState.firstVisibleItemIndex
                                     val snippet = nodes.getOrNull(firstVisible)?.let { node ->
                                         when (node) {
-                                            is DocumentNode.Heading -> node.text
-                                            is DocumentNode.Paragraph -> node.text.take(60)
-                                            is DocumentNode.ListItem -> node.text.take(60)
-                                            is DocumentNode.Link -> node.text
-                                            is DocumentNode.Image -> node.contentDescription
-                                            is DocumentNode.Table -> "Table (${node.rows.size} rows)"
-                                            is DocumentNode.PageBreak -> "Page ${node.pageNumber} of ${node.totalPages}"
+                                             is DocumentNode.Heading -> node.text
+                                             is DocumentNode.Paragraph -> node.text.take(60)
+                                             is DocumentNode.ListItem -> node.text.take(60)
+                                             is DocumentNode.Link -> node.text
+                                             is DocumentNode.Image -> node.contentDescription
+                                             is DocumentNode.Table -> "Table (${node.rows.size} rows)"
+                                             is DocumentNode.PageBreak -> if (isSpreadsheet) "Sheet ${node.pageNumber} of ${node.totalPages}" else "Page ${node.pageNumber} of ${node.totalPages}"
                                         }
                                     } ?: "Section #$firstVisible"
                                     viewModel.addBookmark(firstVisible, snippet)
@@ -462,26 +475,28 @@ fun DocumentViewerScreen(
                                         contentDescription = "Bookmark Current Section"
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        val newEnabled = !ttsState.isEnabled
-                                        viewModel.toggleTts(newEnabled)
-                                        if (newEnabled) {
-                                            onBookmarkAdded?.invoke("Speech enabled")
-                                        } else {
-                                            onBookmarkAdded?.invoke("Speech disabled")
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                        .size(48.dp)
-                                        .testTag("tts_toggle")
-                                ) {
-                                    Icon(
-                                        imageVector = if (ttsState.isEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                                        contentDescription = if (ttsState.isEnabled) "Turn speech off" else "Turn speech on",
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                if (!isSpreadsheet) {
+                                    IconButton(
+                                        onClick = {
+                                            val newEnabled = !ttsState.isEnabled
+                                            viewModel.toggleTts(newEnabled)
+                                            if (newEnabled) {
+                                                onBookmarkAdded?.invoke("Speech enabled")
+                                            } else {
+                                                onBookmarkAdded?.invoke("Speech disabled")
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .size(48.dp)
+                                            .testTag("tts_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (ttsState.isEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                            contentDescription = if (ttsState.isEnabled) "Turn speech off" else "Turn speech on",
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -490,7 +505,7 @@ fun DocumentViewerScreen(
             },
             bottomBar = {
                 if (uiState is DocumentUiState.Success && (uiState as DocumentUiState.Success).nodes.isNotEmpty()) {
-                    if (ttsState.isEnabled) {
+                    if (!isSpreadsheet && ttsState.isEnabled) {
                         TtsBottomBar(
                             ttsState = ttsState,
                             currentPage = currentPage,
@@ -563,7 +578,7 @@ fun DocumentViewerScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
-                    } else {
+                    } else if (!isSpreadsheet) {
                         DocumentNavigationBar(
                             currentPage = currentPage,
                             totalPages = totalPages,
@@ -774,7 +789,8 @@ fun DocumentViewerScreen(
                     }
                 }
             },
-            onDismissRequest = { showGoToPageDialog = false }
+            onDismissRequest = { showGoToPageDialog = false },
+            isSpreadsheet = isSpreadsheet
         )
     }
 }

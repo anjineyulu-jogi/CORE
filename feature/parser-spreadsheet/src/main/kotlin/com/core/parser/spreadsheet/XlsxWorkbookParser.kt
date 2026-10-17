@@ -264,15 +264,11 @@ object XlsxWorkbookParser {
 
         // Map cells by (row, col) coordinates
         val cellMap = mutableMapOf<Pair<Int, Int>, TableCell>()
-        var maxRow = 0
-        var maxCol = 0
-
         val rowNodes = doc.getElementsByTagName("row")
         for (r in 0 until rowNodes.length) {
             val rowEl = rowNodes.item(r) as? Element ?: continue
             val rowNumAttr = rowEl.getAttribute("r")
             val explicitRowIndex = rowNumAttr.toIntOrNull()?.minus(1) ?: r
-            if (explicitRowIndex > maxRow) maxRow = explicitRowIndex
 
             var lastColIndex = 0
             val cNodes = rowEl.getElementsByTagName("c")
@@ -285,9 +281,6 @@ object XlsxWorkbookParser {
                     Pair(lastColIndex, explicitRowIndex)
                 }
                 lastColIndex = cellCol + 1
-
-                if (cellRow > maxRow) maxRow = cellRow
-                if (cellCol > maxCol) maxCol = cellCol
 
                 val cellType = cEl.getAttribute("t")
                 val text = extractCellValue(cEl, cellType, sharedStrings)
@@ -315,22 +308,57 @@ object XlsxWorkbookParser {
             }
         }
 
-        if (cellMap.isEmpty()) {
+        val populatedCells = cellMap.filter { it.value.text.isNotBlank() }
+        if (populatedCells.isEmpty() && mergedRegions.isEmpty()) {
             return emptyList()
         }
 
-        // Reconstruct table rows
+        var minRow = populatedCells.keys.minOfOrNull { it.first } ?: 0
+        var maxRow = populatedCells.keys.maxOfOrNull { it.first } ?: 0
+        val minCol = 0
+        var maxCol = populatedCells.keys.maxOfOrNull { it.second } ?: 0
+
+        for (m in mergedRegions) {
+            minRow = minOf(minRow, m.startRow)
+            maxRow = maxOf(maxRow, m.endRow)
+            maxCol = maxOf(maxCol, m.endCol)
+        }
+
+        // Reconstruct table rows with accurate grid coordinates
         val tableRows = mutableListOf<TableRow>()
-        for (r in 0..maxRow) {
+        var consecutiveEmptyRows = 0
+
+        for (r in minRow..maxRow) {
             val rowCells = mutableListOf<TableCell>()
-            var c = 0
+            var c = minCol
             while (c <= maxCol) {
-                // If this coordinate is covered by an earlier merge (and not the start cell), skip it
-                val isCovered = mergedRegions.any { m ->
-                    r in m.startRow..m.endRow && c in m.startCol..m.endCol && !(r == m.startRow && c == m.startCol)
+                // Check if this coordinate is covered by a vertical merge starting at an earlier row
+                val verticalParent = mergedRegions.firstOrNull { m ->
+                    r in (m.startRow + 1)..m.endRow && c == m.startCol
                 }
 
-                if (isCovered) {
+                if (verticalParent != null) {
+                    val parentCell = cellMap[Pair(verticalParent.startRow, verticalParent.startCol)]
+                    val span = (verticalParent.endCol - verticalParent.startCol + 1).coerceAtLeast(1)
+                    rowCells.add(
+                        TableCell(
+                            text = parentCell?.text ?: "",
+                            isHeader = (r == minRow),
+                            colSpan = span,
+                            rowSpan = 1,
+                            alignment = parentCell?.alignment ?: TextAlignment.LEFT,
+                            isBold = (r == minRow)
+                        )
+                    )
+                    c += span
+                    continue
+                }
+
+                // Check if this coordinate is covered horizontally (interior cell of a merge)
+                val isCoveredHorizontally = mergedRegions.any { m ->
+                    r in m.startRow..m.endRow && c in (m.startCol + 1)..m.endCol
+                }
+                if (isCoveredHorizontally) {
                     c++
                     continue
                 }
@@ -340,22 +368,31 @@ object XlsxWorkbookParser {
                     rowCells.add(existingCell)
                     c += existingCell.colSpan
                 } else {
-                    // Empty spacer cell
+                    // Empty spacer cell in this grid position
                     rowCells.add(
                         TableCell(
                             text = "",
-                            isHeader = (r == 0),
+                            isHeader = (r == minRow),
                             colSpan = 1,
                             rowSpan = 1,
                             alignment = TextAlignment.LEFT,
-                            isBold = (r == 0)
+                            isBold = (r == minRow)
                         )
                     )
                     c++
                 }
             }
-            if (rowCells.isNotEmpty() && rowCells.any { it.text.isNotBlank() }) {
+
+            val hasContent = rowCells.any { it.text.isNotBlank() }
+            if (hasContent) {
+                consecutiveEmptyRows = 0
                 tableRows.add(TableRow(cells = rowCells))
+            } else {
+                // Preserve up to 1 intentional spacer row between data blocks
+                if (consecutiveEmptyRows < 1 && tableRows.isNotEmpty() && r < maxRow) {
+                    consecutiveEmptyRows++
+                    tableRows.add(TableRow(cells = rowCells))
+                }
             }
         }
 

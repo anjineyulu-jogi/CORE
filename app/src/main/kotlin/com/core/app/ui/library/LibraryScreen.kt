@@ -18,13 +18,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Subject
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,7 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -174,12 +180,95 @@ fun LibraryScreen(
     }
 }
 
+data class DocumentFormatInfo(
+    val badgeText: String,
+    val talkBackLabel: String,
+    val icon: ImageVector,
+    val containerColor: Color,
+    val contentColor: Color
+)
+
+fun resolveDocumentFormat(displayName: String, mimeType: String): DocumentFormatInfo {
+    val nameLower = displayName.lowercase()
+    val mimeLower = mimeType.lowercase()
+
+    return when {
+        mimeLower.contains("sheet") || mimeLower.contains("excel") || nameLower.endsWith(".xlsx") || nameLower.endsWith(".xlsm") || nameLower.endsWith(".xls") -> {
+            DocumentFormatInfo(
+                badgeText = "EXCEL",
+                talkBackLabel = "Excel Spreadsheet",
+                icon = Icons.Default.GridOn,
+                containerColor = Color(0xFF107C41).copy(alpha = 0.15f),
+                contentColor = Color(0xFF0E6937)
+            )
+        }
+        mimeLower.contains("csv") || nameLower.endsWith(".csv") -> {
+            DocumentFormatInfo(
+                badgeText = "CSV",
+                talkBackLabel = "CSV Spreadsheet",
+                icon = Icons.Default.GridOn,
+                containerColor = Color(0xFF00796B).copy(alpha = 0.15f),
+                contentColor = Color(0xFF00695C)
+            )
+        }
+        mimeLower.contains("tab-separated") || nameLower.endsWith(".tsv") -> {
+            DocumentFormatInfo(
+                badgeText = "TSV",
+                talkBackLabel = "TSV Spreadsheet",
+                icon = Icons.Default.GridOn,
+                containerColor = Color(0xFF00796B).copy(alpha = 0.15f),
+                contentColor = Color(0xFF00695C)
+            )
+        }
+        mimeLower.contains("word") || mimeLower.contains("msword") || nameLower.endsWith(".docx") || nameLower.endsWith(".doc") -> {
+            DocumentFormatInfo(
+                badgeText = "DOCX",
+                talkBackLabel = "Word Document",
+                icon = Icons.AutoMirrored.Filled.Article,
+                containerColor = Color(0xFF2B579A).copy(alpha = 0.15f),
+                contentColor = Color(0xFF1E3F70)
+            )
+        }
+        mimeLower.contains("pdf") || nameLower.endsWith(".pdf") -> {
+            DocumentFormatInfo(
+                badgeText = "PDF",
+                talkBackLabel = "PDF Document",
+                icon = Icons.Default.PictureAsPdf,
+                containerColor = Color(0xFFD32F2F).copy(alpha = 0.15f),
+                contentColor = Color(0xFFB71C1C)
+            )
+        }
+        mimeLower.contains("text/plain") || nameLower.endsWith(".txt") || nameLower.endsWith(".log") -> {
+            DocumentFormatInfo(
+                badgeText = "TXT",
+                talkBackLabel = "Plain Text Document",
+                icon = Icons.AutoMirrored.Filled.Subject,
+                containerColor = Color(0xFF546E7A).copy(alpha = 0.15f),
+                contentColor = Color(0xFF37474F)
+            )
+        }
+        else -> {
+            DocumentFormatInfo(
+                badgeText = "DOC",
+                talkBackLabel = "Document",
+                icon = Icons.Default.Description,
+                containerColor = Color(0xFF5C6BC0).copy(alpha = 0.15f),
+                contentColor = Color(0xFF3949AB)
+            )
+        }
+    }
+}
+
 @Composable
 private fun DocumentRecordCard(
     record: DocumentRecord,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val formatInfo = remember(record.displayName, record.mimeType) {
+        resolveDocumentFormat(record.displayName, record.mimeType)
+    }
+
     val formattedTime = remember(record.lastOpenedTimestamp) {
         formatRelativeTime(record.lastOpenedTimestamp)
     }
@@ -189,8 +278,12 @@ private fun DocumentRecordCard(
         else "0 B"
     }
 
-    val positionDesc = if (record.lastReadPage > 1) " Last read at page ${record.lastReadPage}." else ""
-    val a11yDescription = "Document: ${record.displayName}, size: $formattedSize, opened $formattedTime.$positionDesc Double tap to read."
+    val isSpreadsheet = formatInfo.badgeText in listOf("EXCEL", "CSV", "TSV")
+    val positionDesc = if (record.lastReadPage > 1) {
+        if (isSpreadsheet) " Last viewed at sheet ${record.lastReadPage}."
+        else " Last read at page ${record.lastReadPage}."
+    } else ""
+    val a11yDescription = "${formatInfo.talkBackLabel}: ${record.displayName}, format ${formatInfo.badgeText}, size: $formattedSize, opened $formattedTime.$positionDesc Double tap to read."
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -215,20 +308,13 @@ private fun DocumentRecordCard(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(formatInfo.containerColor),
                 contentAlignment = Alignment.Center
             ) {
-                val isSpreadsheet = record.mimeType.contains("sheet") ||
-                    record.mimeType.contains("excel") ||
-                    record.mimeType.contains("csv") ||
-                    record.displayName.endsWith(".xlsx", ignoreCase = true) ||
-                    record.displayName.endsWith(".xls", ignoreCase = true) ||
-                    record.displayName.endsWith(".csv", ignoreCase = true) ||
-                    record.displayName.endsWith(".tsv", ignoreCase = true)
                 Icon(
-                    imageVector = if (isSpreadsheet) Icons.Default.GridOn else Icons.Default.Description,
+                    imageVector = formatInfo.icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = formatInfo.contentColor,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -236,14 +322,34 @@ private fun DocumentRecordCard(
             Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = record.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = formatInfo.containerColor,
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Text(
+                            text = formatInfo.badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = formatInfo.contentColor,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = record.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -257,8 +363,9 @@ private fun DocumentRecordCard(
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.outline
                         )
+                        val pageOrSheetLabel = if (isSpreadsheet) "Sheet ${record.lastReadPage}" else "Page ${record.lastReadPage}"
                         Text(
-                            text = "Page ${record.lastReadPage}",
+                            text = pageOrSheetLabel,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium

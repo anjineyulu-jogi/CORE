@@ -16,4 +16,15 @@ data class DocumentMeta(
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ignoreCase = true
         ) || mimeType.equals("application/msword", ignoreCase = true) || name.endsWith(".docx", ignoreCase = true)
+
+    val isSpreadsheet: Boolean
+        get() = mimeType.contains("sheet", ignoreCase = true) ||
+            mimeType.contains("excel", ignoreCase = true) ||
+            mimeType.contains("csv", ignoreCase = true) ||
+            mimeType.contains("tab-separated", ignoreCase = true) ||
+            name.endsWith(".xlsx", ignoreCase = true) ||
+            name.endsWith(".xlsm", ignoreCase = true) ||
+            name.endsWith(".xls", ignoreCase = true) ||
+            name.endsWith(".csv", ignoreCase = true) ||
+            name.endsWith(".tsv", ignoreCase = true)
 }
