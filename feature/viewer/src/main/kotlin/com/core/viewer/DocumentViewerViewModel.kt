@@ -245,6 +245,24 @@ class DocumentViewerViewModel(
      * Loads and parses a document from an input stream.
      * Enforces non-blocking execution by reading the stream and parsing on Dispatchers.IO.
      */
+    /**
+     * Shows nodes that were already extracted, such as an OCR scan.
+     * Does not call the PDF, Word, or spreadsheet parsers.
+     */
+    fun openPreparedDocument(meta: DocumentMeta, nodes: List<DocumentNode>) {
+        documentLoadJob?.cancel()
+        documentLoadJob = viewModelScope.launch {
+            _uiState.value = DocumentUiState.Loading(documentName = meta.name)
+            clearSearch()
+            val processed = ensurePageBreaks(nodes, meta)
+            _uiState.value = if (processed.isEmpty()) {
+                DocumentUiState.Error(message = "No text was found in the scan.")
+            } else {
+                DocumentUiState.Success(meta = meta, nodes = processed)
+            }
+        }
+    }
+
     fun loadDocument(
         meta: DocumentMeta,
         openInputStream: () -> InputStream?

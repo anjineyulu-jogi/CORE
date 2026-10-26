@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,9 +21,11 @@ import com.core.app.data.BookmarkRepository
 import com.core.app.data.DocumentHistoryRepository
 import com.core.app.data.DocumentRecord
 import com.core.app.data.UserPreferencesRepository
+import com.core.app.ocr.ScanTextReader
 import com.core.app.ui.navigation.AppNavigationShell
 import com.core.app.ui.theme.CORETheme
 import com.core.model.DocumentMeta
+import com.core.model.DocumentNode
 import com.core.parser.api.DocumentParserRegistry
 import com.core.parser.docx.DocxDocumentParser
 import com.core.parser.pdf.PdfDocumentParser
@@ -241,6 +244,14 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        val ocrPath = intent.getStringExtra("ocr_file")
+        if (!ocrPath.isNullOrBlank()) {
+            val file = java.io.File(ocrPath)
+            if (file.exists() && isInsideAppStorage(file)) {
+                loadOcrPicture(file)
+                return
+            }
+        }
         val assetName = intent.getStringExtra("asset") ?: intent.getStringExtra("EXTRA_LOAD_ASSET")
         if (!assetName.isNullOrBlank()) {
             loadDocumentFromAsset(assetName, "")
@@ -330,6 +341,41 @@ class MainActivity : ComponentActivity() {
         }
 
         return null
+    }
+
+    private fun loadOcrPicture(file: File) {
+        lifecycleScope.launch {
+            val reader = ScanTextReader(this@MainActivity)
+            try {
+                val nodes = reader.readFile(file)
+                Log.i("CORE_OCR", summarizeOcr(nodes))
+                viewModel.openPreparedDocument(
+                    DocumentMeta(
+                        name = file.nameWithoutExtension.ifBlank { "Scan" },
+                        mimeType = "application/x-core-ocr",
+                        sizeBytes = file.length()
+                    ),
+                    nodes
+                )
+            } catch (error: Throwable) {
+                Log.e("CORE_OCR", "scan failed", error)
+                viewModel.setError(error.message ?: "The scan could not be read.", error)
+            } finally {
+                reader.close()
+            }
+        }
+    }
+
+    private fun summarizeOcr(nodes: List<DocumentNode>): String = nodes.joinToString(" | ") { node ->
+        when (node) {
+            is DocumentNode.Heading -> "H${node.level}:${node.text}"
+            is DocumentNode.Paragraph -> "P:${node.text}"
+            is DocumentNode.Link -> "L:${node.url}"
+            is DocumentNode.ListItem -> "LI:${node.text}"
+            is DocumentNode.Table -> "T:${node.rows.size}x${node.rows.maxOf { it.cells.size }}"
+            is DocumentNode.Image -> "IMG:${node.contentDescription}"
+            is DocumentNode.PageBreak -> "PAGE:${node.pageNumber}"
+        }
     }
 
     private fun loadDocumentFromFile(file: File, displayName: String, fallbackMimeType: String, originalId: String? = null) {

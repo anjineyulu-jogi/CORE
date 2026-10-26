@@ -1,15 +1,9 @@
-CORE v1.0.21-beta
+CORE v1.0.22-beta
 
-Speech
-- Piper now speaks a full sentence while the voice is loading. That pays the one-time slow synthesis before you press play, so the first spoken section starts at roughly the speed of the audio.
-- A leading page announcement is still spoken with the following section.
-- System speech still queues the next section while the current one is playing. Skipping ahead still stops the current section.
-- Turning speech on is saved. If the selected neural voice cannot load, the app keeps system speech enabled.
-- On-device neural speech starts playing the first synthesized piece of a long section while the rest is still being generated.
+Scan reader
+- A new OCR tab at the bottom opens a picture or a scanned PDF and reads it in the same reader used for other documents.
+- Printed text is arranged into headings, paragraphs, lists, links, and page images. Columns that line up are shown as a table.
+- A web address that the scanner misreads as "htps://" is repaired to "https://".
+- PDF, Word, and Excel documents still open through their existing readers.
 
-Storage
-- Cloud backup of app data is off.
-- The app no longer requests all-files access.
-- Documents opened from other apps must be content links. Direct file reads are limited to this app's private storage.
-
-Checked on an API 36 emulator with a matching x86_64 neural library: preparing the voice took 8363 ms. The next 61-character section then took 3874 ms to synthesize 3744 ms of audio. The same section took 9692 ms after a four-word warmup and 10372 ms with no warmup.
+Speech and storage from 1.0.21 are unchanged.

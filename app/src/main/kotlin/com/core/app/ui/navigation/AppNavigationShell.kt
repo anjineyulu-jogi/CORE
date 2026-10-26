@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -74,6 +75,7 @@ import com.core.app.data.UserPreferences
 import com.core.app.data.UserPreferencesRepository
 import com.core.app.ui.about.AboutUsDialog
 import com.core.app.ui.bookmarks.BookmarksScreen
+import com.core.app.ui.ocr.OcrScreen
 import com.core.app.ui.home.HomeScreen
 import com.core.app.ui.library.LibraryScreen
 import com.core.viewer.DocumentUiState
@@ -92,6 +94,7 @@ enum class AppTab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
     LIBRARY("Library", Icons.Default.FolderOpen),
     READER("Reader", Icons.AutoMirrored.Filled.MenuBook),
+    OCR("OCR", Icons.Default.DocumentScanner),
     BOOKMARKS("Bookmarks", Icons.Default.Bookmark)
 }
 
@@ -343,6 +346,7 @@ fun AppNavigationShell(
                                         AppTab.HOME -> "CORE"
                                         AppTab.LIBRARY -> "Document Library"
                                         AppTab.BOOKMARKS -> "Saved Bookmarks"
+                                        AppTab.OCR -> "Scan Reader"
                                         AppTab.READER -> "Document Reader"
                                     }
                                 },
@@ -522,6 +526,15 @@ fun AppNavigationShell(
                                     }
                                 },
                                 onGrantStoragePermissionClick = onGrantStoragePermissionClick
+                            )
+                        }
+
+                        AppTab.OCR -> {
+                            OcrScreen(
+                                onDocumentReady = { meta, nodes ->
+                                    viewModel.openPreparedDocument(meta, nodes)
+                                    currentTab = AppTab.READER
+                                }
                             )
                         }
 

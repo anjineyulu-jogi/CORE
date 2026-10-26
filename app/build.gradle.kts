@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.0.21-beta"
+        versionCode = 23
+        versionName = "1.0.22-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -129,6 +129,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.play.app.update)
+    implementation(libs.mlkit.text.recognition)
     implementation("com.google.firebase:firebase-appdistribution-api-ktx:16.0.0-beta14")
     implementation("com.google.firebase:firebase-appdistribution:16.0.0-beta14")
 
