@@ -1,9 +1,7 @@
-CORE v1.0.22-beta
+CORE v1.0.23-beta
 
-Scan reader
-- A new OCR tab at the bottom opens a picture or a scanned PDF and reads it in the same reader used for other documents.
-- Printed text is arranged into headings, paragraphs, lists, links, and page images. Columns that line up are shown as a table.
-- A web address that the scanner misreads as "htps://" is repaired to "https://".
-- PDF, Word, and Excel documents still open through their existing readers.
+Scan tables
+- Words in the same column stay in one cell, so a name such as "Ada Lovelace" is not split apart.
+- A sentence, list, or link with a wide gap stays ordinary text instead of turning into a table.
 
-Speech and storage from 1.0.21 are unchanged.
+PDF, Word, and Excel readers are unchanged.

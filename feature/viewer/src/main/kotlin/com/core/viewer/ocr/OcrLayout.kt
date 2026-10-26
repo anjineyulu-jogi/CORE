@@ -8,6 +8,8 @@ import kotlin.math.max
 /**
  * Turns recognized scan lines into the same document nodes the reader already speaks.
  * Column structure is estimated from word positions, so tables are marked as estimated.
+ * Words that share a column stay in one cell. A wide gap becomes a table only when
+ * another row uses the same columns.
  */
 object OcrLayout {
     data class Word(
@@ -57,14 +59,14 @@ object OcrLayout {
             }
             var index = 0
             while (index < rows.size) {
-                val tableCount = tableLength(rows, index)
-                if (tableCount >= 2) {
-                    nodes += tableFrom(rows.subList(index, index + tableCount), order)
+                val table = tableSpan(rows, index)
+                if (table != null) {
+                    nodes += tableFrom(table, order)
                     order++
-                    index += tableCount
+                    index += table.size
                 } else {
                     val prose = mutableListOf<Line>()
-                    while (index < rows.size && tableLength(rows, index) < 2) {
+                    while (index < rows.size && tableSpan(rows, index) == null) {
                         prose += rows[index]
                         index++
                     }
@@ -155,36 +157,113 @@ object OcrLayout {
         return grouped.map { Line(it.sortedBy { word -> word.left }) }
     }
 
-    private fun tableLength(rows: List<Line>, start: Int): Int {
-        if (start >= rows.size || !isTabularRow(rows[start])) return 0
-        var end = start + 1
-        while (end < rows.size && isTabularRow(rows[end])) end++
-        val count = end - start
-        if (count < 2) return 0
+    private data class Cell(val text: String, val left: Int)
+
+    /**
+     * Rows that share a column count and column x positions. Null when this
+     * stretch is prose, including a sentence, list, or link with a wide gap.
+     */
+    private fun tableSpan(rows: List<Line>, start: Int): List<List<Cell>>? {
+        if (start >= rows.size || isProseRow(rows[start])) return null
+        val firstCells = splitCells(rows[start])
+        if (firstCells.size < 2) return null
         val tolerance = (rows[start].height * 3).coerceAtLeast(24)
-        val baseLeft = rows[start].words.first().left
-        val baseNext = rows[start].words.getOrNull(1)?.left ?: return 0
-        val aligned = (start until end).count { index ->
-            val words = rows[index].words
-            kotlin.math.abs(words.first().left - baseLeft) <= tolerance &&
-                kotlin.math.abs((words.getOrNull(1)?.left ?: Int.MAX_VALUE) - baseNext) <= tolerance
+        var end = start + 1
+        while (end < rows.size && !isProseRow(rows[end])) {
+            val cells = splitCells(rows[end])
+            if (cells.size < 2) break
+            if (kotlin.math.abs(cells.first().left - firstCells.first().left) > tolerance) break
+            end++
         }
-        return if (aligned >= 2) count else 0
+        if (end - start < 2) return null
+        return sharedColumns(rows.subList(start, end), tolerance)
     }
 
-    private fun isTabularRow(line: Line): Boolean {
-        if (line.words.size < 2) return false
-        if (isLink(line.text) || isListItem(line.text)) return false
-        val gap = line.words.zipWithNext { left, right -> right.left - left.right }.maxOrNull() ?: 0
-        val wordWidth = line.words.map { it.right - it.left }.average()
-        return gap >= max(wordWidth * 1.5, 36.0)
+    private fun sharedColumns(rows: List<Line>, tolerance: Int): List<List<Cell>>? {
+        val preliminary = rows.map { splitCells(it) }
+        val hits = preliminary.flatMapIndexed { row, cells ->
+            cells.map { cell -> row to cell.left }
+        }
+        val stableAnchors = clusterHits(hits, tolerance)
+            .filter { cluster -> cluster.map { it.first }.distinct().size >= 2 }
+            .map { cluster -> cluster.map { it.second }.average().toInt() }
+            .sorted()
+        if (stableAnchors.size < 2) return null
+        val joined = rows.map { line -> assignColumns(line.words, stableAnchors, tolerance) }
+        val first = joined.first().map { it.left }
+        if (first.size < 2) return null
+        var count = 1
+        while (count < joined.size && joined[count].map { it.left } == first) {
+            val nextIsPhrase = joined[count].all { ' ' in it.text }
+            val tableAlreadyHasAShortCell = joined.take(count).any { row -> row.any { ' ' !in it.text } }
+            if (nextIsPhrase && tableAlreadyHasAShortCell) break
+            count++
+        }
+        if (count < 2) return null
+        val span = joined.take(count)
+        val everyCellIsAPhrase = span.all { row -> row.all { ' ' in it.text } }
+        return if (everyCellIsAPhrase) null else span
     }
 
-    private fun tableFrom(rows: List<Line>, order: Int): DocumentNode.Table {
+    private fun splitCells(line: Line): List<Cell> {
+        val words = line.words
+        if (words.isEmpty()) return emptyList()
+        val charWidth = words.map { word ->
+            (word.right - word.left).toDouble() / word.text.length.coerceAtLeast(1)
+        }.average().let { if (it.isFinite()) it else 8.0 }
+        val columnGap = max(charWidth * 3.0, 36.0)
+        val groups = mutableListOf<MutableList<Word>>()
+        var current = mutableListOf(words.first())
+        for (index in 1 until words.size) {
+            val gap = words[index].left - words[index - 1].right
+            if (gap >= columnGap) {
+                groups += current
+                current = mutableListOf(words[index])
+            } else {
+                current += words[index]
+            }
+        }
+        groups += current
+        return groups.map { group ->
+            Cell(text = group.joinToString(" ") { it.text }, left = group.first().left)
+        }
+    }
+
+    private fun clusterHits(hits: List<Pair<Int, Int>>, tolerance: Int): List<List<Pair<Int, Int>>> {
+        val clusters = mutableListOf<MutableList<Pair<Int, Int>>>()
+        hits.sortedBy { it.second }.forEach { hit ->
+            val cluster = clusters.lastOrNull()
+            val mean = cluster?.map { it.second }?.average()
+            if (cluster != null && mean != null && kotlin.math.abs(hit.second - mean) <= tolerance) {
+                cluster += hit
+            } else {
+                clusters += mutableListOf(hit)
+            }
+        }
+        return clusters
+    }
+
+    private fun assignColumns(words: List<Word>, anchors: List<Int>, tolerance: Int): List<Cell> {
+        val slack = (tolerance / 4).coerceAtLeast(8)
+        val buckets = anchors.associateWith { mutableListOf<Word>() }
+        words.forEach { word ->
+            val anchor = anchors.lastOrNull { it <= word.left + slack } ?: anchors.first()
+            buckets.getValue(anchor) += word
+        }
+        return anchors.mapNotNull { anchor ->
+            val group = buckets.getValue(anchor)
+            if (group.isEmpty()) null else Cell(group.joinToString(" ") { it.text }, anchor)
+        }
+    }
+
+    private fun isProseRow(line: Line): Boolean =
+        line.text.isBlank() || isLink(line.text) || isListItem(line.text)
+
+    private fun tableFrom(rows: List<List<Cell>>, order: Int): DocumentNode.Table {
         return DocumentNode.Table(
             readingOrder = order,
-            rows = rows.mapIndexed { index, line ->
-                TableRow(cells = line.words.map { TableCell(text = it.text, isHeader = index == 0) })
+            rows = rows.mapIndexed { index, cells ->
+                TableRow(cells = cells.map { TableCell(text = it.text, isHeader = index == 0) })
             },
             caption = "Estimated from the scan",
             structureEstimated = true
