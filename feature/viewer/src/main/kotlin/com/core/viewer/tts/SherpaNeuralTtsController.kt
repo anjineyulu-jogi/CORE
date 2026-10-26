@@ -1,12 +1,12 @@
 package com.core.viewer.tts
 
 import android.content.Context
+import android.os.Build
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import android.os.Build
 import android.util.Log
 import com.core.model.DocumentNode
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -235,10 +235,6 @@ class SherpaNeuralTtsController(
     private var announcePageBreaks: Boolean = true
     private var tableLinearizationMode: String = "ROW_WISE"
 
-    init {
-        initializeEngine(currentModelSpec)
-    }
-
     private fun requestAudioFocus() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -315,6 +311,17 @@ class SherpaNeuralTtsController(
             }
 
             try {
+                val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+                if (primaryAbi.startsWith("x86")) {
+                    withContext(Dispatchers.Main) {
+                        _state.value = _state.value.copy(
+                            isAvailable = false,
+                            isBuffering = false,
+                            errorMessage = "On-device neural voice needs an ARM phone. This device is $primaryAbi."
+                        )
+                    }
+                    return@launch
+                }
                 val modelFile = modelManager.findModelFile(spec)
                     ?: throw IllegalStateException("Model .onnx file not found in ${spec.getModelDir(context).path}")
                 val tokensFile = modelManager.findTokensFile(spec)

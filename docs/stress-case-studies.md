@@ -1,0 +1,71 @@
+# CORE stress and speech case studies
+
+Evidence is from the API 36 emulator `emulator-5554` on 26 Oct 2026, debug build installed after the speech-queue and storage changes. These notes describe what that build actually did.
+
+## Case 1: System speech used to stop between sections
+
+Sample: `sample_accessible_guide.pdf`, speech rate 1x, before the queue change.
+
+- 11-character section: speak at 1792990404301, finished at 1792990408816 (4515 ms).
+- Next section was not spoken until 1792990409306, a 490 ms gap after `stop()`.
+- A 48-character section then took 3774 ms, and a 64-character section took 5857 ms.
+
+The gap came from flushing the Android speech engine at every section boundary. The engine's own speaking time was the larger cost.
+
+## Case 2: System speech now keeps the next section queued
+
+Same guide, after the queue change. Log tag `CORE_A11Y_DBG`.
+
+- 10:31:29.069 unit 0 flushed (11 characters).
+- 10:31:29.074 unit 1 added, 5 ms later.
+- 10:31:32.664 unit 2 added when unit 0 finished. No "stop before next unit" line.
+
+Longer sample `sample_college_paper.docx`:
+
+- 10:44:27.799 unit 0 flushed (56 characters).
+- 10:44:27.805 unit 1 added.
+- 10:44:34.561 unit 2 added, 3 ms after unit 0 completed.
+- 10:44:40.893 unit 3 added, 2 ms after the next completion.
+- Completions at 10:44:44.274 and 10:44:49.978 did not queue another section because the paper only has four spoken sections.
+
+Autoplay no longer calls `stop()` between sections. A skipped section still stops, so the old section does not keep playing.
+
+## Case 3: Installing Piper crashed startup
+
+The debug APK contains `libsherpa-onnx-jni.so` for `arm64-v8a` and `armeabi-v7a` only. This emulator reports `ro.product.cpu.abi=x86_64`.
+
+After the Piper Lessac files were copied into `files/tts_models/piper-en-lessac`, the next launch died:
+
+- pid 12468, thread `DefaultDispatch`
+- `Fatal signal 11 (SIGSEGV)` in `libsherpa-onnx-jni.so` while the linker ran the library constructors
+- the stack goes through `native_bridge` and `/system/lib64/arm64/libc.so`
+- ActivityManager then force-finished `com.core.app/.MainActivity`
+
+The neural controller was loading that library from its constructor whenever the model files existed, including when speech was still on the Android system voice. That load is no longer done at construction. Thread-count and end-of-section drain edits were put back, because synthesis never ran far enough to time them.
+
+Relaunch with the same model files left process 12650 alive on the testing-features dialog, and logcat had no new `SIGSEGV`. Neural speech still cannot be timed on this emulator: opening the ARM library under the translator crashes the process.
+
+## Case 4: Storage access was broader than document opening needs
+
+The debug APK before this pass could request all-files access and could read a raw `file://` path. Documents already copy through the content resolver into `files/library_docs`.
+
+The installed debug APK now reports:
+
+- `android:allowBackup` = false
+- no `MANAGE_EXTERNAL_STORAGE`
+- `READ_EXTERNAL_STORAGE` only through API 32
+- `WRITE_EXTERNAL_STORAGE` only through API 29
+- view filters use `content`, not `file`
+
+Direct file reads from an incoming URI are limited to the app's own files and cache directories.
+
+## Case 5: Navigation stress, rotation, and low memory
+
+After opening `sample_financial_report.csv`:
+
+- Monkey seed 1793219131979, 250 events, 60 ms throttle, package `com.core.app` only. Finished in 17806 ms. Dropped 1 key. No crash line.
+- Display rotation was set to landscape and back to portrait.
+- `am send-trim-memory com.core.app RUNNING_CRITICAL` ran.
+- `sample_multi_sheet_workbook.xlsx` was delivered to the running activity.
+
+Process 11917 was still alive afterward. Logcat had no `FATAL EXCEPTION` for that window.

@@ -6,9 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -96,21 +94,6 @@ class MainActivity : ComponentActivity() {
     private var lastAttemptedUri: Uri? = null
     private var pendingPermissionAction: (() -> Unit)? = null
 
-    private val manageStorageLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (hasStoragePermission()) {
-            Toast.makeText(this, "Storage access granted", Toast.LENGTH_SHORT).show()
-            lastAttemptedUri?.let { uri ->
-                loadDocumentFromUri(uri)
-            }
-            pendingPermissionAction?.invoke()
-            pendingPermissionAction = null
-        } else {
-            Toast.makeText(this, "Storage access was not granted", Toast.LENGTH_LONG).show()
-        }
-    }
-
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
@@ -127,14 +110,13 @@ class MainActivity : ComponentActivity() {
     }
 
     fun hasStoragePermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return true
         }
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     fun requestStoragePermission(pendingUri: Uri? = null, onGranted: (() -> Unit)? = null) {
@@ -147,24 +129,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingPermissionAction = onGranted
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                    data = Uri.parse("package:$packageName")
-                }
-                manageStorageLauncher.launch(intent)
-            } catch (_: Exception) {
-                try {
-                    val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                    manageStorageLauncher.launch(intent)
-                } catch (e: Exception) {
-                    Toast.makeText(this, "Please enable storage access in system settings.", Toast.LENGTH_LONG).show()
-                }
-            }
-        } else {
-            requestPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
+        requestPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -311,13 +276,29 @@ class MainActivity : ComponentActivity() {
         return null
     }
 
+    private fun isInsideAppStorage(file: File): Boolean {
+        val canonical = try {
+            file.canonicalFile
+        } catch (_: Exception) {
+            return false
+        }
+        val roots = listOf(filesDir, cacheDir).mapNotNull { dir ->
+            try {
+                dir.canonicalFile
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return roots.any { root -> canonical.path == root.path || canonical.path.startsWith(root.path + File.separator) }
+    }
+
     private fun openInputStreamForUri(uri: Uri): InputStream? {
-        // 1. Direct file access if scheme is "file" or path exists
+        // Direct file reads are limited to this app's private storage.
         if (uri.scheme == "file" || uri.scheme == null) {
             val path = uri.path
             if (!path.isNullOrBlank()) {
                 val f = File(path)
-                if (f.exists()) {
+                if (f.exists() && isInsideAppStorage(f)) {
                     try {
                         return FileInputStream(f)
                     } catch (_: Exception) {}
@@ -339,10 +320,9 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Exception) {}
 
-        // 4. Fallback for raw paths encoded in uri
         uri.path?.let { p ->
             val f = File(p)
-            if (f.exists()) {
+            if (f.exists() && isInsideAppStorage(f)) {
                 try {
                     return FileInputStream(f)
                 } catch (_: Exception) {}
@@ -470,7 +450,7 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
                         val message = if (!hasStoragePermission()) {
-                            "Could not access '$displayName'. CORE requires storage permission to open documents from device storage. Please tap 'Grant Storage Permission' below."
+                            "Could not access '$displayName'. Allow storage access, or open the document again so CORE can copy it into the app."
                         } else {
                             "Could not access '$displayName'. The file may have been moved, deleted, or requires permission."
                         }

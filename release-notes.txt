@@ -1,28 +1,13 @@
-CORE v1.0.17-beta Release Notes & Update Logs:
+CORE v1.0.18-beta
 
-1. Comprehensive Multi-Subsystem Stress Testing & 100% Crash Immunity:
-   - UI Monkey Event Storm: Passed 2,000 continuous random and directed monkey events (touch, motion, nav, back button bursts) on live device with 0 crashes, 0 fatal exceptions, and 0 ANRs.
-   - Directed UI Navigation Stress: 115 exhaustive navigation cycles across all primary tabs (Home, Library, Reader, Bookmarks), drawer toggling, settings subcollections, and dialog dismissals.
-   - Rapid Multi-Format Parser Hammering: 55 sequential loads, 25 in-flight cancellation abort bursts, and malformed content fuzzing across all 6 formats (PDF, DOCX, XLSX, CSV, TSV, TXT).
+Speech
+- System speech queues the next section while the current one is still playing, so autoplay no longer stops the engine between sections.
+- Skipping ahead still stops the current section.
+- The on-device neural library is no longer loaded at startup. On x86 devices it is not loaded at all, because the ARM voice library crashes the translator and was closing the app.
 
-2. Lifecycle, Memory Pressure & Rotation Hardening:
-   - Rapid Orientation Stress: Survived 25 consecutive portrait <-> landscape orientation toggles while viewing documents without process restart or UI state loss.
-   - Sleep/Resume & Trim Memory: Verified stability across lock/unlock cycles and OS memory trim pressure signals (RUNNING_MODERATE, RUNNING_LOW, RUNNING_CRITICAL).
-   - 50-Cycle Leak Detection: Verified heap stability across 50 continuous document load cycles (Dalvik allocation stable at ~16MB with 0 memory leaks, 1 active Activity, 0 lingering ViewRootImpl).
+Storage
+- Cloud backup of app data is off.
+- The app no longer requests all-files access.
+- Documents opened from other apps must be content links. Direct file reads are limited to this app's private storage.
 
-3. TTS Concurrency & Audio Lifecycle Teardown:
-   - Audio Hammering: Stress tested 35 rapid play/pause toggles, 30 seek jumps, playback rate/pitch adjustments, and dynamic engine switching (System TTS <-> Sherpa-ONNX Neural) during active speech.
-   - Clean Lifecycle Teardown: Explicit AudioTrack native handle release and coroutine cancellation guards on Activity destruction, preventing audio resource leaks.
-
-4. Performance & Table Layout Optimization:
-   - Oversized Table Protection: Bounded inline Compose table preview rendering to 12 rows and eliminated synchronous IntrinsicSize measurement bottlenecks on the UI thread.
-   - Accessible Full Inspection: Inspect reads every row, and cell navigation follows merged-column coordinates.
-
-5. TalkBack table, heading, and speech reading:
-   - Speech moves one table row or column at a time, repeating the header that covers that column, including blank cells' position.
-   - Grid cells are announced once, with row, column, and header. The table summary states how many rows are on screen.
-   - Headings announce their level. PDF tables built from layout are labeled as estimated.
-   - Word header rows follow Word's header flag when the file sets one.
-
-6. Strict Regression & Code Quality Compliance:
-   - Unit tests for the reader, parsers, and app module passed after these changes.
+Checked on an API 36 emulator: system speech queued the next section within a few milliseconds, selecting Piper on x86_64 left the process running, and a 250-event navigation pass plus rotation and a memory trim left the app alive.
