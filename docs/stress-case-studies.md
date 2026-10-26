@@ -108,3 +108,18 @@ Warmup text "This is a short sentence used to prepare the voice before reading."
 - 61 characters, 82573 samples, synth 3874 ms, audio 3744 ms.
 
 The first spoken section is now about as long as its audio. The slow generate runs while the voice is loading, before speech is marked available.
+
+## Case 8: Later Monkey runs stalled in the emulator, and the sample documents did not
+
+On 26 Oct 2026 the installed debug build was versionCode 21, with the Piper warmup present. Only `piper-en-lessac` was on the device. Kokoro was not installed, so it was not timed.
+
+Monkey seed `1793120456294` stopped at event 94 of 250. Seed `1793029908585` stopped at event 29 of 200. Both said the system had crashed after `dumpsys meminfo` timed out at 10 seconds. CORE was still alive afterward: process 20269, then process 20617. The crash buffer had no `FATAL EXCEPTION` for the app. Google’s speech service was still resident, about 265 MB, while CORE was about 278 MB.
+
+A sweep that does not ask Monkey to dump process memory then opened, in one process:
+
+- `sample_accessible_guide.pdf`
+- `sample_financial_report.csv`
+- `sample_college_paper.docx`
+- `sample_multi_sheet_workbook.xlsx`
+
+Each open scrolled once. The display rotated to landscape and back. `RUNNING_CRITICAL` was sent. Process 20860 was still alive, and the crash buffer was empty. `onNewIntent` loads a new `asset` extra, so the later files were delivered to the already running activity.
