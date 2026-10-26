@@ -347,15 +347,18 @@ class SherpaNeuralTtsController(
 
                         val voicesFile = modelManager.findKokoroVoicesFile(spec)
                             ?: throw IllegalStateException("Kokoro voices.bin not found")
-                        val lexiconPath = modelManager.findLexiconPath(spec)
-                        val dictDir = modelManager.findDictDir(spec)
+                        val englishLexicon = modelManager.findLexiconFile(spec)
+                        val lexiconPath = englishLexicon?.absolutePath ?: modelManager.findLexiconPath(spec)
+                        // #region agent log
+                        Log.i("CORE_A11Y_DBG", "kokoro lexicon=${englishLexicon?.name ?: "all"} dict=off")
+                        // #endregion
                         OfflineTtsModelConfig(
                             kokoro = OfflineTtsKokoroModelConfig(
                                 model = modelFile.absolutePath,
                                 voices = voicesFile.absolutePath,
                                 tokens = tokensFile.absolutePath,
                                 dataDir = dataDir?.absolutePath ?: "",
-                                dictDir = dictDir?.absolutePath ?: "",
+                                dictDir = "",
                                 lexicon = lexiconPath,
                                 lang = "en-us",
                                 lengthScale = 1.0f / _state.value.rate

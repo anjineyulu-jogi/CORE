@@ -123,3 +123,30 @@ A sweep that does not ask Monkey to dump process memory then opened, in one proc
 - `sample_multi_sheet_workbook.xlsx`
 
 Each open scrolled once. The display rotated to landscape and back. `RUNNING_CRITICAL` was sent. Process 20860 was still alive, and the crash buffer was empty. `onNewIntent` loads a new `asset` extra, so the later files were delivered to the already running activity.
+
+## Case 9: Kokoro stays slower than its audio on this emulator
+
+Kokoro was copied into `files/tts_models/kokoro-multi` and selected. The emulator has 6 CPUs. Rate 1x, 24000 Hz. Log tag `CORE_A11Y_DBG`.
+
+With the Chinese lexicon and dictionary included, two threads, process 21359:
+
+- Warmup 20152 ms.
+- 61 characters, synth 19872 ms, audio 4670 ms.
+- Next 64 characters, synth 16432 ms, audio 4118 ms.
+- ActivityManager reported `ANR in com.core.app` at 16:36:33 while the voice was still loading. The process stayed alive.
+
+Four threads, process 21791, same full lexicon:
+
+- Warmup 14715 ms.
+- 61 characters, synth 20918 ms, audio 4666 ms.
+- Next 64 characters, synth 17834 ms, audio 4115 ms.
+
+More threads made loading faster and the spoken sections slower, so Kokoro stays on two threads.
+
+English only (`lexicon-us-en.txt`, no Chinese dictionary), two threads, process 22174:
+
+- Warmup 10928 ms.
+- 61 characters, synth 16867 ms, audio 4670 ms.
+- Next 64 characters, synth 10830 ms, audio 4118 ms.
+
+That configuration is the one kept. Kokoro on this x86_64 emulator is still about 2.6 to 3.6 times slower than the audio it produces. Piper, after its sentence warmup, was about as long as its audio.
