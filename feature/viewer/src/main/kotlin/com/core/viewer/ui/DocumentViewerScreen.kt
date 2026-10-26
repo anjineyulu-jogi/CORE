@@ -122,6 +122,7 @@ fun DocumentViewerScreen(
     initialNodeIndex: Int? = null,
     seekStep: Int = 1,
     onBookmarkAdded: ((String) -> Unit)? = null,
+    onSpeechEnabledChange: ((Boolean) -> Unit)? = null,
     onSaveBookmark: ((nodeIndex: Int, snippet: String) -> Unit)? = null,
     onReadingPositionChanged: ((nodeIndex: Int, page: Int) -> Unit)? = null,
     onGrantStoragePermissionClick: () -> Unit = {},
@@ -480,6 +481,7 @@ fun DocumentViewerScreen(
                                         onClick = {
                                             val newEnabled = !ttsState.isEnabled
                                             viewModel.toggleTts(newEnabled)
+                                            onSpeechEnabledChange?.invoke(newEnabled)
                                             if (newEnabled) {
                                                 onBookmarkAdded?.invoke("Speech enabled")
                                             } else {
@@ -574,6 +576,7 @@ fun DocumentViewerScreen(
                             onCycleRateClick = { viewModel.cycleTtsRate() },
                             onCloseTtsClick = {
                                 viewModel.toggleTts(false)
+                                onSpeechEnabledChange?.invoke(false)
                                 onBookmarkAdded?.invoke("Speech turned off")
                             },
                             modifier = Modifier.fillMaxWidth()

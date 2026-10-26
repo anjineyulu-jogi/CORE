@@ -1,14 +1,15 @@
-CORE v1.0.19-beta
+CORE v1.0.20-beta
 
 Speech
-- On-device neural speech starts playing the first synthesized piece of a long section while the rest of that section is still being generated.
-- System speech queues the next section while the current one is still playing, so autoplay no longer stops the engine between sections.
-- Skipping ahead still stops the current section.
-- The on-device neural library is no longer loaded at startup. On x86 devices it is not loaded at all, because the ARM voice library crashes the translator and was closing the app.
+- A leading page announcement is spoken with the following section, so autoplay no longer spends a separate utterance on "Page N of M" before the content.
+- System speech still queues the next section while the current one is playing. Skipping ahead still stops the current section.
+- Turning speech on is saved. If the selected neural voice cannot load, the app keeps system speech enabled instead of turning the player back off.
+- On-device neural speech starts playing the first synthesized piece of a long section while the rest is still being generated.
+- The neural library is not loaded at startup. On x86 devices it is not loaded at all.
 
 Storage
 - Cloud backup of app data is off.
 - The app no longer requests all-files access.
 - Documents opened from other apps must be content links. Direct file reads are limited to this app's private storage.
 
-Checked on an API 36 emulator: system speech queued the next section within a few milliseconds, selecting Piper on x86_64 left the process running, and a 250-event navigation pass plus rotation and a memory trim left the app alive.
+Checked on an API 36 emulator: the first spoken unit of the sample PDF was 61 characters (page plus heading) and the next unit was queued 12 ms later. With Piper selected, speech stayed enabled after the x86 voice was skipped. Neural synthesis speed still needs an ARM phone.

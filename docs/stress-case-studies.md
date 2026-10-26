@@ -71,3 +71,16 @@ After opening `sample_financial_report.csv`:
 - `sample_multi_sheet_workbook.xlsx` was delivered to the running activity.
 
 Process 11917 was still alive afterward. Logcat had no `FATAL EXCEPTION` for that window.
+
+## Case 6: The page line was its own slow utterance, and Piper selection turned speech back off
+
+After the queue change, the sample guide still started with an 11-character "Page 1 of 1" utterance. That line took about 2 seconds before the heading. The reader now joins a leading page announcement onto the next section.
+
+Verified on process 14533, 26 Oct 2026, 11:53:
+
+- `system speak unit=0 chars=61 queue=FLUSH`
+- `system speak unit=1 chars=64 queue=ADD` at 12 ms later
+
+The saved engine was Piper. On this x86_64 emulator the neural library is skipped. Before the follow-up, the speech button could report "Speech enabled" while the player stayed off, because the UI kept the failed neural state and the saved speech preference was still off. After the change, the same process logged `setEnabled request=true` with `ui=true`, then `fallback system keep=SYSTEM enabled=true`, and the control read "Turn speech off" with the play bar present.
+
+Neural synthesis time is still unmeasured. The library did not run.

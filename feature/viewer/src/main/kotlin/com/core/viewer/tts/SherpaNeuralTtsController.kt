@@ -742,7 +742,30 @@ class SherpaNeuralTtsController(
                 readableUnits.add(Pair(index, speechText))
             }
         }
+        foldPageAnnouncements()
         pageUnitMap = speechUnits.groupBy({ it.pageNumber }, { it.unitIndex })
+    }
+
+    private fun foldPageAnnouncements() {
+        val foldedPairs = AndroidTtsController.foldPageAnnouncements(
+            speechUnits.map { it.nodeIndex to it.text }
+        )
+        if (foldedPairs.size == speechUnits.size) return
+        val byTextAndNode = speechUnits.associateBy { it.nodeIndex to it.text }
+        speechUnits.clear()
+        readableUnits.clear()
+        foldedPairs.forEachIndexed { unitIndex, (nodeIndex, text) ->
+            val source = byTextAndNode[nodeIndex to text.substringAfter(". ", text)]
+            speechUnits.add(
+                NeuralSpeechUnit(
+                    unitIndex = unitIndex,
+                    nodeIndex = nodeIndex,
+                    text = text,
+                    pageNumber = source?.pageNumber ?: 1
+                )
+            )
+            readableUnits.add(nodeIndex to text)
+        }
     }
 
     private fun startPipelinedPlayback(startUnitIndex: Int) {

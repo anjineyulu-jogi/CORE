@@ -657,7 +657,26 @@ class AndroidTtsController(
                     }
                 }
             }
-            return list
+            return foldPageAnnouncements(list)
+        }
+
+        private val pageAnnouncement = Regex("^Page \\d+ of \\d+$")
+
+        fun foldPageAnnouncements(units: List<Pair<Int, String>>): List<Pair<Int, String>> {
+            val folded = mutableListOf<Pair<Int, String>>()
+            var index = 0
+            while (index < units.size) {
+                val current = units[index]
+                val following = units.getOrNull(index + 1)
+                if (following != null && pageAnnouncement.matches(current.second)) {
+                    folded.add(following.first to "${current.second}. ${following.second}")
+                    index += 2
+                } else {
+                    folded.add(current)
+                    index += 1
+                }
+            }
+            return folded
         }
 
         fun speechTextsFor(

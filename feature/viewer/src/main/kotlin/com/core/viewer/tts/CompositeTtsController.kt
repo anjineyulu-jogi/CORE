@@ -105,21 +105,24 @@ class CompositeTtsController(
 
     private fun fallbackToSystem(reason: String, keepEngine: String? = null) {
         Log.w(TAG, "Falling back to System TTS: $reason")
+        val keepEnabled = _state.value.isEnabled
         activeEngine = keepEngine ?: TtsEngineType.SYSTEM
         activeController = systemController
-        _state.value = systemController.state.value.copy(
-            errorMessage = reason,
-            currentEngine = activeEngine
-        )
+        if (keepEnabled) {
+            systemController.setEnabled(true)
+        }
+        observeActiveControllerState()
     }
 
     private fun observeActiveControllerState() {
         stateObservationJob?.cancel()
+        val controller = activeController
         stateObservationJob = scope.launch {
-            activeController.state.collect { childState ->
-                if (activeController === neuralController && !childState.isAvailable && childState.errorMessage != null && !childState.isBuffering) {
-                    Log.w(TAG, "Neural engine unavailable (${childState.errorMessage}). Falling back to System TTS.")
-                    fallbackToSystem(childState.errorMessage ?: "Neural engine unavailable. Switched to System TTS.")
+            controller.state.collect { childState ->
+                val neuralError = childState.errorMessage
+                if (controller === neuralController && !childState.isAvailable && neuralError != null && !childState.isBuffering) {
+                    Log.w(TAG, "Neural engine unavailable ($neuralError). Falling back to System TTS.")
+                    fallbackToSystem(neuralError)
                 } else {
                     _state.value = childState.copy(currentEngine = activeEngine)
                 }

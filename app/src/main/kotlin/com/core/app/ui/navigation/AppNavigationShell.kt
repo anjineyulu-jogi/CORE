@@ -504,6 +504,11 @@ fun AppNavigationShell(
                                         snackbarHostState.showSnackbar(msg)
                                     }
                                 },
+                                onSpeechEnabledChange = { enabled ->
+                                    coroutineScope.launch {
+                                        preferencesRepository.setTtsEnabled(enabled)
+                                    }
+                                },
                                 onSaveBookmark = { nodeIndex, snippet ->
                                     val docName = (uiState as? DocumentUiState.Success)?.meta?.name ?: "Document"
                                     val docId = activeRecord?.id ?: (uiState as? DocumentUiState.Success)?.meta?.name ?: "doc"

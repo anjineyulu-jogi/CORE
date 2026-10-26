@@ -165,6 +165,17 @@ class TtsEngineSelectionTest {
         assertEquals("Welcome to the CORE reader.", units[1].second)
         assertEquals("Page 1 of 2", units[2].second)
 
+        val leadingPage = AndroidTtsController.buildReadableUnits(
+            nodes = listOf(
+                DocumentNode.PageBreak(readingOrder = 0, pageNumber = 1, totalPages = 1),
+                DocumentNode.Heading(readingOrder = 1, text = "Introduction", level = 1)
+            ),
+            announcePageBreaks = true
+        )
+        assertEquals(1, leadingPage.size)
+        assertEquals("Page 1 of 1. Heading Level 1: Introduction", leadingPage[0].second)
+        assertEquals(1, leadingPage[0].first)
+
         // Verify index alignment
         assertEquals(0, units[0].first)
         assertEquals(1, units[1].first)
