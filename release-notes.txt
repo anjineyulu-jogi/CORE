@@ -1,15 +1,15 @@
-CORE v1.0.20-beta
+CORE v1.0.21-beta
 
 Speech
-- A leading page announcement is spoken with the following section, so autoplay no longer spends a separate utterance on "Page N of M" before the content.
+- Piper now speaks a full sentence while the voice is loading. That pays the one-time slow synthesis before you press play, so the first spoken section starts at roughly the speed of the audio.
+- A leading page announcement is still spoken with the following section.
 - System speech still queues the next section while the current one is playing. Skipping ahead still stops the current section.
-- Turning speech on is saved. If the selected neural voice cannot load, the app keeps system speech enabled instead of turning the player back off.
+- Turning speech on is saved. If the selected neural voice cannot load, the app keeps system speech enabled.
 - On-device neural speech starts playing the first synthesized piece of a long section while the rest is still being generated.
-- The neural library is not loaded at startup. On x86 devices it is not loaded at all.
 
 Storage
 - Cloud backup of app data is off.
 - The app no longer requests all-files access.
 - Documents opened from other apps must be content links. Direct file reads are limited to this app's private storage.
 
-Checked on an API 36 emulator: the first spoken unit of the sample PDF was 61 characters (page plus heading) and the next unit was queued 12 ms later. With Piper selected, speech stayed enabled after the x86 voice was skipped. Neural synthesis speed still needs an ARM phone.
+Checked on an API 36 emulator with a matching x86_64 neural library: preparing the voice took 8363 ms. The next 61-character section then took 3874 ms to synthesize 3744 ms of audio. The same section took 9692 ms after a four-word warmup and 10372 ms with no warmup.

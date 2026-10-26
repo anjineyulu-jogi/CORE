@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.0.20-beta"
+        versionCode = 22
+        versionName = "1.0.21-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -80,6 +80,9 @@ android {
             }
         }
         debug {
+            ndk {
+                abiFilters.add("x86_64")
+            }
             signingConfig = if (hasKeystoreProps) {
                 signingConfigs.getByName("release")
             } else {

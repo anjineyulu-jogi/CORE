@@ -84,3 +84,27 @@ Verified on process 14533, 26 Oct 2026, 11:53:
 The saved engine was Piper. On this x86_64 emulator the neural library is skipped. Before the follow-up, the speech button could report "Speech enabled" while the player stayed off, because the UI kept the failed neural state and the saved speech preference was still off. After the change, the same process logged `setEnabled request=true` with `ui=true`, then `fallback system keep=SYSTEM enabled=true`, and the control read "Turn speech off" with the play bar present.
 
 Neural synthesis time is still unmeasured. The library did not run.
+
+## Case 7: The first Piper section was a one-time cost
+
+A later debug build included `lib/x86_64/libsherpa-onnx-jni.so`. The loader reported that library from the APK, and Piper Lessac initialized without a `SIGSEGV`. Process 15375, then 15680, stayed alive. Release builds still ship only `arm64-v8a` and `armeabi-v7a`.
+
+Sample guide, rate 1x, 22050 Hz. Log tag `CORE_A11Y_DBG`.
+
+No warmup, process 15083:
+
+- 61 characters, 84008 samples, synth 10372 ms, audio 3809 ms.
+- Next 64 characters, synth 3182 ms, audio 3761 ms.
+
+Warmup text "Ready." took 3469 ms on process 15375. The first real section was still slow:
+
+- 61 characters, 85816 samples, synth 9692 ms, audio 3891 ms.
+- Next 64 characters, synth 2982 ms, audio 4005 ms.
+
+A four-word warmup does not pay the cost of the first full section. That warmup was removed.
+
+Warmup text "This is a short sentence used to prepare the voice before reading." took 8363 ms on process 15680 at 12:29:19. The samples are discarded. The next user section, at 12:29:46:
+
+- 61 characters, 82573 samples, synth 3874 ms, audio 3744 ms.
+
+The first spoken section is now about as long as its audio. The slow generate runs while the voice is loading, before speech is marked available.

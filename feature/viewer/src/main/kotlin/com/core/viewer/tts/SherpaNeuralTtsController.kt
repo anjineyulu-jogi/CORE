@@ -2,6 +2,7 @@ package com.core.viewer.tts
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -275,6 +276,17 @@ class SherpaNeuralTtsController(
         }
     }
 
+    private fun nativeLibraryMatchesAbi(abi: String): Boolean {
+        val apkPath = context.applicationInfo.sourceDir ?: return false
+        return try {
+            java.util.zip.ZipFile(apkPath).use { zip ->
+                zip.getEntry("lib/$abi/libsherpa-onnx-jni.so") != null
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /**
      * Initializes the native Sherpa ONNX engine for the provided model specification.
      * Executes non-blocking initialization on Dispatchers.Default.
@@ -307,7 +319,7 @@ class SherpaNeuralTtsController(
 
             try {
                 val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
-                if (primaryAbi.startsWith("x86")) {
+                if (primaryAbi.startsWith("x86") && !nativeLibraryMatchesAbi(primaryAbi)) {
                     withContext(Dispatchers.Main) {
                         _state.value = _state.value.copy(
                             isAvailable = false,
@@ -373,8 +385,18 @@ class SherpaNeuralTtsController(
                     maxNumSentences = 1
                 )
                 synchronized(nativeLock) {
-                    offlineTts = OfflineTts(assetManager = null, config = ttsConfig)
+                    val created = OfflineTts(assetManager = null, config = ttsConfig)
+                    offlineTts = created
                     isInitialized = true
+                    val warmupStarted = SystemClock.elapsedRealtime()
+                    created.generate(
+                        text = "This is a short sentence used to prepare the voice before reading.",
+                        sid = spec.speakerId,
+                        speed = 1.0f
+                    )
+                    // #region agent log
+                    Log.i("CORE_A11Y_DBG", "neural warmup ms=${SystemClock.elapsedRealtime() - warmupStarted}")
+                    // #endregion
                 }
 
                 withContext(Dispatchers.Main) {
@@ -819,11 +841,20 @@ class SherpaNeuralTtsController(
             try {
                 val chunks = splitIntoSynthesisChunks(cleanText)
                 for (chunk in chunks) {
+                    val startedAt = SystemClock.elapsedRealtime()
                     val gen = tts.generate(
                         text = chunk,
                         sid = currentModelSpec.speakerId,
                         speed = _state.value.rate
                     )
+                    val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+                    val audioMs = if (gen.sampleRate > 0) gen.samples.size * 1000L / gen.sampleRate else 0L
+                    // #region agent log
+                    Log.i(
+                        "CORE_A11Y_DBG",
+                        "neural chunk chars=${chunk.length} samples=${gen.samples.size} rate=${gen.sampleRate} synthMs=$elapsedMs audioMs=$audioMs"
+                    )
+                    // #endregion
                     queue.publish(gen.samples, gen.sampleRate)
                 }
             } catch (t: Throwable) {
