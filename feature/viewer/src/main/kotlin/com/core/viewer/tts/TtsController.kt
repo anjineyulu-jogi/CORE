@@ -6,6 +6,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.core.model.DocumentNode
+import com.core.model.TableSpeech
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -587,60 +588,48 @@ class AndroidTtsController(
         ): List<Pair<Int, String>> {
             val list = mutableListOf<Pair<Int, String>>()
             nodes.forEachIndexed { index, node ->
-                val speechText = when (node) {
-                    is DocumentNode.Heading -> {
-                        if (announceHeadings) "Heading Level ${node.level}: ${node.text}" else node.text
+                speechTextsFor(
+                    node = node,
+                    announceHeadings = announceHeadings,
+                    announcePageBreaks = announcePageBreaks,
+                    tableLinearizationMode = tableLinearizationMode
+                ).forEach { speechText ->
+                    if (speechText.isNotBlank()) {
+                        list.add(Pair(index, speechText))
                     }
-                    is DocumentNode.Paragraph -> node.text.takeIf { it.isNotBlank() }
-                    is DocumentNode.ListItem -> "Item ${node.itemIndex}. ${node.text}"
-                    is DocumentNode.Link -> "Link: ${node.text}"
-                    is DocumentNode.Image -> "Image: ${node.contentDescription}"
-                    is DocumentNode.Table -> {
-                        when (tableLinearizationMode) {
-                            "ROW_WISE" -> linearizeTableRowWise(node)
-                            "COLUMN_WISE" -> linearizeTableColumnWise(node)
-                            else -> "Table with ${node.rows.size} rows"
-                        }
-                    }
-                    is DocumentNode.PageBreak -> {
-                        if (announcePageBreaks) "Page ${node.pageNumber} of ${node.totalPages}" else null
-                    }
-                }
-
-                if (!speechText.isNullOrBlank()) {
-                    list.add(Pair(index, speechText))
                 }
             }
             return list
         }
 
-        fun linearizeTableRowWise(table: DocumentNode.Table): String {
-            val firstRow = table.rows.firstOrNull() ?: return "Empty table."
-            val hasHeaderRow = firstRow.cells.any { it.isHeader }
-            val headers = if (hasHeaderRow) firstRow.cells.map { it.text.trim() } else emptyList()
-            val dataRows = if (hasHeaderRow) table.rows.drop(1) else table.rows
-
-            val rowSummaries = dataRows.mapIndexed { rIdx, row ->
-                val cellTexts = row.cells.mapIndexed { cIdx, cell ->
-                    val headerLabel = headers.getOrNull(cIdx)?.takeIf { it.isNotBlank() }
-                    if (headerLabel != null) "$headerLabel: ${cell.text.trim()}" else cell.text.trim()
-                }.filter { it.isNotBlank() }.joinToString(", ")
-                "Row ${rIdx + 1}: $cellTexts"
+        fun speechTextsFor(
+            node: DocumentNode,
+            announceHeadings: Boolean = true,
+            announcePageBreaks: Boolean = true,
+            tableLinearizationMode: String = "ROW_WISE"
+        ): List<String> {
+            val speechText = when (node) {
+                is DocumentNode.Heading -> {
+                    if (announceHeadings) "Heading Level ${node.level}: ${node.text}" else node.text
+                }
+                is DocumentNode.Paragraph -> node.text.takeIf { it.isNotBlank() }
+                is DocumentNode.ListItem -> "Item ${node.itemIndex}. ${node.text}"
+                is DocumentNode.Link -> "Link: ${node.text}"
+                is DocumentNode.Image -> "Image: ${node.contentDescription}"
+                is DocumentNode.Table -> null
+                is DocumentNode.PageBreak -> {
+                    if (announcePageBreaks) "Page ${node.pageNumber} of ${node.totalPages}" else null
+                }
             }
-            return "Table with ${table.rows.size} rows. " + rowSummaries.joinToString(". ")
+            return if (node is DocumentNode.Table) {
+                TableSpeech.speechParts(node, tableLinearizationMode)
+            } else {
+                listOfNotNull(speechText)
+            }
         }
 
-        fun linearizeTableColumnWise(table: DocumentNode.Table): String {
-            val totalCols = table.rows.maxOfOrNull { it.cells.size } ?: 0
-            if (totalCols == 0) return "Empty table."
-            val headerRow = table.rows.firstOrNull()?.takeIf { row -> row.cells.any { it.isHeader } }
-            val dataRows = if (headerRow != null) table.rows.drop(1) else table.rows
-            val colSummaries = (0 until totalCols).map { cIdx ->
-                val header = headerRow?.cells?.getOrNull(cIdx)?.text?.trim()?.takeIf { it.isNotBlank() } ?: "Column ${cIdx + 1}"
-                val values = dataRows.mapNotNull { it.cells.getOrNull(cIdx)?.text?.trim()?.takeIf { t -> t.isNotBlank() } }
-                "Column $header with values: ${values.joinToString(", ")}"
-            }
-            return "Table by column with $totalCols columns. " + colSummaries.joinToString(". ")
-        }
+        fun linearizeTableRowWise(table: DocumentNode.Table): String = TableSpeech.linearizeRowWise(table)
+
+        fun linearizeTableColumnWise(table: DocumentNode.Table): String = TableSpeech.linearizeColumnWise(table)
     }
 }

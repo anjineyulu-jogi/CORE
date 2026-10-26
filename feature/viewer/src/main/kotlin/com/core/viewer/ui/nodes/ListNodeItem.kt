@@ -61,7 +61,11 @@ fun ListNodeItem(
         query = searchQuery
     )
 
-    val accessibilityDesc = "${if (node.isOrdered) "Item ${node.itemIndex}" else "Bullet item"}: ${node.text}"
+    val accessibilityDesc = buildString {
+        if (node.isOrdered) append("Item ${node.itemIndex}") else append("Bullet")
+        if (node.level > 0) append(", nested level ${node.level + 1}")
+        append(": ${node.text}")
+    }
 
     Row(
         verticalAlignment = Alignment.Top,
@@ -69,7 +73,7 @@ fun ListNodeItem(
             .fillMaxWidth()
             .padding(start = indentDp, end = 16.dp, top = (4f * fontScale).dp, bottom = (4f * fontScale).dp)
             .clearAndSetSemantics {
-                contentDescription = "$prefix${node.text}"
+                contentDescription = accessibilityDesc
             }
     ) {
         Text(

@@ -6,7 +6,10 @@ import com.core.model.TableRow
 import com.core.model.TextAlignment
 import com.core.parser.api.DocumentParser
 import com.core.parser.api.ParserException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
@@ -46,6 +49,7 @@ class SpreadsheetDocumentParser : DocumentParser {
     }
 
     override suspend fun parse(inputStream: InputStream): List<DocumentNode> = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
         val bufferedStream = if (inputStream.markSupported()) inputStream else BufferedInputStream(inputStream)
 
         // Read initial bytes to sniff format
@@ -82,7 +86,8 @@ class SpreadsheetDocumentParser : DocumentParser {
             header[3] == 0xE0.toByte()
     }
 
-    private fun parseDelimitedOrText(inputStream: InputStream): List<DocumentNode> {
+    private suspend fun parseDelimitedOrText(inputStream: InputStream): List<DocumentNode> {
+        currentCoroutineContext().ensureActive()
         val bytes = readAllBytes(inputStream)
         val text = String(bytes, StandardCharsets.UTF_8)
 
@@ -95,7 +100,8 @@ class SpreadsheetDocumentParser : DocumentParser {
         return CsvTsvParser.parse(ByteArrayInputStream(bytes))
     }
 
-    private fun parseLegacyXls(inputStream: InputStream): List<DocumentNode> {
+    private suspend fun parseLegacyXls(inputStream: InputStream): List<DocumentNode> {
+        currentCoroutineContext().ensureActive()
         // Read stream into memory for robust inspection
         val bytes = readAllBytes(inputStream)
 
@@ -132,20 +138,21 @@ class SpreadsheetDocumentParser : DocumentParser {
         throw ParserException("Could not extract tabular structure from binary XLS document.")
     }
 
-    private fun parseHtmlTable(html: String): List<DocumentNode> {
+    private suspend fun parseHtmlTable(html: String): List<DocumentNode> {
         val rows = mutableListOf<TableRow>()
         val rowRegex = Regex("<tr[^>]*>(.*?)</tr>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         val cellRegex = Regex("<(td|th)[^>]*>(.*?)</\\1>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         val tagRegex = Regex("<[^>]+>")
 
         for ((rowIndex, rowMatch) in rowRegex.findAll(html).withIndex()) {
+            currentCoroutineContext().ensureActive()
             val rowHtml = rowMatch.groupValues[1]
             val cells = mutableListOf<TableCell>()
             for (cellMatch in cellRegex.findAll(rowHtml)) {
                 val tag = cellMatch.groupValues[1].lowercase()
                 val cellContent = cellMatch.groupValues[2]
                 val cleanText = tagRegex.replace(cellContent, "").replace("&nbsp;", " ").trim()
-                val isHeader = tag == "th" || rowIndex == 0
+                val isHeader = tag == "th"
                 cells.add(
                     TableCell(
                         text = cleanText,
@@ -162,6 +169,10 @@ class SpreadsheetDocumentParser : DocumentParser {
             }
         }
 
+        if (rows.none { row -> row.cells.any { it.isHeader } } && rows.isNotEmpty()) {
+            rows[0] = TableRow(rows[0].cells.map { it.copy(isHeader = true, isBold = true) })
+        }
+
         return if (rows.isNotEmpty()) {
             listOf(DocumentNode.Table(readingOrder = 0, rows = rows))
         } else {
@@ -169,13 +180,16 @@ class SpreadsheetDocumentParser : DocumentParser {
         }
     }
 
-    private fun extractStringsFromBinary(bytes: ByteArray): List<List<String>> {
+    private suspend fun extractStringsFromBinary(bytes: ByteArray): List<List<String>> {
         val rows = mutableListOf<MutableList<String>>()
         var currentRow = mutableListOf<String>()
         val currentString = StringBuilder()
 
         var i = 0
         while (i < bytes.size) {
+            if (i % 2048 == 0) {
+                currentCoroutineContext().ensureActive()
+            }
             val b = bytes[i].toInt() and 0xFF
             if (b in 32..126) {
                 currentString.append(b.toChar())

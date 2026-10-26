@@ -5,6 +5,8 @@ import com.core.model.TableCell
 import com.core.model.TableRow
 import com.core.model.TextAlignment
 import com.core.parser.api.ParserException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
@@ -51,7 +53,7 @@ object XlsxWorkbookParser {
         val endRow: Int
     )
 
-    fun parse(inputStream: InputStream, startReadingOrder: Int = 0): List<DocumentNode> {
+    suspend fun parse(inputStream: InputStream, startReadingOrder: Int = 0): List<DocumentNode> {
         val zipEntries = extractZipEntries(inputStream)
         if (zipEntries.isEmpty()) {
             throw ParserException("Invalid XLSX: Archive is empty or not a valid ZIP file.")
@@ -86,7 +88,8 @@ object XlsxWorkbookParser {
         val nodes = mutableListOf<DocumentNode>()
         var readingOrder = startReadingOrder
 
-        sheets.forEachIndexed { sheetIndex, sheetMeta ->
+        for ((sheetIndex, sheetMeta) in sheets.withIndex()) {
+            currentCoroutineContext().ensureActive()
             val sheetBytes = findEntryBytes(zipEntries, sheetMeta.targetPath)
             if (sheetBytes != null) {
                 // Section landmark: Sheet Heading
@@ -124,11 +127,12 @@ object XlsxWorkbookParser {
         return nodes
     }
 
-    private fun extractZipEntries(inputStream: InputStream): Map<String, ByteArray> {
+    private suspend fun extractZipEntries(inputStream: InputStream): Map<String, ByteArray> {
         val result = mutableMapOf<String, ByteArray>()
         ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
+                currentCoroutineContext().ensureActive()
                 val normalizedName = entry.name.replace('\\', '/').trimStart('/')
                 if (!entry.isDirectory) {
                     result[normalizedName.lowercase()] = readAllBytes(zip)
@@ -247,7 +251,7 @@ object XlsxWorkbookParser {
         return sheets
     }
 
-    private fun parseWorksheet(bytes: ByteArray, sharedStrings: List<String>): List<TableRow> {
+    private suspend fun parseWorksheet(bytes: ByteArray, sharedStrings: List<String>): List<TableRow> {
         val doc = dbFactory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
 
         // Parse merged cell regions
@@ -266,6 +270,7 @@ object XlsxWorkbookParser {
         val cellMap = mutableMapOf<Pair<Int, Int>, TableCell>()
         val rowNodes = doc.getElementsByTagName("row")
         for (r in 0 until rowNodes.length) {
+            currentCoroutineContext().ensureActive()
             val rowEl = rowNodes.item(r) as? Element ?: continue
             val rowNumAttr = rowEl.getAttribute("r")
             val explicitRowIndex = rowNumAttr.toIntOrNull()?.minus(1) ?: r

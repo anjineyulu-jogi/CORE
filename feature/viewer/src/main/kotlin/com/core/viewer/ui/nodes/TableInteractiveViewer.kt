@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -45,8 +48,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.core.model.TableSpeech
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,23 +74,26 @@ fun TableInteractiveViewer(
     if (table.rows.isEmpty()) return
 
     val totalRows = table.rows.size
-    val headerRow = table.rows.firstOrNull()?.cells?.map { it.text } ?: emptyList()
+    val totalCols = TableSpeech.columnCount(table).coerceAtLeast(1)
 
     var currentRow by remember { mutableIntStateOf(initialRow.coerceIn(0, totalRows - 1)) }
-    val currentCols = table.rows[currentRow].cells.size
-    var currentCol by remember { mutableIntStateOf(initialCol.coerceIn(0, maxOf(0, currentCols - 1))) }
+    var currentCol by remember { mutableIntStateOf(initialCol.coerceIn(0, totalCols - 1)) }
 
     val haptic = LocalHapticFeedback.current
 
-    val currentCell: TableCell? = table.rows.getOrNull(currentRow)?.cells?.getOrNull(currentCol)
-    val headerLabel = headerRow.getOrNull(currentCol).orEmpty()
+    val currentCell: TableCell? = table.rows.getOrNull(currentRow)?.let { TableSpeech.cellCovering(it, currentCol) }
+    val headerLabel = TableSpeech.headerLabels(table).getOrNull(currentCol).orEmpty()
+    val cellIsHeader = currentCell?.isHeader == true
 
     val announcement = buildString {
-        append("Row ${currentRow + 1} of $totalRows, Column ${currentCol + 1} of ${table.rows[currentRow].cells.size}. ")
-        if (headerLabel.isNotBlank() && currentRow > 0) {
+        append("Row ${currentRow + 1} of $totalRows, column ${currentCol + 1} of $totalCols. ")
+        if (headerLabel.isNotBlank() && !cellIsHeader) {
             append("Header: $headerLabel. ")
         }
-        append("Content: ${currentCell?.text.orEmpty()}")
+        val spoken = currentCell?.text?.trim().orEmpty().ifBlank { "blank" }
+        append("Content: $spoken")
+        if ((currentCell?.colSpan ?: 1) > 1) append(". Spans ${currentCell?.colSpan} columns")
+        if ((currentCell?.rowSpan ?: 1) > 1) append(". Spans ${currentCell?.rowSpan} rows")
     }
 
     LaunchedEffect(currentRow, currentCol) {
@@ -129,7 +137,7 @@ fun TableInteractiveViewer(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics {
+                        .clearAndSetSemantics {
                             contentDescription = announcement
                         }
                 ) {
@@ -139,7 +147,7 @@ fun TableInteractiveViewer(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Row ${currentRow + 1} of $totalRows, Col ${currentCol + 1} of ${table.rows[currentRow].cells.size}",
+                                text = "Row ${currentRow + 1} of $totalRows, column ${currentCol + 1} of $totalCols",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -154,7 +162,7 @@ fun TableInteractiveViewer(
                             }
                         }
 
-                        if (headerLabel.isNotBlank() && currentRow > 0) {
+                        if (headerLabel.isNotBlank() && !cellIsHeader) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Column Header: $headerLabel",
@@ -174,7 +182,35 @@ fun TableInteractiveViewer(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "All rows",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .testTag("table_row_list")
+                ) {
+                    items(totalRows) { index ->
+                        val spoken = TableSpeech.rowAnnouncement(table, index)
+                        Text(
+                            text = spoken,
+                            fontSize = (13f * fontScale).sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { currentRow = index }
+                                .clearAndSetSemantics { contentDescription = spoken }
+                                .padding(vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Directional Navigation Controls
                 Text(
@@ -192,7 +228,7 @@ fun TableInteractiveViewer(
                         onClick = {
                             if (currentRow > 0) {
                                 currentRow--
-                                currentCol = currentCol.coerceIn(0, table.rows[currentRow].cells.size - 1)
+                                currentCol = currentCol.coerceIn(0, totalCols - 1)
                             }
                         },
                         enabled = currentRow > 0
@@ -206,7 +242,7 @@ fun TableInteractiveViewer(
                         onClick = {
                             if (currentRow < totalRows - 1) {
                                 currentRow++
-                                currentCol = currentCol.coerceIn(0, table.rows[currentRow].cells.size - 1)
+                                currentCol = currentCol.coerceIn(0, totalCols - 1)
                             }
                         },
                         enabled = currentRow < totalRows - 1
@@ -229,7 +265,7 @@ fun TableInteractiveViewer(
                                 currentCol--
                             } else if (currentRow > 0) {
                                 currentRow--
-                                currentCol = table.rows[currentRow].cells.size - 1
+                                currentCol = totalCols - 1
                             }
                         },
                         enabled = currentCol > 0 || currentRow > 0
@@ -241,15 +277,14 @@ fun TableInteractiveViewer(
 
                     OutlinedButton(
                         onClick = {
-                            val maxCol = table.rows[currentRow].cells.size - 1
-                            if (currentCol < maxCol) {
+                            if (currentCol < totalCols - 1) {
                                 currentCol++
                             } else if (currentRow < totalRows - 1) {
                                 currentRow++
                                 currentCol = 0
                             }
                         },
-                        enabled = currentCol < table.rows[currentRow].cells.size - 1 || currentRow < totalRows - 1
+                        enabled = currentCol < totalCols - 1 || currentRow < totalRows - 1
                     ) {
                         Text("Next Cell")
                         Spacer(modifier = Modifier.width(4.dp))

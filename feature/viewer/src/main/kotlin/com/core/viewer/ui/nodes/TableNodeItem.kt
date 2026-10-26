@@ -6,9 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -70,7 +69,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import kotlinx.coroutines.launch
@@ -80,6 +81,8 @@ enum class TableDisplayMode {
     ROW_WISE,
     COLUMN_WISE
 }
+
+private const val MAX_INLINE_ROWS = 12
 
 private data class TableGridCell(
     val cell: TableCell,
@@ -146,13 +149,14 @@ fun TableNodeItem(
     var selectedRow by remember { mutableStateOf(0) }
     var selectedCol by remember { mutableStateOf(0) }
 
-    val headerCells = remember(node.rows, totalCols) {
-        node.rows.firstOrNull()?.let { layoutRowCells(it, totalCols) } ?: emptyList()
-    }
-    val headerTexts = remember(headerCells, totalCols) {
+    val headerTexts = remember(node.rows, totalCols) {
         val headers = MutableList(totalCols) { "" }
-        for (gridCell in headerCells) {
+        val headerSource = node.rows.firstOrNull()?.takeIf { row -> row.cells.any { it.isHeader } }
+            ?: return@remember headers
+        for (gridCell in layoutRowCells(headerSource, totalCols)) {
+            if (!gridCell.cell.isHeader) continue
             val txt = gridCell.cell.text.trim()
+            if (txt.isEmpty()) continue
             for (i in 0 until gridCell.columnSpan) {
                 val idx = gridCell.columnIndex + i
                 if (idx in 0 until totalCols) {
@@ -162,12 +166,24 @@ fun TableNodeItem(
         }
         headers
     }
+    val tableSummary = remember(totalRows, totalCols, node.structureEstimated, node.caption) {
+        buildString {
+            append("Table, $totalRows rows, $totalCols columns")
+            node.caption?.takeIf { it.isNotBlank() }?.let { append(". Caption: $it") }
+            if (node.structureEstimated) append(". Structure estimated from layout")
+            val shown = minOf(totalRows, MAX_INLINE_ROWS)
+            if (totalRows > shown) {
+                append(". Showing $shown of $totalRows rows. Inspect reads every row")
+            }
+        }
+    }
 
     val columnWeights = remember(node.rows, totalCols) {
         val weights = FloatArray(totalCols) { 1.0f }
+        val sampleRows = node.rows.take(MAX_INLINE_ROWS)
         for (c in 0 until totalCols) {
             var maxLen = headerTexts.getOrNull(c)?.length ?: 3
-            for (row in node.rows) {
+            for (row in sampleRows) {
                 val gridCells = layoutRowCells(row, totalCols)
                 for (gc in gridCells) {
                     if (gc.columnIndex == c && gc.columnSpan == 1) {
@@ -197,11 +213,17 @@ fun TableNodeItem(
                 .padding(bottom = 6.dp)
         ) {
             Text(
-                text = "Table ($totalRows rows, $totalCols cols)",
+                text = if (node.structureEstimated) {
+                    "Estimated table ($totalRows × $totalCols)"
+                } else {
+                    "Table ($totalRows × $totalCols)"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .clearAndSetSemantics { contentDescription = tableSummary }
             )
 
             // Linearization quick toggle button
@@ -250,8 +272,14 @@ fun TableNodeItem(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    node.rows.forEachIndexed { rIdx, row ->
-                        val rowLabel = if (rIdx == 0 && row.cells.any { it.isHeader }) "Header Row" else "Row ${rIdx + 1}"
+                    val displayedRows = node.rows.take(MAX_INLINE_ROWS)
+                    displayedRows.forEachIndexed { rIdx, row ->
+                        val hasHeaderRow = node.rows.firstOrNull()?.cells?.any { it.isHeader } == true
+                        val rowLabel = if (hasHeaderRow && rIdx == 0) {
+                            "Header Row"
+                        } else {
+                            "Row ${if (hasHeaderRow) rIdx else rIdx + 1}"
+                        }
                         val gridCells = layoutRowCells(row, totalCols)
                         val rowSummary = gridCells.map { gridCell ->
                             val text = gridCell.cell.text.trim()
@@ -273,8 +301,15 @@ fun TableNodeItem(
                                     selectedCol = 0
                                     showInteractiveViewer = true
                                 }
-                                .semantics(mergeDescendants = true) {
+                                .clearAndSetSemantics {
                                     contentDescription = "$rowLabel: $rowSummary"
+                                    role = Role.Button
+                                    onClick(label = "Inspect row") {
+                                        selectedRow = rIdx
+                                        selectedCol = 0
+                                        showInteractiveViewer = true
+                                        true
+                                    }
                                 }
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
@@ -293,6 +328,38 @@ fun TableNodeItem(
                             }
                         }
                     }
+                    if (totalRows > MAX_INLINE_ROWS) {
+                        androidx.compose.material3.Card(
+                            colors = androidx.compose.material3.CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedRow = MAX_INLINE_ROWS
+                                    selectedCol = 0
+                                    showInteractiveViewer = true
+                                }
+                                .clearAndSetSemantics {
+                                    contentDescription = "Showing first $MAX_INLINE_ROWS of $totalRows rows. Activate to inspect every row."
+                                    role = Role.Button
+                                    onClick(label = "Inspect every row") {
+                                        selectedRow = MAX_INLINE_ROWS
+                                        selectedCol = 0
+                                        showInteractiveViewer = true
+                                        true
+                                    }
+                                }
+                        ) {
+                            Text(
+                                text = "Showing first $MAX_INLINE_ROWS of $totalRows rows. Tap to inspect full table.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
                 }
             }
             TableDisplayMode.COLUMN_WISE -> {
@@ -303,12 +370,19 @@ fun TableNodeItem(
                 ) {
                     (0 until totalCols).forEach { cIdx ->
                         val colHdr = headerTexts.getOrNull(cIdx)?.takeIf { it.isNotBlank() } ?: "Column ${cIdx + 1}"
-                        val values = node.rows.drop(1).map { r ->
+                        val headerOffset = if (node.rows.firstOrNull()?.cells?.any { it.isHeader } == true) 1 else 0
+                        val sampleRows = node.rows.drop(headerOffset).take(MAX_INLINE_ROWS)
+                        val values = sampleRows.map { r ->
                             val gridCells = layoutRowCells(r, totalCols)
                             val cellAtCol = gridCells.firstOrNull { cIdx in it.columnIndex until (it.columnIndex + it.columnSpan) }?.cell
                             cellAtCol?.text?.trim()?.takeIf { it.isNotBlank() } ?: "Empty"
                         }
-                        val colSummary = if (values.isEmpty()) "Empty" else values.joinToString(" • ")
+                        val suffix = if (node.rows.size > headerOffset + MAX_INLINE_ROWS) {
+                            " • [${node.rows.size - headerOffset - MAX_INLINE_ROWS} more rows]"
+                        } else {
+                            ""
+                        }
+                        val colSummary = if (values.isEmpty()) "Empty" else values.joinToString(" • ") + suffix
 
                         androidx.compose.material3.Card(
                             colors = androidx.compose.material3.CardDefaults.cardColors(
@@ -319,13 +393,18 @@ fun TableNodeItem(
                                 .fillMaxWidth()
                                 .clickable {
                                     selectedRow = 0
-                                    val firstRowGridCells = node.rows.firstOrNull()?.let { layoutRowCells(it, totalCols) } ?: emptyList()
-                                    val headerCellAtCol = firstRowGridCells.firstOrNull { cIdx in it.columnIndex until (it.columnIndex + it.columnSpan) }
-                                    selectedCol = if (headerCellAtCol != null && headerCellAtCol.cellIndex >= 0) headerCellAtCol.cellIndex else 0
+                                    selectedCol = cIdx
                                     showInteractiveViewer = true
                                 }
-                                .semantics(mergeDescendants = true) {
+                                .clearAndSetSemantics {
                                     contentDescription = "Column $colHdr with values: $colSummary"
+                                    role = Role.Button
+                                    onClick(label = "Inspect column") {
+                                        selectedRow = 0
+                                        selectedCol = cIdx
+                                        showInteractiveViewer = true
+                                        true
+                                    }
                                 }
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
@@ -391,17 +470,17 @@ fun TableNodeItem(
                                 .semantics {
                                     isTraversalGroup = true
                                     collectionInfo = CollectionInfo(
-                                        rowCount = totalRows,
+                                        rowCount = minOf(totalRows, MAX_INLINE_ROWS),
                                         columnCount = totalCols
                                     )
                                 }
                         ) {
-                            node.rows.forEachIndexed { rowIndex, row ->
+                            val displayedRows = node.rows.take(MAX_INLINE_ROWS)
+                            displayedRows.forEachIndexed { rowIndex, row ->
                                 val gridCells = layoutRowCells(row, totalCols)
                                 Row(
                                     modifier = Modifier
                                         .then(if (needsHorizontalScroll) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
-                                        .height(IntrinsicSize.Min)
                                         .background(
                                             if (rowIndex % 2 == 0) {
                                                 MaterialTheme.colorScheme.surface
@@ -430,13 +509,47 @@ fun TableNodeItem(
                                             headerDescription = headerTexts.getOrNull(gridCell.columnIndex),
                                             fontScale = fontScale,
                                             searchQuery = searchQuery,
-                                            onCellClick = { r, _ ->
+                                            onCellClick = { r, column ->
                                                 selectedRow = r
-                                                selectedCol = if (gridCell.cellIndex >= 0) gridCell.cellIndex else 0
+                                                selectedCol = column
                                                 showInteractiveViewer = true
                                             }
                                         )
                                     }
+                                }
+                            }
+                            if (totalRows > MAX_INLINE_ROWS) {
+                                androidx.compose.material3.Card(
+                                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedRow = MAX_INLINE_ROWS
+                                            selectedCol = 0
+                                            showInteractiveViewer = true
+                                        }
+                                        .padding(8.dp)
+                                        .clearAndSetSemantics {
+                                            contentDescription = "Showing first $MAX_INLINE_ROWS of $totalRows rows. Activate to inspect every row."
+                                            role = Role.Button
+                                            onClick(label = "Inspect full table") {
+                                                selectedRow = MAX_INLINE_ROWS
+                                                selectedCol = 0
+                                                showInteractiveViewer = true
+                                                true
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = "Showing first $MAX_INLINE_ROWS of $totalRows rows. Tap 'Inspect' to explore all rows.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
                                 }
                             }
                         }
@@ -471,7 +584,7 @@ private fun TableCellComposable(
     onCellClick: (Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isHeader = cell.isHeader || rowIndex == 0
+    val isHeader = cell.isHeader
     val cellText = cell.text.trim()
     val accessibilityDescriptor = buildString {
         append("Row ${rowIndex + 1}, Column ${colIndex + 1}")
@@ -535,7 +648,7 @@ private fun TableCellComposable(
         contentAlignment = boxAlignment,
         modifier = modifier
             .width(cellWidth)
-            .fillMaxHeight()
+            .defaultMinSize(minHeight = (32f * fontScale).dp)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             .bringIntoViewRequester(bringIntoViewRequester)
             .onFocusChanged { focusState ->
@@ -552,15 +665,20 @@ private fun TableCellComposable(
                 onCellClick(rowIndex, colIndex)
             }
             .padding(horizontal = horizontalPadding, vertical = verticalPadding)
-            .semantics(mergeDescendants = true) {
+            .clearAndSetSemantics {
                 this.contentDescription = accessibilityDescriptor
                 this.traversalIndex = (rowIndex * 1000 + colIndex).toFloat()
-                this.role = Role.Button
                 this.collectionItemInfo = CollectionItemInfo(
                     rowIndex = rowIndex,
                     rowSpan = cell.rowSpan,
                     columnIndex = colIndex,
                     columnSpan = cell.colSpan
+                )
+                customActions = listOf(
+                    CustomAccessibilityAction("Inspect cell") {
+                        onCellClick(rowIndex, colIndex)
+                        true
+                    }
                 )
                 onClick(label = "Inspect cell") {
                     coroutineScope.launch {

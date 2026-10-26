@@ -609,7 +609,11 @@ class SpatialLayoutSegmenter {
             lastRowHeight = row.height
         }
 
-        return DocumentNode.Table(readingOrder = readingOrder, rows = assembledRows.map { TableRow(it) })
+        return DocumentNode.Table(
+            readingOrder = readingOrder,
+            rows = assembledRows.map { TableRow(it) },
+            structureEstimated = true
+        )
     }
 
     /**

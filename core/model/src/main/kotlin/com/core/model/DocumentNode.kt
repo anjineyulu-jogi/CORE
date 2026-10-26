@@ -81,7 +81,13 @@ sealed class DocumentNode {
 
     data class Table(
         override val readingOrder: Int,
-        val rows: List<TableRow>
+        val rows: List<TableRow>,
+        val caption: String? = null,
+        /**
+         * True when rows and columns were inferred from visual positions, as with an untagged PDF.
+         * Screen readers should say the structure is estimated rather than present it as authored.
+         */
+        val structureEstimated: Boolean = false
     ) : DocumentNode()
 
     data class PageBreak(

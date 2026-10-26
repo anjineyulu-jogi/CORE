@@ -8,8 +8,10 @@ import com.core.model.DocumentNode
 import com.core.parser.api.DocumentParserRegistry
 import com.core.viewer.tts.TtsController
 import com.core.viewer.tts.TtsUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -237,6 +239,8 @@ class DocumentViewerViewModel(
         _currentMatchIndex.value = -1
     }
 
+    private var documentLoadJob: Job? = null
+
     /**
      * Loads and parses a document from an input stream.
      * Enforces non-blocking execution by reading the stream and parsing on Dispatchers.IO.
@@ -245,7 +249,8 @@ class DocumentViewerViewModel(
         meta: DocumentMeta,
         openInputStream: () -> InputStream?
     ) {
-        viewModelScope.launch {
+        documentLoadJob?.cancel()
+        documentLoadJob = viewModelScope.launch {
             _uiState.value = DocumentUiState.Loading(documentName = meta.name)
             clearSearch()
             try {
@@ -261,6 +266,8 @@ class DocumentViewerViewModel(
                     meta = meta,
                     nodes = processedNodes
                 )
+            } catch (e: CancellationException) {
+                // Ignore cancellation so cancelled jobs do not set DocumentUiState.Error
             } catch (e: Throwable) {
                 _uiState.value = DocumentUiState.Error(
                     message = e.localizedMessage ?: "Failed to extract document contents",
@@ -375,6 +382,7 @@ class DocumentViewerViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        documentLoadJob?.cancel()
         _ttsController?.release()
         _ttsController = null
     }

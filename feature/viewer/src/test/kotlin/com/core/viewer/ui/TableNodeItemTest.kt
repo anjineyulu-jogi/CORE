@@ -109,4 +109,55 @@ class TableNodeItemTest {
         assertEquals(allIndices.distinct().size, allIndices.size)
         assertEquals(allIndices.sorted(), allIndices)
     }
+
+    @Test
+    fun spannedHeaderStaysWithTheColumnsItCovers() {
+        val table = DocumentNode.Table(
+            readingOrder = 1,
+            rows = listOf(
+                TableRow(
+                    listOf(
+                        TableCell("Name", isHeader = true, colSpan = 2),
+                        TableCell("Role", isHeader = true)
+                    )
+                ),
+                TableRow(
+                    listOf(
+                        TableCell("Ada"),
+                        TableCell("Lovelace"),
+                        TableCell("Engineer")
+                    )
+                )
+            )
+        )
+
+        val rowWise = AndroidTtsController.linearizeTableRowWise(table)
+        assertTrue(rowWise.contains("Name: Ada"))
+        assertTrue(rowWise.contains("Name: Lovelace"))
+        assertTrue(rowWise.contains("Role: Engineer"))
+
+        val units = AndroidTtsController.buildReadableUnits(
+            nodes = listOf(table),
+            tableLinearizationMode = "ROW_WISE"
+        )
+        assertEquals(2, units.size)
+        assertTrue(units[0].second.contains("Column headers: Name, Role"))
+        assertTrue(units[1].second.startsWith("Row 1:"))
+        assertEquals(0, units[0].first)
+        assertEquals(0, units[1].first)
+    }
+
+    @Test
+    fun estimatedPdfTableIsAnnouncedAsEstimated() {
+        val table = DocumentNode.Table(
+            readingOrder = 1,
+            rows = listOf(
+                TableRow(listOf(TableCell("A", isHeader = true), TableCell("B", isHeader = true))),
+                TableRow(listOf(TableCell("1"), TableCell("2")))
+            ),
+            structureEstimated = true
+        )
+        val spoken = AndroidTtsController.linearizeTableRowWise(table)
+        assertTrue(spoken.contains("Structure estimated from layout"))
+    }
 }

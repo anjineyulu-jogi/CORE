@@ -642,6 +642,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        ttsController.stop()
+        ttsController.release()
         inAppUpdateManager.onDestroy()
     }
 }

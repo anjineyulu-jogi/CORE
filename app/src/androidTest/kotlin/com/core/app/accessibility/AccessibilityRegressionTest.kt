@@ -75,7 +75,7 @@ class AccessibilityRegressionTest {
             .assertIsDisplayed()
 
         composeTestRule
-            .onNodeWithText("Chapter 1: The Foundations")
+            .onNodeWithContentDescription("Heading level 1: Chapter 1: The Foundations")
             .assertExists()
     }
 

@@ -8,7 +8,10 @@ import com.core.model.TableRow
 import com.core.model.TextAlignment
 import com.core.parser.api.DocumentParser
 import com.core.parser.api.ParserException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -57,7 +60,7 @@ class DocxDocumentParser : DocumentParser {
     /**
      * Extracts 'word/document.xml', 'word/_rels/document.xml.rels', and media files from the DOCX zip archive.
      */
-    private fun extractArchiveContents(inputStream: InputStream): DocxArchiveContents? {
+    private suspend fun extractArchiveContents(inputStream: InputStream): DocxArchiveContents? {
         var docXmlBytes: ByteArray? = null
         var relsXmlBytes: ByteArray? = null
         val mediaMap = mutableMapOf<String, ByteArray>()
@@ -65,6 +68,7 @@ class DocxDocumentParser : DocumentParser {
         ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
+                currentCoroutineContext().ensureActive()
                 val normalizedName = entry.name.replace('\\', '/')
                 if (normalizedName == "word/document.xml" || normalizedName.endsWith("/document.xml") || normalizedName == "document.xml") {
                     docXmlBytes = readZipEntryBytes(zip)
@@ -133,7 +137,7 @@ class DocxDocumentParser : DocumentParser {
     /**
      * Parses the OpenXML structure into unified DocumentNodes using DOM.
      */
-    private fun parseDocumentXml(
+    private suspend fun parseDocumentXml(
         xmlStream: InputStream,
         relsMap: Map<String, RelationshipInfo>,
         mediaMap: Map<String, ByteArray>
@@ -155,6 +159,7 @@ class DocxDocumentParser : DocumentParser {
 
         val topElements = collectTopElements(bodyNode)
         for (elem in topElements) {
+            currentCoroutineContext().ensureActive()
             val localName = elem.localName ?: elem.nodeName.substringAfter(":")
 
             when (localName) {
@@ -656,11 +661,14 @@ class DocxDocumentParser : DocumentParser {
     private fun parseTable(tblElem: Element, readingOrder: Int): DocumentNode.Table? {
         val rows = mutableListOf<MutableList<TableCell>>()
         val rowElements = collectRowElements(tblElem)
+        val explicitHeader = rowElements.map { trElem ->
+            trElem.getElementsByTagNameNS("*", "tblHeader").length > 0
+        }
+        val anyExplicitHeader = explicitHeader.any { it }
 
         for (rowIndex in rowElements.indices) {
             val trElem = rowElements[rowIndex]
-            val isFirstRow = rowIndex == 0
-            val isHeaderRow = isFirstRow || trElem.getElementsByTagNameNS("*", "tblHeader").length > 0
+            val isHeaderRow = if (anyExplicitHeader) explicitHeader[rowIndex] else rowIndex == 0
 
             val parsedRowCells = mutableListOf<ParsedCellData>()
             val tcElements = collectCellElements(trElem)

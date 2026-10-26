@@ -232,4 +232,38 @@ class DocumentViewerViewModelTest {
         viewModel.seekToNode(nodeIndex = 2)
         viewModel.seekToNode(nodeIndex = 9999)
     }
+
+    @Test
+    fun `rapid consecutive loadDocument calls cancel prior job without race conditions`() = runTest(testDispatcher) {
+        val slowParser = object : DocumentParser {
+            override val engineName: String = "SLOW"
+            override val supportedMimeTypes: Set<String> = setOf("test/slow")
+            override fun canParse(mimeType: String): Boolean = mimeType == "test/slow"
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> {
+                kotlinx.coroutines.delay(1000)
+                return listOf(DocumentNode.Paragraph(1, "Slow content"))
+            }
+        }
+        val fastParser = object : DocumentParser {
+            override val engineName: String = "FAST"
+            override val supportedMimeTypes: Set<String> = setOf("test/fast")
+            override fun canParse(mimeType: String): Boolean = mimeType == "test/fast"
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> =
+                listOf(DocumentNode.Paragraph(1, "Fast content"))
+        }
+
+        val registry = DocumentParserRegistry(listOf(slowParser, fastParser), testDispatcher)
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+
+        // Launch slow document load first
+        vm.loadDocument(DocumentMeta("SlowDoc.pdf", "test/slow")) { "slow".byteInputStream() }
+        // Rapidly launch fast document load which cancels slow load
+        vm.loadDocument(DocumentMeta("FastDoc.txt", "test/fast")) { "fast".byteInputStream() }
+
+        val finalState = vm.uiState.value
+        assertTrue("Final state must be Success", finalState is DocumentUiState.Success)
+        val success = finalState as DocumentUiState.Success
+        assertEquals("FastDoc.txt", success.meta.name)
+        assertEquals("Fast content", (success.nodes.firstOrNull { it is DocumentNode.Paragraph } as? DocumentNode.Paragraph)?.text)
+    }
 }

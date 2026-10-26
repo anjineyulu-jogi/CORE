@@ -3,6 +3,8 @@ package com.core.parser.text
 import com.core.model.DocumentNode
 import com.core.parser.api.DocumentParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStream
@@ -81,7 +83,9 @@ class TxtDocumentParser : DocumentParser {
             }
         }
 
-        reader.forEachLine { line ->
+        var line = reader.readLine()
+        while (line != null) {
+            currentCoroutineContext().ensureActive()
             val trimmed = line.trim()
             if (trimmed.isBlank()) {
                 flushParagraph()
@@ -98,6 +102,7 @@ class TxtDocumentParser : DocumentParser {
                     currentParagraphLines.add(trimmed)
                 }
             }
+            line = reader.readLine()
         }
         flushParagraph()
 

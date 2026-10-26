@@ -18,9 +18,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -719,27 +721,15 @@ class SherpaNeuralTtsController(
                 currentPage = node.pageNumber
             }
 
-            val speechText = when (node) {
-                is DocumentNode.Heading -> {
-                    if (announceHeadings) "Heading Level ${node.level}: ${node.text}" else node.text
-                }
-                is DocumentNode.Paragraph -> node.text.takeIf { it.isNotBlank() }
-                is DocumentNode.ListItem -> "Item ${node.itemIndex}. ${node.text}"
-                is DocumentNode.Link -> "Link: ${node.text}"
-                is DocumentNode.Image -> "Image: ${node.contentDescription}"
-                is DocumentNode.Table -> {
-                    when (tableLinearizationMode) {
-                        "ROW_WISE" -> AndroidTtsController.linearizeTableRowWise(node)
-                        "COLUMN_WISE" -> AndroidTtsController.linearizeTableColumnWise(node)
-                        else -> "Table with ${node.rows.size} rows"
-                    }
-                }
-                is DocumentNode.PageBreak -> {
-                    if (announcePageBreaks) "Page ${node.pageNumber} of ${node.totalPages}" else null
-                }
-            }
+            val speechTexts = AndroidTtsController.speechTextsFor(
+                node = node,
+                announceHeadings = announceHeadings,
+                announcePageBreaks = announcePageBreaks,
+                tableLinearizationMode = tableLinearizationMode
+            )
 
-            if (!speechText.isNullOrBlank()) {
+            for (speechText in speechTexts) {
+                if (speechText.isBlank()) continue
                 val unit = NeuralSpeechUnit(
                     unitIndex = unitCounter++,
                     nodeIndex = index,
@@ -957,6 +947,8 @@ class SherpaNeuralTtsController(
                     stop()
                     _state.value = _state.value.copy(errorMessage = "Playback failed: ${t.localizedMessage}")
                 }
+            } finally {
+                stopAudioTrack()
             }
         }
     }
@@ -1059,37 +1051,40 @@ class SherpaNeuralTtsController(
             }
         } catch (_: Exception) {}
 
-        var offset = 0
-        while (offset < samples.size && (isPlaying || isPreview)) {
-            val toWrite = minOf(4096, samples.size - offset)
-            val written = try {
-                synchronized(audioTrackLock) {
-                    if (activeAudioTrack === track && track.state == AudioTrack.STATE_INITIALIZED && (isPlaying || isPreview)) {
-                        track.write(samples, offset, toWrite, AudioTrack.WRITE_NON_BLOCKING)
-                    } else -1
+        try {
+            var offset = 0
+            while (offset < samples.size && (isPlaying || isPreview)) {
+                val toWrite = minOf(4096, samples.size - offset)
+                val written = try {
+                    synchronized(audioTrackLock) {
+                        if (activeAudioTrack === track && track.state == AudioTrack.STATE_INITIALIZED && (isPlaying || isPreview)) {
+                            track.write(samples, offset, toWrite, AudioTrack.WRITE_NON_BLOCKING)
+                        } else -1
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "AudioTrack write exception", e)
+                    -1
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "AudioTrack write exception", e)
-                -1
+                if (written > 0) {
+                    offset += written
+                } else if (written == 0 && (isPlaying || isPreview)) {
+                    kotlinx.coroutines.delay(10)
+                } else {
+                    break
+                }
             }
-            if (written > 0) {
-                offset += written
-            } else if (written == 0 && (isPlaying || isPreview)) {
-                kotlinx.coroutines.delay(10)
-            } else {
-                break
+
+            // Wait for buffer to drain to prevent activeUnitIndex and visual highlighting from racing ahead of audio output.
+            if (isPlaying || isPreview) {
+                val remainingSamples = minOf(samples.size, 32768 / 4)
+                val tailDrainMs = ((remainingSamples.toDouble() / sampleRate) * 1000).toLong().coerceIn(40L, 350L)
+                kotlinx.coroutines.delay(tailDrainMs)
             }
-        }
-
-        // Wait for buffer to drain to prevent activeUnitIndex and visual highlighting from racing ahead of audio output.
-        if (isPlaying || isPreview) {
-            val remainingSamples = minOf(samples.size, 32768 / 4)
-            val tailDrainMs = ((remainingSamples.toDouble() / sampleRate) * 1000).toLong().coerceIn(40L, 350L)
-            kotlinx.coroutines.delay(tailDrainMs)
-        }
-
-        if (isPreview) {
-            stopAudioTrack()
+        } finally {
+            val isCancelled = !currentCoroutineContext().isActive
+            if (isPreview || !isPlaying || isLastUnit || isCancelled) {
+                stopAudioTrack()
+            }
         }
     }
 }

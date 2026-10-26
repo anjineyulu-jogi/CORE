@@ -6,6 +6,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -108,8 +110,9 @@ fun HeadingNodeItem(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(top = topPadding * fontScale, bottom = bottomPadding * fontScale)
-            .semantics {
+            .clearAndSetSemantics {
                 heading()
+                contentDescription = "Heading level ${node.level}: ${node.text}"
                 if (a11yActions.isNotEmpty()) {
                     customActions = a11yActions
                 }

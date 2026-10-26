@@ -131,7 +131,7 @@ class HtmlDocumentParser : DocumentParser {
                 cells.add(
                     TableCell(
                         text = cContent,
-                        isHeader = tag == "th" || rowIdx == 0
+                        isHeader = tag == "th"
                     )
                 )
             }
@@ -141,6 +141,11 @@ class HtmlDocumentParser : DocumentParser {
             }
         }
 
-        return if (rows.isNotEmpty()) DocumentNode.Table(rows = rows, readingOrder = readingOrder) else null
+        val marked = rows.toMutableList()
+        if (marked.none { row -> row.cells.any { it.isHeader } } && marked.isNotEmpty()) {
+            marked[0] = TableRow(marked[0].cells.map { it.copy(isHeader = true, isBold = true) })
+        }
+
+        return if (marked.isNotEmpty()) DocumentNode.Table(rows = marked, readingOrder = readingOrder) else null
     }
 }

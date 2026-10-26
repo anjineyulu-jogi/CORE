@@ -9,7 +9,10 @@ import com.core.parser.pdf.extractor.PdfPageExtractor
 import com.core.parser.pdf.layout.SpatialLayoutSegmenter
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -72,6 +75,7 @@ class PdfDocumentParser(
             var currentReadingOrder = 0
 
             for (pageIndex in 0 until document.numberOfPages) {
+                currentCoroutineContext().ensureActive()
                 if (pageIndex > 0) {
                     allNodes.add(
                         DocumentNode.PageBreak(
@@ -88,6 +92,8 @@ class PdfDocumentParser(
             }
 
             allNodes
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw ParserException("Failed to parse PDF document: ${e.message}", e)
         } finally {

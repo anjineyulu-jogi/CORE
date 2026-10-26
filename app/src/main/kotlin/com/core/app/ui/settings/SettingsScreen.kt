@@ -1103,7 +1103,7 @@ private fun ScreenReaderTipsContent() {
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "• Headings: Marked as landmark headings. In TalkBack, switch granularity to 'Headings' and swipe down to jump between sections.\n• Tables: Every cell announces Row X of Y, Column A of B. Tap 'Inspect Cells' for directional cell-by-cell inspection.\n• Lists: Announces list depth and numeric/bullet indicators.",
+                text = "• Headings: Landmark headings that include the level, such as Heading level 2. In TalkBack, switch granularity to Headings and swipe to jump between sections.\n• Tables: Speech reads one row at a time, with the header that covers that column. The grid shows the first 12 rows. Inspect reads every row and moves by column.\n• Lists: Announces item number or bullet, including nested level.",
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
