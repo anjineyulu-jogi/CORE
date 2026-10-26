@@ -43,7 +43,9 @@ After the Piper Lessac files were copied into `files/tts_models/piper-en-lessac`
 
 The neural controller was loading that library from its constructor whenever the model files existed, including when speech was still on the Android system voice. That load is no longer done at construction. Thread-count and end-of-section drain edits were put back, because synthesis never ran far enough to time them.
 
-Relaunch with the same model files left process 12650 alive on the testing-features dialog, and logcat had no new `SIGSEGV`. Neural speech still cannot be timed on this emulator: opening the ARM library under the translator crashes the process.
+Relaunch with the same model files left process 12650 alive on the testing-features dialog, and logcat had no new `SIGSEGV`. Selecting Piper logged `skip neural load on x86 translator` for `piper-en-lessac` and the same process stayed alive. Neural speech still cannot be timed on this emulator.
+
+Long sections used to be merged into one audio buffer before playback could start. `NeuralChunkQueue` now publishes each synthesized piece immediately. `testChunkQueueReleasesFirstAudioBeforeSynthesisFinishes` shows the first piece can be taken while synthesis is still incomplete.
 
 ## Case 4: Storage access was broader than document opening needs
 

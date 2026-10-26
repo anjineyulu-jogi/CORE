@@ -473,6 +473,24 @@ class TtsEngineSelectionTest {
         val reconstructed = chunks.joinToString(" ")
         assertEquals(combined, reconstructed)
     }
+
+    @Test
+    fun testChunkQueueReleasesFirstAudioBeforeSynthesisFinishes() {
+        val queue = NeuralChunkQueue()
+        queue.publish(FloatArray(8) { 0.1f }, 22050)
+        assertTrue(queue.hasPending())
+        assertFalse(queue.isComplete())
+        val first = queue.poll()
+        assertNotNull(first)
+        assertEquals(8, first!!.size)
+        assertFalse(queue.isDrained())
+        queue.publish(FloatArray(4) { 0.2f }, 22050)
+        queue.markComplete()
+        assertTrue(queue.isComplete())
+        assertFalse(queue.isDrained())
+        assertEquals(4, queue.poll()!!.size)
+        assertTrue(queue.isDrained())
+    }
 }
 
 

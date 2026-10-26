@@ -1,6 +1,7 @@
-CORE v1.0.18-beta
+CORE v1.0.19-beta
 
 Speech
+- On-device neural speech starts playing the first synthesized piece of a long section while the rest of that section is still being generated.
 - System speech queues the next section while the current one is still playing, so autoplay no longer stops the engine between sections.
 - Skipping ahead still stops the current section.
 - The on-device neural library is no longer loaded at startup. On x86 devices it is not loaded at all, because the ARM voice library crashes the translator and was closing the app.
