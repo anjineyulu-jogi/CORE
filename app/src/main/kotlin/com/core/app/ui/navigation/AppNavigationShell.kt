@@ -61,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.ui.platform.LocalContext
 import com.core.app.update.InAppUpdateManager
 import com.core.app.update.UpdateStatus
@@ -126,6 +128,7 @@ fun AppNavigationShell(
     val updateStatus by (inAppUpdateManager?.status?.collectAsStateWithLifecycle(initialValue = UpdateStatus.Idle))
         ?: remember { mutableStateOf(UpdateStatus.Idle) }
     val context = LocalContext.current
+    val appVersion = remember(context) { installedVersionName(context) }
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
@@ -239,7 +242,7 @@ fun AppNavigationShell(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Document Reader v1.0",
+                                text = if (appVersion.isNullOrBlank()) "Document Reader" else "Document Reader $appVersion",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -643,5 +646,22 @@ private fun DrawerActionButton(
                 }
             }
         }
+    }
+}
+
+private fun installedVersionName(context: android.content.Context): String? {
+    return try {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.versionName
+    } catch (_: Exception) {
+        null
     }
 }

@@ -1,6 +1,6 @@
-CORE v1.0.25-beta
+CORE v1.0.26-beta
 
-Scan tables
-- A scanned table with more than one word in a cell stays a table, and the sentence above it stays a paragraph.
+Navigation drawer
+- The navigation drawer shows the installed version instead of a hardcoded v1.0.
 
 PDF, Word, and Excel readers are unchanged.
