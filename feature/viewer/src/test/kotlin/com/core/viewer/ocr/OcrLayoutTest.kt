@@ -102,6 +102,53 @@ class OcrLayoutTest {
     }
 
     @Test
+    fun keepsMultiWordCellsTogetherWhenSeveralRowsAlign() {
+        val page = OcrLayout.Page(
+            pageNumber = 1,
+            blocks = listOf(
+                OcrLayout.Block(
+                    lines = listOf(
+                        line(top = 40, height = 16, "Large print copies are ready for the reading room."),
+                        line(
+                            top = 180,
+                            height = 16,
+                            word("Item", 80),
+                            word("Name", 120),
+                            word("Status", 560),
+                            word("Note", 620)
+                        ),
+                        line(
+                            top = 270,
+                            height = 16,
+                            word("Audio", 80),
+                            word("Guides", 130),
+                            word("Fully", 560),
+                            word("Ready", 620)
+                        ),
+                        line(
+                            top = 360,
+                            height = 16,
+                            word("Large", 80),
+                            word("Print", 130),
+                            word("In", 560),
+                            word("Review", 590)
+                        )
+                    )
+                )
+            )
+        )
+        val nodes = OcrLayout.build(listOf(page))
+        assertEquals(
+            "Large print copies are ready for the reading room.",
+            nodes.filterIsInstance<DocumentNode.Paragraph>().single().text
+        )
+        val table = nodes.filterIsInstance<DocumentNode.Table>().single()
+        assertEquals(listOf("Item Name", "Status Note"), table.rows[0].cells.map { it.text })
+        assertEquals(listOf("Audio Guides", "Fully Ready"), table.rows[1].cells.map { it.text })
+        assertEquals(listOf("Large Print", "In Review"), table.rows[2].cells.map { it.text })
+    }
+
+    @Test
     fun aNormalSentenceWithAWideGapStaysProse() {
         val page = OcrLayout.Page(
             pageNumber = 1,

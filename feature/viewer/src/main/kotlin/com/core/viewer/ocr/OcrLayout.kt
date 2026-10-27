@@ -202,7 +202,11 @@ object OcrLayout {
         if (count < 2) return null
         val span = joined.take(count)
         val everyCellIsAPhrase = span.all { row -> row.all { ' ' in it.text } }
-        return if (everyCellIsAPhrase) null else span
+        // Two aligned phrase rows are often one sentence with a wide gap.
+        // Three or more rows that share those columns are a table, even when
+        // every cell contains more than one word.
+        if (everyCellIsAPhrase && span.size < 3) return null
+        return span
     }
 
     private fun splitCells(line: Line): List<Cell> {
