@@ -118,7 +118,44 @@ class SherpaNeuralTtsController(
                 .trim()
         }
 
-        internal fun splitIntoSynthesisChunks(text: String, maxChunkSize: Int = 120): List<String> {
+        /**
+         * On the OnePlus, a 61-character first piece took 1475 ms (Piper) and 1342 ms (Kokoro).
+         * About 24 ms per character, so the opening piece stays at 28 characters and the
+         * remainder is still packed up to [maxChunkSize] for playback.
+         */
+        internal const val FIRST_SYNTH_CHARS = 28
+
+        internal fun splitIntoSynthesisChunks(
+            text: String,
+            maxChunkSize: Int = 120,
+            firstChunkSize: Int = FIRST_SYNTH_CHARS
+        ): List<String> {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return listOf(text)
+            val leadLimit = firstChunkSize.coerceAtMost(maxChunkSize).coerceAtLeast(1)
+            if (trimmed.length <= leadLimit) return listOf(trimmed)
+            val lead = leadingWordsWithin(trimmed, leadLimit)
+            val rest = trimmed.substring(lead.length).trim()
+            if (rest.isEmpty()) return listOf(lead)
+            return listOf(lead) + packSynthesisChunks(rest, maxChunkSize)
+        }
+
+        private fun leadingWordsWithin(text: String, limit: Int): String {
+            if (text.length <= limit) return text
+            val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (words.isEmpty()) return text.take(limit)
+            val builder = StringBuilder()
+            for (word in words) {
+                val nextLength = if (builder.isEmpty()) word.length else builder.length + 1 + word.length
+                if (builder.isNotEmpty() && nextLength > limit) break
+                if (builder.isEmpty() && word.length > limit) return word
+                if (builder.isNotEmpty()) builder.append(' ')
+                builder.append(word)
+            }
+            return if (builder.isEmpty()) text.take(limit) else builder.toString()
+        }
+
+        private fun packSynthesisChunks(text: String, maxChunkSize: Int): List<String> {
             if (text.length <= maxChunkSize) return listOf(text)
 
             val sentences = text.split(Regex("(?<=[.!?;\n])\\s+"))

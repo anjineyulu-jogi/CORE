@@ -458,6 +458,18 @@ class TtsEngineSelectionTest {
     }
 
     @Test
+    fun firstSynthesisChunkIsShortEnoughToStartWithinOneSecond() {
+        val sentence = "Accessible documents should stay readable aloud on a phone today."
+        assertTrue(sentence.length > SherpaNeuralTtsController.FIRST_SYNTH_CHARS)
+        val chunks = SherpaNeuralTtsController.splitIntoSynthesisChunks(sentence)
+        assertTrue(chunks.size >= 2)
+        assertTrue(chunks.first().length <= SherpaNeuralTtsController.FIRST_SYNTH_CHARS)
+        assertTrue(chunks.first().isNotBlank())
+        assertEquals(sentence, chunks.joinToString(" "))
+        assertTrue(chunks.drop(1).joinToString(" ").isNotBlank())
+    }
+
+    @Test
     fun testSplitIntoSynthesisChunksPreservesShortText() {
         val short = "This is a short sentence."
         val chunks = SherpaNeuralTtsController.splitIntoSynthesisChunks(short, maxChunkSize = 200)

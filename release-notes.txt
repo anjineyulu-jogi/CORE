@@ -1,4 +1,4 @@
-CORE v1.0.29-beta
+CORE v1.0.30-beta
 
 Speech
-- The Piper voice name is fully visible on the speech screen.
+- Piper and Kokoro start speaking within a second of Play. The first spoken piece is shorter, and the rest of the section follows.
