@@ -1,6 +1,4 @@
-CORE v1.0.28-beta
+CORE v1.0.29-beta
 
-Scan reader
-- The scan screen only explains how to choose a picture or a scanned PDF and read it.
-- Developer notes are gone from the app.
-- The Piper voice chip stays on one line.
+Speech
+- The Piper voice name is fully visible on the speech screen.
