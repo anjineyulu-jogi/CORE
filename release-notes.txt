@@ -1,6 +1,6 @@
-CORE v1.0.26-beta
+CORE v1.0.27-beta
 
-Navigation drawer
-- The navigation drawer shows the installed version instead of a hardcoded v1.0.
+Scan reader
+- Choose a scanned PDF now returns a Downloads PDF into the scan reader.
 
 PDF, Word, and Excel readers are unchanged.

@@ -1,5 +1,6 @@
 package com.core.app.ui.ocr
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,8 +75,19 @@ fun OcrScreen(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) start(uri, queryName(context, uri) ?: "scan.jpg")
     }
-    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) start(uri, queryName(context, uri) ?: "scan.pdf")
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            }
+            val pickedName = queryName(context, uri) ?: "scan.pdf"
+            val label = if (pickedName.endsWith(".pdf", ignoreCase = true)) pickedName else "$pickedName.pdf"
+            start(uri, label)
+        }
     }
 
     Column(
@@ -104,7 +116,7 @@ fun OcrScreen(
         }
         Spacer(Modifier.height(12.dp))
         Button(
-            onClick = { pdfPicker.launch("application/pdf") },
+            onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth()
         ) {
