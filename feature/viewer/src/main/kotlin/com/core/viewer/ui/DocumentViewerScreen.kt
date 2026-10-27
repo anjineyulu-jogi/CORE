@@ -91,6 +91,7 @@ import com.core.viewer.ui.navigation.GoToPageDialog
 import com.core.viewer.ui.nodes.PageBreakItem
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import android.content.Intent
 import androidx.compose.runtime.snapshotFlow
@@ -812,9 +813,18 @@ private fun DocumentNodesList(
     onShareSection: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // A one-line page cannot move to the top unless there is a screen of space after it.
+    // Without that space, Go to Page 100 stops on an earlier page that still fills the screen.
+    val density = LocalDensity.current
+    val viewportHeight = listState.layoutInfo.viewportSize.height
+    val bottomPadding = if (viewportHeight > 0) {
+        with(density) { viewportHeight.toDp() }
+    } else {
+        24.dp
+    }
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
         modifier = modifier
     ) {
         itemsIndexed(

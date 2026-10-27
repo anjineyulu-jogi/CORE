@@ -1,4 +1,4 @@
-CORE v1.0.30-beta
+CORE v1.0.31-beta
 
-Speech
-- Piper and Kokoro start speaking within a second of Play. The first spoken piece is shorter, and the rest of the section follows.
+Reading
+- Go to Page can open the last page of a long document. Previously the last short pages could not reach the top, so page 100 showed as 97.
