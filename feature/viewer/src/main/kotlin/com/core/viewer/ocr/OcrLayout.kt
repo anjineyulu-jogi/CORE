@@ -171,8 +171,11 @@ object OcrLayout {
         var end = start + 1
         while (end < rows.size && !isProseRow(rows[end])) {
             val cells = splitCells(rows[end])
-            if (cells.size < 2) break
-            if (kotlin.math.abs(cells.first().left - firstCells.first().left) > tolerance) break
+            if (cells.size != firstCells.size) break
+            val columnsMoved = cells.zip(firstCells).any { (cell, expected) ->
+                kotlin.math.abs(cell.left - expected.left) > tolerance
+            }
+            if (columnsMoved) break
             end++
         }
         if (end - start < 2) return null
@@ -215,7 +218,10 @@ object OcrLayout {
         val charWidth = words.map { word ->
             (word.right - word.left).toDouble() / word.text.length.coerceAtLeast(1)
         }.average().let { if (it.isFinite()) it else 8.0 }
-        val columnGap = max(charWidth * 3.0, 36.0)
+        val gaps = (1 until words.size).map { index -> words[index].left - words[index - 1].right }
+        // Large print often leaves a column gutter under three character widths.
+        // Split only on a gap that is clearly wider than this line's usual word spacing.
+        val columnGap = columnBreakThreshold(gaps, charWidth)
         val groups = mutableListOf<MutableList<Word>>()
         var current = mutableListOf(words.first())
         for (index in 1 until words.size) {
@@ -231,6 +237,20 @@ object OcrLayout {
         return groups.map { group ->
             Cell(text = group.joinToString(" ") { it.text }, left = group.first().left)
         }
+    }
+
+    private fun columnBreakThreshold(gaps: List<Int>, charWidth: Double): Double {
+        if (gaps.isEmpty()) return Double.POSITIVE_INFINITY
+        if (gaps.size == 1) {
+            val threshold = max(charWidth * 1.5, 24.0)
+            return if (gaps.first().toDouble() >= threshold) threshold else Double.POSITIVE_INFINITY
+        }
+        val sorted = gaps.sorted()
+        val lower = sorted.take((sorted.size + 1) / 2)
+        val typical = lower[lower.size / 2].toDouble().coerceAtLeast(1.0)
+        val threshold = max(typical * 1.75, typical + charWidth * 0.5)
+        if (sorted.last().toDouble() < threshold) return Double.POSITIVE_INFINITY
+        return threshold
     }
 
     private fun clusterHits(hits: List<Pair<Int, Int>>, tolerance: Int): List<List<Pair<Int, Int>>> {

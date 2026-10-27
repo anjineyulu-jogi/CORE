@@ -149,6 +149,88 @@ class OcrLayoutTest {
     }
 
     @Test
+    fun largePrintMultiWordCellsStayCellsAndASentenceStaysProse() {
+        val page = OcrLayout.Page(
+            pageNumber = 1,
+            blocks = listOf(
+                OcrLayout.Block(
+                    lines = listOf(
+                        OcrLayout.Line(
+                            listOf(
+                                box("Large", 40, 40, 160),
+                                box("print", 188, 40, 300),
+                                box("copies", 328, 40, 470),
+                                box("are", 498, 40, 560),
+                                box("ready", 588, 40, 700),
+                                box("for", 728, 40, 790),
+                                box("the", 818, 40, 880),
+                                box("reading", 908, 40, 1060),
+                                box("room.", 1088, 40, 1200)
+                            )
+                        ),
+                        // Gutter between the cells is only about one character wider than the word space.
+                        OcrLayout.Line(
+                            listOf(
+                                box("Item", 40, 160, 140),
+                                box("Name", 168, 160, 280),
+                                box("Status", 340, 160, 520),
+                                box("Note", 548, 160, 680)
+                            )
+                        ),
+                        OcrLayout.Line(
+                            listOf(
+                                box("Audio", 40, 230, 170),
+                                box("Guides", 198, 230, 320),
+                                box("Fully", 380, 230, 500),
+                                box("Ready", 528, 230, 660)
+                            )
+                        ),
+                        OcrLayout.Line(
+                            listOf(
+                                box("Large", 40, 300, 160),
+                                box("Print", 188, 300, 300),
+                                box("In", 360, 300, 420),
+                                box("Review", 448, 300, 620)
+                            )
+                        ),
+                        OcrLayout.Line(
+                            listOf(
+                                box("This", 40, 420, 120),
+                                box("sentence", 148, 420, 320),
+                                box("keeps", 520, 420, 640),
+                                box("going", 668, 420, 800)
+                            )
+                        ),
+                        OcrLayout.Line(
+                            listOf(
+                                box("and", 40, 480, 110),
+                                box("never", 138, 480, 250),
+                                box("forms", 470, 480, 600),
+                                box("a", 628, 480, 660),
+                                box("table", 688, 480, 800)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val nodes = OcrLayout.build(listOf(page))
+        val paragraphs = nodes.filterIsInstance<DocumentNode.Paragraph>().map { it.text }
+        assertEquals(
+            listOf(
+                "Large print copies are ready for the reading room.",
+                "This sentence keeps going and never forms a table"
+            ),
+            paragraphs
+        )
+        val table = nodes.filterIsInstance<DocumentNode.Table>().single()
+        assertEquals(listOf("Item Name", "Status Note"), table.rows[0].cells.map { it.text })
+        assertEquals(listOf("Audio Guides", "Fully Ready"), table.rows[1].cells.map { it.text })
+        assertEquals(listOf("Large Print", "In Review"), table.rows[2].cells.map { it.text })
+        assertTrue(nodes.none { it is DocumentNode.Paragraph && it.text.contains("Item Name Status Note") })
+    }
+
+    @Test
     fun aNormalSentenceWithAWideGapStaysProse() {
         val page = OcrLayout.Page(
             pageNumber = 1,
@@ -192,4 +274,7 @@ class OcrLayoutTest {
 
     private fun word(text: String, left: Int, top: Int = 0, height: Int = 16): OcrLayout.Word =
         OcrLayout.Word(text, left, top, left + text.length * 8, top + height)
+
+    private fun box(text: String, left: Int, top: Int, right: Int, height: Int = 40): OcrLayout.Word =
+        OcrLayout.Word(text, left, top, right, top + height)
 }

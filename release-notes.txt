@@ -1,13 +1,6 @@
-CORE v1.0.24-beta
-
-Rotation while speaking
-- Rotating the reader while speech is playing no longer freezes the app, because neural speech shutdown no longer runs on the main thread.
-
-Speech engine choices
-- On a phone, Piper Neural was squeezed into a one-letter column beside System TTS and Kokoro Neural, so the label could not be read. The three choices now wrap onto another line and stay tappable.
+CORE v1.0.25-beta
 
 Scan tables
-- A scanned table whose cells were all more than one word, such as "Audio Guides" and "Fully Ready", was flattened into a single paragraph. Three or more aligned rows now stay a table, and the words in each cell stay together.
-- A sentence with a wide gap still stays ordinary text.
+- A scanned table with more than one word in a cell stays a table, and the sentence above it stays a paragraph.
 
 PDF, Word, and Excel readers are unchanged.
