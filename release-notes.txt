@@ -1,5 +1,8 @@
 CORE v1.0.24-beta
 
+Rotation while speaking
+- Rotating the reader while speech is playing no longer freezes the app, because neural speech shutdown no longer runs on the main thread.
+
 Speech engine choices
 - On a phone, Piper Neural was squeezed into a one-letter column beside System TTS and Kokoro Neural, so the label could not be read. The three choices now wrap onto another line and stay tappable.
 

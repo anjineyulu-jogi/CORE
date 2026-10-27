@@ -196,6 +196,7 @@ class SherpaNeuralTtsController(
 
     private val nativeLock = Any()
     private var offlineTts: OfflineTts? = null
+    @Volatile private var released = false
     @Volatile private var isInitialized = false
     @Volatile private var isInitializing = false
     private var pendingPlayStartIndex: Int? = null
@@ -292,6 +293,7 @@ class SherpaNeuralTtsController(
      * Executes non-blocking initialization on Dispatchers.Default.
      */
     fun initializeEngine(spec: TtsModelSpec, onComplete: (() -> Unit)? = null) {
+        if (released) return
         currentModelSpec = spec
         stop()
 
@@ -309,12 +311,20 @@ class SherpaNeuralTtsController(
 
         isInitializing = true
         scope.launch(Dispatchers.Default) {
-            synchronized(nativeLock) {
-                try {
-                    offlineTts?.release()
-                } catch (_: Exception) {}
-                offlineTts = null
-                isInitialized = false
+            if (released) {
+                isInitializing = false
+                return@launch
+            }
+            SherpaNativeGate.withLock {
+                synchronized(nativeLock) {
+                    if (!released) {
+                        releaseHeldEngineLocked()
+                    }
+                }
+            }
+            if (released) {
+                isInitializing = false
+                return@launch
             }
 
             try {
@@ -387,19 +397,28 @@ class SherpaNeuralTtsController(
                     model = modelConfig,
                     maxNumSentences = 1
                 )
-                synchronized(nativeLock) {
-                    val created = OfflineTts(assetManager = null, config = ttsConfig)
-                    offlineTts = created
-                    isInitialized = true
-                    val warmupStarted = SystemClock.elapsedRealtime()
-                    created.generate(
-                        text = "This is a short sentence used to prepare the voice before reading.",
-                        sid = spec.speakerId,
-                        speed = 1.0f
-                    )
-                    // #region agent log
-                    Log.i("CORE_A11Y_DBG", "neural warmup ms=${SystemClock.elapsedRealtime() - warmupStarted}")
-                    // #endregion
+                var engineReady = false
+                SherpaNativeGate.withLock {
+                    synchronized(nativeLock) {
+                        if (released) return@withLock
+                        val created = OfflineTts(assetManager = null, config = ttsConfig)
+                        offlineTts = created
+                        isInitialized = true
+                        if (released) return@withLock
+                        val warmupStarted = SystemClock.elapsedRealtime()
+                        created.generate(
+                            text = "This is a short sentence used to prepare the voice before reading.",
+                            sid = spec.speakerId,
+                            speed = 1.0f
+                        )
+                        // #region agent log
+                        Log.i("CORE_A11Y_DBG", "neural warmup ms=${SystemClock.elapsedRealtime() - warmupStarted}")
+                        // #endregion
+                        engineReady = true
+                    }
+                }
+                if (!engineReady || released) {
+                    return@launch
                 }
 
                 withContext(Dispatchers.Main) {
@@ -430,9 +449,10 @@ class SherpaNeuralTtsController(
                 onComplete?.invoke()
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to load Sherpa ONNX native engine", t)
-                synchronized(nativeLock) {
-                    isInitialized = false
-                    offlineTts = null
+                SherpaNativeGate.withLock {
+                    synchronized(nativeLock) {
+                        releaseHeldEngineLocked()
+                    }
                 }
                 withContext(Dispatchers.Main) {
                     _state.value = _state.value.copy(
@@ -700,16 +720,24 @@ class SherpaNeuralTtsController(
     }
 
     override fun release() {
+        if (released) return
+        released = true
         stop()
-        synchronized(nativeLock) {
-            try {
-                offlineTts?.release()
-            } catch (_: Exception) {}
-            offlineTts = null
-            isInitialized = false
-        }
         audioQueues.clear()
-        releaseAudioTrack()
+        scheduleSherpaNativeRelease(
+            nativeLock = nativeLock,
+            releaseEngine = { releaseHeldEngineLocked() },
+            afterNativeRelease = { releaseAudioTrack() }
+        )
+    }
+
+    private fun releaseHeldEngineLocked() {
+        val engine = offlineTts
+        offlineTts = null
+        isInitialized = false
+        try {
+            engine?.release()
+        } catch (_: Exception) {}
     }
 
     private fun countProcessedPages(): Int {
