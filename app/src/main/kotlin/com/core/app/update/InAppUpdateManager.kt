@@ -116,7 +116,7 @@ class InAppUpdateManager(
                 REQ_CODE_IN_APP_UPDATE
             )
         } catch (e: Exception) {
-            _status.value = UpdateStatus.Error(e.message ?: "Failed to start in-app update")
+            _status.value = UpdateStatus.Error("The update could not start. Try again.")
         }
     }
 
@@ -124,7 +124,7 @@ class InAppUpdateManager(
         try {
             appUpdateManager.completeUpdate()
         } catch (e: Exception) {
-            _status.value = UpdateStatus.Error(e.message ?: "Failed to install downloaded update")
+            _status.value = UpdateStatus.Error("The update could not be installed. Try again.")
         }
     }
 

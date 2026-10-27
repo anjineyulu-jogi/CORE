@@ -42,7 +42,7 @@ class DocxDocumentParser : DocumentParser {
 
     override suspend fun parse(inputStream: InputStream): List<DocumentNode> = withContext(Dispatchers.IO) {
         val archive = extractArchiveContents(inputStream)
-            ?: throw ParserException("Invalid DOCX: 'word/document.xml' not found in archive")
+            ?: throw ParserException("This Word file could not be opened.")
 
         val relsMap = archive.relsXml?.let { parseRelationships(it) } ?: emptyMap()
 

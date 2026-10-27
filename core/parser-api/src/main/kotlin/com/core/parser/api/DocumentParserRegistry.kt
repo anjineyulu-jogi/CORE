@@ -19,7 +19,7 @@ class DocumentParserRegistry(
      */
     fun getParser(mimeType: String): DocumentParser {
         return parsers.firstOrNull { it.canParse(mimeType) }
-            ?: throw ParserException("No registered parser found for MIME type: $mimeType. Available engines: ${parsers.map { it.engineName }}")
+            ?: throw ParserException("This file type cannot be opened.")
     }
 
     /**

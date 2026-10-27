@@ -1,6 +1,6 @@
-CORE v1.0.27-beta
+CORE v1.0.28-beta
 
 Scan reader
-- Choose a scanned PDF now returns a Downloads PDF into the scan reader.
-
-PDF, Word, and Excel readers are unchanged.
+- The scan screen only explains how to choose a picture or a scanned PDF and read it.
+- Developer notes are gone from the app.
+- The Piper voice chip stays on one line.

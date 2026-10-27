@@ -5,6 +5,7 @@ import com.core.model.TableCell
 import com.core.model.TableRow
 import com.core.viewer.tts.AndroidTtsController
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -148,7 +149,7 @@ class TableNodeItemTest {
     }
 
     @Test
-    fun estimatedPdfTableIsAnnouncedAsEstimated() {
+    fun estimatedPdfTableIsSpokenAsATable() {
         val table = DocumentNode.Table(
             readingOrder = 1,
             rows = listOf(
@@ -158,6 +159,8 @@ class TableNodeItemTest {
             structureEstimated = true
         )
         val spoken = AndroidTtsController.linearizeTableRowWise(table)
-        assertTrue(spoken.contains("Structure estimated from layout"))
+        assertFalse(spoken.contains("Structure estimated"))
+        assertFalse(spoken.contains("estimated from"))
+        assertTrue(spoken.contains("Table"))
     }
 }

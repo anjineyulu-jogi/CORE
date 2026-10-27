@@ -103,7 +103,7 @@ class AndroidTtsController(
             Log.e(TAG, "Failed to instantiate TextToSpeech", e)
             _state.value = _state.value.copy(
                 isAvailable = false,
-                errorMessage = "Text-to-Speech service unavailable on this device."
+                errorMessage = "Speech is not available on this phone."
             )
         }
     }
@@ -123,7 +123,7 @@ class AndroidTtsController(
                 if (usResult == TextToSpeech.LANG_MISSING_DATA || usResult == TextToSpeech.LANG_NOT_SUPPORTED) {
                     _state.value = _state.value.copy(
                         isAvailable = false,
-                        errorMessage = "TTS speech data missing. Please install voice data in device Settings."
+                        errorMessage = "Voice data is missing. Add a voice in the phone's settings."
                     )
                     return
                 }
@@ -277,7 +277,7 @@ class AndroidTtsController(
             Log.e(TAG, "TextToSpeech initialization failed with status: $status")
             _state.value = _state.value.copy(
                 isAvailable = false,
-                errorMessage = "TextToSpeech engine failed to initialize."
+                errorMessage = "Speech could not start."
             )
 
         }

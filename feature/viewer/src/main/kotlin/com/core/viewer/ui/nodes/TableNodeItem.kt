@@ -166,11 +166,10 @@ fun TableNodeItem(
         }
         headers
     }
-    val tableSummary = remember(totalRows, totalCols, node.structureEstimated, node.caption) {
+    val tableSummary = remember(totalRows, totalCols, node.caption) {
         buildString {
             append("Table, $totalRows rows, $totalCols columns")
             node.caption?.takeIf { it.isNotBlank() }?.let { append(". Caption: $it") }
-            if (node.structureEstimated) append(". Structure estimated from layout")
             val shown = minOf(totalRows, MAX_INLINE_ROWS)
             if (totalRows > shown) {
                 append(". Showing $shown of $totalRows rows. Inspect reads every row")
@@ -213,11 +212,7 @@ fun TableNodeItem(
                 .padding(bottom = 6.dp)
         ) {
             Text(
-                text = if (node.structureEstimated) {
-                    "Estimated table ($totalRows × $totalCols)"
-                } else {
-                    "Table ($totalRows × $totalCols)"
-                },
+                text = "Table ($totalRows × $totalCols)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,

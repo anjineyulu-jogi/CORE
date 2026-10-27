@@ -905,13 +905,13 @@ private fun IdleView(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Contextual Object Render Engine",
+            text = "Document reader",
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Strict 1:1 semantic layout mapping to TalkBack audio streams.\nSelect a document to begin reading.",
+            text = "Open a document to start reading. Headings, tables, and lists stay in order for TalkBack.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -940,7 +940,7 @@ private fun LoadingView(
         CircularProgressIndicator()
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Extracting semantic structure from:\n$documentName",
+            text = "Opening:\n$documentName",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
@@ -971,7 +971,7 @@ private fun ErrorView(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Extraction Error",
+            text = "Could not open this document",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.error
         )
@@ -1030,14 +1030,14 @@ private fun EmptyDocumentView(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "No Extractable Text",
+            text = "No text to read",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "This document contains no readable text layers. It may be a scanned or image-only PDF, which requires optical character recognition (OCR). Scanned PDF support is planned for a future update.",
+            text = "This file has no text to read. If it is a picture or a scanned PDF, open Scan and choose the file.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant

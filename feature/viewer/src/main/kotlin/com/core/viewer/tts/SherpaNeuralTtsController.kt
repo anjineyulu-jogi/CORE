@@ -334,7 +334,7 @@ class SherpaNeuralTtsController(
                         _state.value = _state.value.copy(
                             isAvailable = false,
                             isBuffering = false,
-                            errorMessage = "On-device neural voice needs an ARM phone. This device is $primaryAbi."
+                            errorMessage = "This voice needs a phone with an ARM processor."
                         )
                     }
                     return@launch
@@ -458,7 +458,7 @@ class SherpaNeuralTtsController(
                     _state.value = _state.value.copy(
                         isAvailable = false,
                         isBuffering = false,
-                        errorMessage = "Neural TTS engine unavailable: ${t.localizedMessage ?: "Native init failed"}"
+                        errorMessage = "This voice is not available on this phone."
                     )
                 }
             } finally {
@@ -1013,7 +1013,7 @@ class SherpaNeuralTtsController(
                 Log.e(TAG, "Error in playback loop", t)
                 withContext(Dispatchers.Main) {
                     stop()
-                    _state.value = _state.value.copy(errorMessage = "Playback failed: ${t.localizedMessage}")
+                    _state.value = _state.value.copy(errorMessage = "Playback failed. Try again.")
                 }
             } finally {
                 stopAudioTrack()

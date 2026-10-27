@@ -185,7 +185,7 @@ fun HomeScreen(
                             maxLines = 1
                         )
                         Text(
-                            text = "${uiState.nodes.size} semantic nodes parsed",
+                            text = "Tap to continue reading",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -133,7 +133,7 @@ fun TableOfContentsDrawer(
                                     )
                             ) {
                                 Text(
-                                    text = "H${item.heading.level}",
+                                    text = "Level ${item.heading.level}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,

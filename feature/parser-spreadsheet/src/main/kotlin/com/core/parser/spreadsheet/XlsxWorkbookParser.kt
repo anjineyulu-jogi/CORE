@@ -56,7 +56,7 @@ object XlsxWorkbookParser {
     suspend fun parse(inputStream: InputStream, startReadingOrder: Int = 0): List<DocumentNode> {
         val zipEntries = extractZipEntries(inputStream)
         if (zipEntries.isEmpty()) {
-            throw ParserException("Invalid XLSX: Archive is empty or not a valid ZIP file.")
+            throw ParserException("This spreadsheet could not be opened.")
         }
 
         // 1. Parse shared strings table (xl/sharedStrings.xml)
@@ -77,7 +77,7 @@ object XlsxWorkbookParser {
 
         // 3. Parse workbook sheets metadata (xl/workbook.xml)
         val workbookBytes = findEntryBytes(zipEntries, "xl/workbook.xml")
-            ?: throw ParserException("Invalid XLSX: 'xl/workbook.xml' not found in archive.")
+            ?: throw ParserException("This spreadsheet could not be opened.")
 
         val sheets = parseWorkbookSheets(workbookBytes, relsMap)
         if (sheets.isEmpty()) {

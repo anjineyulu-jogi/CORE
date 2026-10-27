@@ -208,9 +208,8 @@ class AccessibilityRegressionTest {
     }
 
     /**
-     * Requirement: When a document contains 0 nodes (e.g. image-only / scanned PDF),
-     * an honest and accessible empty state (empty_document_view) must be displayed
-     * explaining that OCR is not yet supported.
+     * Requirement: When a document contains no text (for example a picture or a scanned PDF),
+     * an empty state must be displayed so the reader can try Scan.
      */
     @Test
     fun zeroNodeDocumentDisplaysEmptyState() {
@@ -248,7 +247,7 @@ class AccessibilityRegressionTest {
             .assertIsDisplayed()
 
         composeTestRule
-            .onNodeWithText("No Extractable Text")
+            .onNodeWithText("No text to read")
             .assertExists()
             .assertIsDisplayed()
     }

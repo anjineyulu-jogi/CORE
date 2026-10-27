@@ -119,7 +119,7 @@ fun TableInteractiveViewer(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Cell Inspection Mode",
+                    text = "Cell inspection",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -154,7 +154,7 @@ fun TableInteractiveViewer(
                             )
                             if (currentCell != null && (currentCell.colSpan > 1 || currentCell.rowSpan > 1)) {
                                 Text(
-                                    text = "Spans: ${currentCell.colSpan}C x ${currentCell.rowSpan}R",
+                                    text = "Covers ${currentCell.colSpan} columns and ${currentCell.rowSpan} rows",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.secondary

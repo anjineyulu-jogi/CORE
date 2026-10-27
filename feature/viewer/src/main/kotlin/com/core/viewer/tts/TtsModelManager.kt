@@ -177,7 +177,7 @@ class TtsModelManager(
                     }
 
                     if (code !in 200..299) {
-                        throw IllegalStateException("Server returned HTTP $code")
+                        throw IllegalStateException("The download did not finish. Try again.")
                     }
                     break
                 }
@@ -216,7 +216,7 @@ class TtsModelManager(
                     updateState(spec.id, ModelDownloadState.Downloaded)
                     Log.i(TAG, "Successfully downloaded and verified model ${spec.id}")
                 } else {
-                    throw IllegalStateException("Archive extracted but model files (.onnx / tokens.txt) were not found.")
+                    throw IllegalStateException("The voice could not be prepared. Try the download again.")
                 }
             } catch (e: CancellationException) {
                 Log.i(TAG, "Download cancelled for ${spec.id}")

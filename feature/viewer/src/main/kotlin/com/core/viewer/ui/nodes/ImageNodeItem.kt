@@ -96,7 +96,7 @@ fun ImageNodeItem(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "Image Alt Text:",
+                            text = "Image description:",
                             fontSize = (11f * fontScale).sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary

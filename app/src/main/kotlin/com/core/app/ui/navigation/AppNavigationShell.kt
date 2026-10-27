@@ -96,7 +96,7 @@ enum class AppTab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
     LIBRARY("Library", Icons.Default.FolderOpen),
     READER("Reader", Icons.AutoMirrored.Filled.MenuBook),
-    OCR("OCR", Icons.Default.DocumentScanner),
+    OCR("Scan", Icons.Default.DocumentScanner),
     BOOKMARKS("Bookmarks", Icons.Default.Bookmark)
 }
 
@@ -297,7 +297,7 @@ fun AppNavigationShell(
                 DrawerActionButton(
                     icon = Icons.Default.SystemUpdate,
                     title = "Check for Updates",
-                    subtitle = "Open Firebase App Tester",
+                    subtitle = "Open App Tester",
                     selected = false,
                     onClick = {
                         coroutineScope.launch { drawerState.close() }

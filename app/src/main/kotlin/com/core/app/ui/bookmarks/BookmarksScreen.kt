@@ -163,14 +163,14 @@ private fun BookmarkCard(
 
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Node #${bookmark.nodeIndex + 1}",
+                text = "Saved place ${bookmark.nodeIndex + 1}",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.secondary
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = bookmark.snippet.ifBlank { "(Document Landmark)" },
+                text = bookmark.snippet.ifBlank { "Saved place" },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,

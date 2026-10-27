@@ -67,7 +67,7 @@ fun BugReportDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Describe what happened or what could be improved. Anonymous device & memory diagnostics will automatically be attached to help resolve issues quickly.",
+                    text = "Describe what happened or what could be improved. A short note about this phone is included so the problem can be fixed. Your documents are not included.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -121,9 +121,9 @@ fun BugReportDialog(
                         val uploaded = FirebaseCrashReporter.uploadReportToFirebase(report)
                         isSubmitting = false
                         if (uploaded) {
-                            Toast.makeText(context, "Bug report sent to Firebase! Thank you.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Report sent. Thank you.", Toast.LENGTH_LONG).show()
                         } else {
-                            Toast.makeText(context, "Report saved locally. Will sync with Firebase when online.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Report saved on this phone. It will send when you are online.", Toast.LENGTH_LONG).show()
                         }
                         onDismissRequest()
                     }

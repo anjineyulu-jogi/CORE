@@ -95,7 +95,7 @@ class PdfDocumentParser(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw ParserException("Failed to parse PDF document: ${e.message}", e)
+            throw ParserException("This PDF could not be opened.", e)
         } finally {
             try {
                 document?.close()

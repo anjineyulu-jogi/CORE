@@ -274,7 +274,7 @@ class DocumentViewerViewModel(
             try {
                 val rawNodes = withContext(ioDispatcher) {
                     val stream = openInputStream()
-                        ?: throw IllegalArgumentException("Could not open input stream for ${meta.name}")
+                        ?: throw IllegalArgumentException("Could not open ${meta.name}.")
                     stream.use { s ->
                         parserRegistry.parseDocument(meta.mimeType, s)
                     }

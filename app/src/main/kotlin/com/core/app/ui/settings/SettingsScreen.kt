@@ -5,14 +5,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -69,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.app.update.UpdateStatus
@@ -99,8 +99,8 @@ enum class SettingsSubgroup(
         icon = Icons.Default.Vibration
     ),
     SPEECH(
-        title = "Speech & Audio (TTS)",
-        subtitle = "TTS engine, voice models, speech rate, pitch & reading modes",
+        title = "Speech & Audio",
+        subtitle = "Voice, speed, pitch, and how tables are read",
         icon = Icons.Default.RecordVoiceOver
     ),
     PLAYER(
@@ -110,12 +110,12 @@ enum class SettingsSubgroup(
     ),
     SCREEN_READER(
         title = "Screen Reader & TalkBack Tips",
-        subtitle = "1:1 semantic headings, table inspection & navigation shortcuts",
+        subtitle = "Headings, tables, lists, and how to move through them",
         icon = Icons.Default.AccessibilityNew
     ),
     DIAGNOSTICS(
         title = "Diagnostics & Bug Reporting",
-        subtitle = "Crash collection telemetry and bug/feedback dispatch",
+        subtitle = "Crash reports and feedback",
         icon = Icons.Default.BugReport
     ),
     UPDATES(
@@ -426,7 +426,7 @@ private fun VisualSettingsContent(
                 modifier = Modifier.fillMaxWidth()
             )
             Text(
-                text = "Scales all headings, paragraphs, lists, and table cells uniformly without overflowing viewport boundaries.",
+                text = "Makes headings, paragraphs, lists, and tables larger together, and keeps them on the screen.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -460,7 +460,7 @@ private fun HapticsSettingsContent(
                 Column {
                     Text("Boundary Haptics", fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "Vibrates when entering/exiting tables and navigating past H1 headings.",
+                        text = "Vibrates when you enter or leave a table, and when you pass a main heading.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -474,7 +474,7 @@ private fun HapticsSettingsContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SpeechSettingsContent(
     ttsEngine: String,
@@ -505,35 +505,36 @@ private fun SpeechSettingsContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("TTS Engine Mode", fontWeight = FontWeight.SemiBold)
+                Text("Voice", fontWeight = FontWeight.SemiBold)
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Select between standard Android system voices and natural on-device neural synthesis powered by sherpa-onnx.",
+                text = "Choose the phone's built-in voice, or Piper or Kokoro. Piper and Kokoro stay on this phone.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
+                SpeechEngineChip(
+                    label = "System TTS",
                     selected = ttsEngine == TtsEngineType.SYSTEM,
-                    onClick = { onTtsEngineChange(TtsEngineType.SYSTEM) },
-                    label = { Text("System TTS") }
+                    onClick = { onTtsEngineChange(TtsEngineType.SYSTEM) }
                 )
-                FilterChip(
+                SpeechEngineChip(
+                    label = "Kokoro Neural",
                     selected = ttsEngine == TtsEngineType.NEURAL_KOKORO,
-                    onClick = { onTtsEngineChange(TtsEngineType.NEURAL_KOKORO) },
-                    label = { Text("Kokoro Neural") }
+                    onClick = { onTtsEngineChange(TtsEngineType.NEURAL_KOKORO) }
                 )
-                FilterChip(
+                SpeechEngineChip(
+                    label = "Piper Neural",
                     selected = ttsEngine == TtsEngineType.NEURAL_PIPER,
-                    onClick = { onTtsEngineChange(TtsEngineType.NEURAL_PIPER) },
-                    label = { Text("Piper Neural") }
+                    onClick = { onTtsEngineChange(TtsEngineType.NEURAL_PIPER) }
                 )
             }
 
@@ -572,7 +573,7 @@ private fun SpeechSettingsContent(
                                     fontSize = 13.sp
                                 )
                                 Text(
-                                    text = "Size: ${activeSpec.estimatedSizeText} • ${activeSpec.license} License",
+                                    text = "Size: ${activeSpec.estimatedSizeText}",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -633,7 +634,7 @@ private fun SpeechSettingsContent(
                                     ) {
                                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Extracting and installing neural weights...", fontSize = 12.sp)
+                                        Text("Preparing the voice…", fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -682,7 +683,7 @@ private fun SpeechSettingsContent(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "On-device neural models run 100% privately on your device. No document text or audio is ever sent to the network. TalkBack screen reader users can stay on System TTS for standard synthetic voice.",
+                    text = "Piper and Kokoro stay on this phone. Document text and audio are not sent over the network. TalkBack users can keep the phone's built-in voice.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -738,14 +739,14 @@ private fun SpeechSettingsContent(
             if (ttsEngine != TtsEngineType.SYSTEM) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Pitch adjustment applies to System TTS. On-device neural voices speak using the model's natural trained pitch.",
+                    text = "Pitch changes the phone's built-in voice. Piper and Kokoro keep their own pitch.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.outline
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Controls the speech rate and voice pitch for in-reader Text-To-Speech. Automatically saved and applied during document playback.",
+                text = "Sets how fast and how high the voice speaks while you read. The choice is saved.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -891,7 +892,6 @@ private fun SpeechSettingsContent(
                                                 voice.displayName,
                                                 fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium
                                             )
-                                            Text(voice.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     },
                                     onClick = {
@@ -931,10 +931,10 @@ private fun SpeechSettingsContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     OutlinedTextField(
-                        value = selectedNeuralVoice?.displayName ?: "Select Neural Voice",
+                        value = selectedNeuralVoice?.displayName ?: "Select a voice",
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("On-Device Neural Voice") },
+                        label = { Text("Voice") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = neuralVoiceMenuExpanded) },
                         modifier = Modifier
                             .menuAnchor()
@@ -947,10 +947,10 @@ private fun SpeechSettingsContent(
                         neuralVoices.forEach { voice ->
                             DropdownMenuItem(
                                 text = {
-                                    Column {
-                                        Text(voice.displayName, fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium)
-                                        Text(voice.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                                    Text(
+                                        voice.displayName,
+                                        fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium
+                                    )
                                 },
                                 onClick = {
                                     onVoiceChange(voice.name)
@@ -1022,7 +1022,7 @@ private fun SpeechSettingsContent(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text("Table Speech Reading Mode", fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = "Choose how TTS reads tables: row-by-row or column-by-column",
+                    text = "Choose how tables are read aloud: one row at a time, or one column at a time.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1042,6 +1042,27 @@ private fun SpeechSettingsContent(
             }
         }
     }
+}
+
+@Composable
+private fun SpeechEngineChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = Modifier.requiredWidthIn(min = 148.dp),
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
+        }
+    )
 }
 
 @Composable
@@ -1102,11 +1123,11 @@ private fun ScreenReaderTipsContent() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.AccessibilityNew, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("1:1 Semantic Mapping", fontWeight = FontWeight.Bold)
+                Text("How reading works", fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "• Headings: Landmark headings that include the level, such as Heading level 2. In TalkBack, switch granularity to Headings and swipe to jump between sections.\n• Tables: Speech reads one row at a time, with the header that covers that column. The grid shows the first 12 rows. Inspect reads every row and moves by column.\n• Lists: Announces item number or bullet, including nested level.",
+                text = "• Headings: Each heading includes its level, such as Heading level 2. In TalkBack, switch granularity to Headings and swipe to move between sections.\n• Tables: Speech reads one row at a time, with the header for that column. The grid shows the first 12 rows. Inspect reads every row and moves by column.\n• Lists: Speaks the item number or bullet, including nested lists.",
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1132,7 +1153,7 @@ private fun DiagnosticsSettingsContent(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "CORE continuously monitors app stability and automatically dispatches crash reports to Firebase. You can also manually submit reports or suggestions.",
+                text = "If the app closes unexpectedly, a short report can be sent so the problem can be fixed. You can also send a report or a suggestion yourself.",
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1167,11 +1188,11 @@ private fun UpdatesSettingsContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Seamless In-App Updates", fontWeight = FontWeight.Bold)
+                Text("Updates", fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Updates are delivered directly within the application. If you have the Firebase App Tester app installed, you can also download new beta releases directly from it.",
+                text = "Updates can be installed from inside the app. You can also open App Tester to download a new beta.",
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1192,7 +1213,7 @@ private fun UpdatesSettingsContent(
                 is UpdateStatus.Available -> {
                     Column {
                         Text(
-                            text = "A new version of CORE is available (v${updateStatus.availableVersionCode}).",
+                            text = "A new version of CORE is available.",
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1238,7 +1259,7 @@ private fun UpdatesSettingsContent(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("CORE is up to date (Version 1.0.15-beta)", fontWeight = FontWeight.SemiBold)
+                            Text("CORE is up to date", fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
@@ -1285,7 +1306,7 @@ private fun UpdatesSettingsContent(
             ) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Open Firebase App Tester")
+                Text("Open App Tester")
             }
         }
     }

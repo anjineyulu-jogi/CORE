@@ -65,7 +65,7 @@ fun OcrScreen(
                     status = "Opened in the reader."
                 }
             } catch (error: Throwable) {
-                status = error.message ?: "The scan could not be read."
+                status = scanErrorMessage(error)
             } finally {
                 busy = false
             }
@@ -103,7 +103,7 @@ fun OcrScreen(
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Printed text is read on this device. Headings, paragraphs, lists, links, and aligned columns are sent to the same reader. Pictures of the pages stay above the text. Word, Excel, and normal PDF reading are unchanged.",
+            text = "Choose a picture or a scanned PDF and read the printed text on this phone.",
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(24.dp))
@@ -129,6 +129,11 @@ fun OcrScreen(
         }
         Text(text = status, style = MaterialTheme.typography.bodyLarge)
     }
+}
+
+private fun scanErrorMessage(error: Throwable): String {
+    val message = error.message?.trim().orEmpty()
+    return if (message.startsWith("Could not open")) message else "The scan could not be read."
 }
 
 private fun queryName(context: android.content.Context, uri: Uri): String? {

@@ -20,7 +20,7 @@
 
     <!-- Empty Document / Scanned PDF State -->
     <string name="empty_doc_title">No text content found</string>
-    <string name="empty_doc_description">This document appears to be empty or contains scanned images without an embedded text layer. Optical Character Recognition (OCR) is not yet supported in this version.</string>
+    <string name="empty_doc_description">This document has no text to read. If it is a picture or a scanned PDF, open Scan and choose the file.</string>
     <string name="empty_doc_select_another">Select Another Document</string>
 
     <!-- Settings -->
@@ -31,18 +31,18 @@
     <string name="settings_tts_enabled">Speech / Audio Reader Enabled</string>
 
     <!-- Neural TTS Engine Strings -->
-    <string name="tts_engine_title">TTS Voice Engine</string>
-    <string name="tts_engine_system">System (Built-in)</string>
-    <string name="tts_engine_piper">Neural Piper (On-device)</string>
-    <string name="tts_engine_kokoro">Neural Kokoro (On-device)</string>
-    <string name="tts_engine_desc">Choose between Android\'s built-in system speech or natural on-device neural synthesis powered by sherpa-onnx.</string>
+    <string name="tts_engine_title">Voice</string>
+    <string name="tts_engine_system">Phone voice</string>
+    <string name="tts_engine_piper">Piper</string>
+    <string name="tts_engine_kokoro">Kokoro</string>
+    <string name="tts_engine_desc">Choose the phone\'s built-in voice, or Piper or Kokoro. Piper and Kokoro stay on this phone.</string>
     <string name="tts_download_pack">Download Voice Pack (%1$s)</string>
     <string name="tts_downloading_pack">Downloading: %1$d%% (%2$s)</string>
-    <string name="tts_extracting_pack">Extracting and optimizing voice model…</string>
+    <string name="tts_extracting_pack">Preparing the voice…</string>
     <string name="tts_pack_installed">Voice pack installed on-device (%1$s) — Ready for offline speech</string>
-    <string name="tts_pack_not_installed">Voice pack not installed (%1$s). One-time download required for on-device neural voice.</string>
+    <string name="tts_pack_not_installed">Voice pack not installed (%1$s). Download it once to use this voice offline.</string>
     <string name="tts_delete_pack">Delete Voice Pack</string>
     <string name="tts_cancel_download">Cancel Download</string>
-    <string name="tts_neural_help">On-device neural models run 100% privately on your device. No document text or speech is ever sent over the network. TalkBack screen reader users can stay on System TTS for standard synthetic voice.</string>
-    <string name="tts_pitch_neural_note">Pitch adjustment applies to System TTS. On-device neural voices speak using the model\'s natural trained pitch.</string>
+    <string name="tts_neural_help">Piper and Kokoro stay on this phone. Document text and speech are not sent over the network. TalkBack users can keep the phone\'s built-in voice.</string>
+    <string name="tts_pitch_neural_note">Pitch changes the phone\'s built-in voice. Piper and Kokoro keep their own pitch.</string>
 </resources>

@@ -83,9 +83,8 @@ object TableSpeech {
     }
 
     private fun summaryPrefix(table: DocumentNode.Table): String {
-        val estimated = if (table.structureEstimated) " Structure estimated from layout." else ""
         val caption = table.caption?.takeIf { it.isNotBlank() }?.let { " Caption: $it." }.orEmpty()
-        return "Table with ${table.rows.size} rows.$estimated$caption "
+        return "Table with ${table.rows.size} rows.$caption "
     }
 
     private fun spokenSummary(table: DocumentNode.Table): String {
@@ -95,7 +94,6 @@ object TableSpeech {
             append("Table with ${table.rows.size} rows")
             if (width > 0) append(" and $width columns")
             append(".")
-            if (table.structureEstimated) append(" Structure estimated from layout.")
             table.caption?.takeIf { it.isNotBlank() }?.let { append(" Caption: $it.") }
             if (headers.isNotEmpty()) append(" Column headers: ${headers.joinToString(", ")}.")
         }

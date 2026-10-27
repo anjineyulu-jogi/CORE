@@ -115,13 +115,13 @@ fun AboutUsDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 DifferenceItem(
-                    title = "True Structural Reading vs. Flat Text Dumping",
-                    description = "Most document readers flatten files into raw text blocks or rely on imprecise OCR that loses headings and scrambles paragraphs. CORE preserves exact document structure, allowing TalkBack to navigate heading levels, sections, and subsections with 1:1 fidelity."
+                    title = "Structure stays intact",
+                    description = "Many readers turn a document into one long block of text and lose headings. CORE keeps headings, sections, and subsections so TalkBack can move through them."
                 )
 
                 DifferenceItem(
                     title = "Interactive Cell-by-Cell Table Navigation",
-                    description = "Tables are traditionally the most frustrating element in accessible readers, reading out as confusing run-on sentences. CORE features a dedicated Table Inspector with coordinates, row/column header announcements, and merged cell awareness."
+                    description = "Tables are often read as one long sentence. CORE lets you inspect a table cell by cell, and speaks the row and column headers."
                 )
 
                 DifferenceItem(
@@ -141,7 +141,7 @@ fun AboutUsDialog(
 
                 DifferenceItem(
                     title = "Supported Formats & Current Scope",
-                    description = "CORE is optimized for digital, text-based PDF, Word (.docx), Plain Text (.txt), and Web (.html) documents. Scanned image-only PDFs without digital text layers are not supported yet."
+                    description = "CORE reads PDF, Word, text, and web pages. For a photo or a scanned PDF, open Scan and choose the file."
                 )
             }
         },

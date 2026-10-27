@@ -135,7 +135,7 @@ class SpreadsheetDocumentParser : DocumentParser {
             )
         }
 
-        throw ParserException("Could not extract tabular structure from binary XLS document.")
+        throw ParserException("This spreadsheet could not be opened.")
     }
 
     private suspend fun parseHtmlTable(html: String): List<DocumentNode> {
