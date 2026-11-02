@@ -180,6 +180,11 @@ class CompositeTtsController(
         }
     }
 
+    override fun onOpenDocumentChanged() {
+        systemController.onOpenDocumentChanged()
+        neuralController.onOpenDocumentChanged()
+    }
+
     override fun stop() {
         activeController.stop()
     }

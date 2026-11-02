@@ -52,6 +52,13 @@ interface TtsController {
     val state: StateFlow<TtsUiState>
 
     fun prepare(nodes: List<DocumentNode>) {}
+
+    /**
+     * The open document changed. Queued and in-progress speech from the previous
+     * document must be dropped before anything from the new document is spoken.
+     */
+    fun onOpenDocumentChanged() {}
+
     fun setEnabled(enabled: Boolean)
     fun play(nodes: List<DocumentNode>, startIndex: Int = 0)
     fun pause()
@@ -88,6 +95,7 @@ class AndroidTtsController(
     override val state: StateFlow<TtsUiState> = _state.asStateFlow()
 
     private var currentNodes: List<DocumentNode> = emptyList()
+    private val openDocument = OpenDocumentSpeech()
     private val readableUnits = mutableListOf<Pair<Int, String>>() // (nodeIndex, textToSpeak)
     private var activeUnitIndex: Int = -1
     private var queuedThrough: Int = -1
@@ -134,7 +142,8 @@ class AndroidTtsController(
 
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
-                    val isDocumentUtterance = utteranceId?.startsWith(UTTERANCE_PREFIX) == true
+                    if (isStaleDocumentUtterance(utteranceId)) return
+                    val isDocumentUtterance = openDocument.acceptsUtterance(utteranceId)
                     if (isDocumentUtterance) {
                         currentUtteranceId = utteranceId
                     } else if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") {
@@ -144,7 +153,7 @@ class AndroidTtsController(
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
                             _state.value = _state.value.copy(isSpeaking = true, isPaused = false)
-                        } else {
+                        } else if (openDocument.acceptsUtterance(utteranceId)) {
                             val nodeIdx = utteranceId?.substringAfterLast("_")?.toIntOrNull()
                                 ?: readableUnits.getOrNull(activeUnitIndex)?.first
                                 ?: activeUnitIndex
@@ -158,23 +167,26 @@ class AndroidTtsController(
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    val isDocumentUtterance = utteranceId?.startsWith(UTTERANCE_PREFIX) == true
+                    if (isStaleDocumentUtterance(utteranceId)) return
+                    val isDocumentUtterance = openDocument.acceptsUtterance(utteranceId)
                     if (!isDocumentUtterance && utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                             _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
-                        } else if (utteranceId?.startsWith(UTTERANCE_PREFIX) == true) {
+                        } else if (openDocument.acceptsUtterance(utteranceId)) {
                             if (!isPreviewingSample && isDocumentPlaying) {
-                                continueQueuedUnit(utteranceId)
+                                continueQueuedUnit(utteranceId!!)
                             }
                         }
                     }
                 }
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    if (isStaleDocumentUtterance(utteranceId)) return
                     if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     scope.launch(Dispatchers.Main) {
+                        if (isStaleDocumentUtterance(utteranceId)) return@launch
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                         }
@@ -186,8 +198,10 @@ class AndroidTtsController(
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+                    if (isStaleDocumentUtterance(utteranceId)) return
                     if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     scope.launch(Dispatchers.Main) {
+                        if (isStaleDocumentUtterance(utteranceId)) return@launch
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                         }
@@ -198,9 +212,11 @@ class AndroidTtsController(
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
+                    if (isStaleDocumentUtterance(utteranceId)) return
                     if (utteranceId != currentUtteranceId && utteranceId != "sample_preview") return
                     Log.w(TAG, "TTS utterance error: $errorCode for $utteranceId")
                     scope.launch(Dispatchers.Main) {
+                        if (isStaleDocumentUtterance(utteranceId)) return@launch
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                         }
@@ -290,26 +306,34 @@ class AndroidTtsController(
         _state.value = _state.value.copy(isEnabled = enabled)
     }
 
+    override fun onOpenDocumentChanged() {
+        openDocument.onDocumentChanged()
+        stop()
+        readableUnits.clear()
+        currentNodes = emptyList()
+        activeUnitIndex = -1
+        queuedThrough = -1
+    }
+
     override fun prepare(nodes: List<DocumentNode>) {
         if (nodes.isEmpty()) return
-        currentNodes = nodes
-        if (readableUnits.isEmpty()) {
-            populateReadableUnits(nodes)
-            if (activeUnitIndex < 0 && readableUnits.isNotEmpty()) {
-                activeUnitIndex = 0
-            }
+        if (isDifferentDocument(nodes)) {
+            onOpenDocumentChanged()
+        }
+        bindReadableUnits(nodes)
+        if (activeUnitIndex < 0 && readableUnits.isNotEmpty()) {
+            activeUnitIndex = 0
         }
     }
 
     override fun play(nodes: List<DocumentNode>, startIndex: Int) {
         if (!_state.value.isAvailable) return
+        if (isDifferentDocument(nodes)) {
+            onOpenDocumentChanged()
+        }
         isDocumentPlaying = true
         isPreviewingSample = false
-        val sameNodes = (currentNodes === nodes || currentNodes == nodes) && readableUnits.isNotEmpty()
-        currentNodes = nodes
-        if (!sameNodes) {
-            populateReadableUnits(nodes)
-        }
+        bindReadableUnits(nodes)
 
         if (readableUnits.isEmpty()) {
             _state.value = _state.value.copy(
@@ -511,7 +535,7 @@ class AndroidTtsController(
         if (queueMode == TextToSpeech.QUEUE_ADD && activeUnitIndex <= queuedThrough) return
 
         val (nodeIdx, text) = readableUnits[activeUnitIndex]
-        val utteranceId = "$UTTERANCE_PREFIX${activeUnitIndex}_${System.currentTimeMillis()}_$nodeIdx"
+        val utteranceId = openDocument.utteranceId(activeUnitIndex, nodeIdx)
         if (queueMode == TextToSpeech.QUEUE_FLUSH) {
             currentUtteranceId = utteranceId
             queuedThrough = activeUnitIndex
@@ -555,8 +579,7 @@ class AndroidTtsController(
     }
 
     private fun continueQueuedUnit(finishedUtteranceId: String) {
-        val finishedUnit = finishedUtteranceId.removePrefix(UTTERANCE_PREFIX).substringBefore("_").toIntOrNull()
-            ?: return
+        val finishedUnit = openDocument.unitIndexFromUtterance(finishedUtteranceId) ?: return
         if (finishedUnit < activeUnitIndex) return
         if (finishedUnit < readableUnits.lastIndex) {
             activeUnitIndex = finishedUnit + 1
@@ -617,9 +640,41 @@ class AndroidTtsController(
         this.tableLinearizationMode = tableMode
         if (currentNodes.isNotEmpty()) {
             val oldNodeIndex = if (activeUnitIndex in readableUnits.indices) readableUnits[activeUnitIndex].first else 0
-            populateReadableUnits(currentNodes)
+            val units = openDocument.rebind(currentNodes) { nodes ->
+                buildReadableUnits(
+                    nodes = nodes,
+                    announceHeadings = announceHeadings,
+                    announcePageBreaks = announcePageBreaks,
+                    tableLinearizationMode = tableLinearizationMode
+                )
+            }
+            readableUnits.clear()
+            readableUnits.addAll(units)
             activeUnitIndex = readableUnits.indexOfFirst { it.first >= oldNodeIndex }.coerceAtLeast(0)
         }
+    }
+
+    private fun isDifferentDocument(nodes: List<DocumentNode>): Boolean {
+        return currentNodes.isNotEmpty() && currentNodes !== nodes && currentNodes != nodes
+    }
+
+    private fun isStaleDocumentUtterance(utteranceId: String?): Boolean {
+        return utteranceId?.startsWith(OpenDocumentSpeech.UTTERANCE_PREFIX) == true &&
+            !openDocument.acceptsUtterance(utteranceId)
+    }
+
+    private fun bindReadableUnits(nodes: List<DocumentNode>) {
+        val units = openDocument.unitsFor(nodes) { requested ->
+            buildReadableUnits(
+                nodes = requested,
+                announceHeadings = announceHeadings,
+                announcePageBreaks = announcePageBreaks,
+                tableLinearizationMode = tableLinearizationMode
+            )
+        }
+        currentNodes = nodes
+        readableUnits.clear()
+        readableUnits.addAll(units)
     }
 
     private fun populateReadableUnits(nodes: List<DocumentNode>) {
@@ -636,7 +691,6 @@ class AndroidTtsController(
 
     companion object {
         private const val TAG = "AndroidTtsController"
-        private const val UTTERANCE_PREFIX = "core_speech_unit_"
 
         fun buildReadableUnits(
             nodes: List<DocumentNode>,

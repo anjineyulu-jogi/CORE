@@ -1,4 +1,4 @@
-CORE v1.0.31-beta
+CORE v1.0.32-beta
 
 Reading
-- Go to Page can open the last page of a long document. Previously the last short pages could not reach the top, so page 100 showed as 97.
+- Closing a document and opening another one stops the previous speech. Play reads only the document on screen, including Kokoro.

@@ -250,6 +250,7 @@ class DocumentViewerViewModel(
      * Does not call the PDF, Word, or spreadsheet parsers.
      */
     fun openPreparedDocument(meta: DocumentMeta, nodes: List<DocumentNode>) {
+        cancelSpeechForDocumentChange()
         documentLoadJob?.cancel()
         documentLoadJob = viewModelScope.launch {
             _uiState.value = DocumentUiState.Loading(documentName = meta.name)
@@ -267,6 +268,7 @@ class DocumentViewerViewModel(
         meta: DocumentMeta,
         openInputStream: () -> InputStream?
     ) {
+        cancelSpeechForDocumentChange()
         documentLoadJob?.cancel()
         documentLoadJob = viewModelScope.launch {
             _uiState.value = DocumentUiState.Loading(documentName = meta.name)
@@ -374,6 +376,7 @@ class DocumentViewerViewModel(
      * Resets the viewer to the idle state.
      */
     fun reset() {
+        cancelSpeechForDocumentChange()
         clearSearch()
         _uiState.value = DocumentUiState.Idle
     }
@@ -382,6 +385,7 @@ class DocumentViewerViewModel(
      * Immediately transitions the viewer to loading state with document name.
      */
     fun setLoading(documentName: String) {
+        cancelSpeechForDocumentChange()
         clearSearch()
         _uiState.value = DocumentUiState.Loading(documentName = documentName)
     }
@@ -390,8 +394,13 @@ class DocumentViewerViewModel(
      * Explicitly sets an error state when document opening fails.
      */
     fun setError(message: String, cause: Throwable? = null) {
+        cancelSpeechForDocumentChange()
         clearSearch()
         _uiState.value = DocumentUiState.Error(message = message, cause = cause)
+    }
+
+    private fun cancelSpeechForDocumentChange() {
+        _ttsController?.onOpenDocumentChanged()
     }
 
     fun setBookmarks(list: List<BookmarkItem>) {

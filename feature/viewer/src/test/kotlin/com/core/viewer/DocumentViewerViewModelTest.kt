@@ -8,6 +8,7 @@ import com.core.parser.api.DocumentParser
 import com.core.parser.api.DocumentParserRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -265,5 +266,70 @@ class DocumentViewerViewModelTest {
         val success = finalState as DocumentUiState.Success
         assertEquals("FastDoc.txt", success.meta.name)
         assertEquals("Fast content", (success.nodes.firstOrNull { it is DocumentNode.Paragraph } as? DocumentNode.Paragraph)?.text)
+    }
+
+    @Test
+    fun `opening a new document cannot speak the previous document`() = runTest(testDispatcher) {
+        val speech = com.core.viewer.tts.OpenDocumentSpeech()
+        val spoken = mutableListOf<String>()
+        var documentChanges = 0
+        val controller = object : com.core.viewer.tts.TtsController {
+            private val ttsState = kotlinx.coroutines.flow.MutableStateFlow(com.core.viewer.tts.TtsUiState())
+            override val state = ttsState.asStateFlow()
+
+            override fun onOpenDocumentChanged() {
+                documentChanges++
+                speech.onDocumentChanged()
+                spoken.clear()
+            }
+
+            override fun play(nodes: List<DocumentNode>, startIndex: Int) {
+                spoken.clear()
+                spoken.addAll(
+                    speech.unitsFor(nodes) { com.core.viewer.tts.AndroidTtsController.buildReadableUnits(it) }
+                        .map { it.second }
+                )
+            }
+
+            override fun setEnabled(enabled: Boolean) {
+                ttsState.value = ttsState.value.copy(isEnabled = enabled)
+            }
+
+            override fun pause() {}
+            override fun resume() {}
+            override fun stop() {}
+            override fun nextUnit() {}
+            override fun previousUnit() {}
+            override fun rewind(step: Int) {}
+            override fun fastForward(step: Int) {}
+            override fun setRate(rate: Float) {}
+            override fun setPitch(pitch: Float) {}
+            override fun setVoice(voiceName: String) {}
+            override fun speakSample(sampleText: String) {}
+            override fun configureStructureAnnouncements(
+                announceHeadings: Boolean,
+                announcePageBreaks: Boolean,
+                tableMode: String
+            ) {}
+            override fun release() {}
+        }
+        viewModel.attachTtsController(controller)
+
+        viewModel.openPreparedDocument(
+            DocumentMeta("DocumentX.docx", "test/mime"),
+            listOf(DocumentNode.Paragraph(readingOrder = 0, text = "Sentence from document X"))
+        )
+        viewModel.playTts()
+        assertTrue(spoken.any { it.contains("document X") })
+
+        val changesBeforeY = documentChanges
+        viewModel.openPreparedDocument(
+            DocumentMeta("DocumentY.docx", "test/mime"),
+            listOf(DocumentNode.Paragraph(readingOrder = 0, text = "Sentence from document Y"))
+        )
+        assertTrue(documentChanges > changesBeforeY)
+        viewModel.playTts()
+        assertTrue(spoken.any { it.contains("document Y") })
+        assertTrue(spoken.none { it.contains("document X") })
     }
 }
