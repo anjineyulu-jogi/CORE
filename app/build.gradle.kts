@@ -17,8 +17,8 @@ android {
         applicationId = "com.core.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "1.0.32-beta"
+        versionCode = 34
+        versionName = "1.0.33-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

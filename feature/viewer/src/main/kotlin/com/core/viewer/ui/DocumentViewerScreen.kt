@@ -89,6 +89,13 @@ import com.core.viewer.ui.navigation.DocumentNavigationBar
 import com.core.viewer.ui.navigation.FastScrollScrubber
 import com.core.viewer.ui.navigation.GoToPageDialog
 import com.core.viewer.ui.nodes.PageBreakItem
+import com.core.viewer.ui.nodes.ReaderListEntry
+import com.core.viewer.ui.nodes.TableInteractiveViewer
+import com.core.viewer.ui.nodes.TableReaderBanner
+import com.core.viewer.ui.nodes.TableReaderCell
+import com.core.viewer.ui.nodes.lazyIndexForNode
+import com.core.viewer.ui.nodes.nodeIndexAtLazy
+import com.core.viewer.ui.nodes.readerListEntries
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -183,18 +190,19 @@ fun DocumentViewerScreen(
         }
     }
 
+    val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
+    val readerEntries = remember(nodes) { readerListEntries(nodes) }
+    val isSpreadsheet = (uiState as? DocumentUiState.Success)?.meta?.isSpreadsheet == true
+
     // Auto-scroll reading canvas to the active TTS reading node only when needed (without fighting manual gestures)
-    LaunchedEffect(ttsState.currentReadingIndex) {
+    LaunchedEffect(ttsState.currentReadingIndex, readerEntries) {
         if (ttsState.isSpeaking && ttsState.currentReadingIndex >= 0 && !listState.isScrollInProgress && !userInteractedWithScroll) {
-            val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
-            if (ttsState.currentReadingIndex !in visibleIndices) {
-                listState.animateScrollToItem(ttsState.currentReadingIndex)
+            val visibleNodeIndices = listState.layoutInfo.visibleItemsInfo.map { nodeIndexAtLazy(readerEntries, it.index) }
+            if (ttsState.currentReadingIndex !in visibleNodeIndices) {
+                listState.animateScrollToItem(lazyIndexForNode(readerEntries, ttsState.currentReadingIndex))
             }
         }
     }
-
-    val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
-    val isSpreadsheet = (uiState as? DocumentUiState.Success)?.meta?.isSpreadsheet == true
 
     // Spreadsheets do not use speech/TTS player
     LaunchedEffect(isSpreadsheet) {
@@ -212,10 +220,10 @@ fun DocumentViewerScreen(
             initialPositionRestored = true
             if (scrollToIndex != null && scrollToIndex in nodes.indices) {
                 lastHandledScrollIndex = scrollToIndex
-                listState.scrollToItem(scrollToIndex)
+                listState.scrollToItem(lazyIndexForNode(readerEntries, scrollToIndex))
                 onScrollToHandled?.invoke()
             } else if (initialNodeIndex != null && initialNodeIndex in nodes.indices && initialNodeIndex > 0) {
-                listState.scrollToItem(initialNodeIndex)
+                listState.scrollToItem(lazyIndexForNode(readerEntries, initialNodeIndex))
             }
         }
     }
@@ -224,7 +232,7 @@ fun DocumentViewerScreen(
     LaunchedEffect(scrollToIndex) {
         if (scrollToIndex != null && scrollToIndex != lastHandledScrollIndex && nodes.isNotEmpty() && scrollToIndex in nodes.indices) {
             lastHandledScrollIndex = scrollToIndex
-            listState.animateScrollToItem(scrollToIndex)
+            listState.animateScrollToItem(lazyIndexForNode(readerEntries, scrollToIndex))
             onScrollToHandled?.invoke()
         }
     }
@@ -268,7 +276,7 @@ fun DocumentViewerScreen(
 
     val currentPage by remember(sortedPageEntries) {
         derivedStateOf {
-            val visibleIdx = listState.firstVisibleItemIndex
+            val visibleIdx = nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex)
             var page = 1
             for (i in sortedPageEntries.indices.reversed()) {
                 val entry = sortedPageEntries[i]
@@ -293,7 +301,7 @@ fun DocumentViewerScreen(
 
     val currentHeadingText by remember(headingIndices) {
         derivedStateOf {
-            val visibleIdx = listState.firstVisibleItemIndex
+            val visibleIdx = nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex)
             var result: String? = null
             for (i in headingIndices.indices.reversed()) {
                 val item = headingIndices[i]
@@ -319,7 +327,7 @@ fun DocumentViewerScreen(
     LaunchedEffect(listState, nodes.size) {
         if (nodes.isNotEmpty()) {
             snapshotFlow {
-                val idx = listState.firstVisibleItemIndex
+                val idx = nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex)
                 var page = 1
                 for (i in sortedPageEntries.indices.reversed()) {
                     val entry = sortedPageEntries[i]
@@ -347,7 +355,7 @@ fun DocumentViewerScreen(
                 onHeadingClick = { targetIndex ->
                     coroutineScope.launch {
                         drawerState.close()
-                        listState.animateScrollToItem(targetIndex)
+                        listState.animateScrollToItem(lazyIndexForNode(readerEntries, targetIndex))
                     }
                 },
                 onCloseClick = {
@@ -367,13 +375,13 @@ fun DocumentViewerScreen(
                         onNextMatch = {
                             val nextNodeIdx = viewModel.nextSearchMatch()
                             if (nextNodeIdx != null) {
-                                coroutineScope.launch { listState.animateScrollToItem(nextNodeIdx) }
+                                coroutineScope.launch { listState.animateScrollToItem(lazyIndexForNode(readerEntries, nextNodeIdx)) }
                             }
                         },
                         onPreviousMatch = {
                             val prevNodeIdx = viewModel.previousSearchMatch()
                             if (prevNodeIdx != null) {
-                                coroutineScope.launch { listState.animateScrollToItem(prevNodeIdx) }
+                                coroutineScope.launch { listState.animateScrollToItem(lazyIndexForNode(readerEntries, prevNodeIdx)) }
                             }
                         },
                         onCloseSearch = {
@@ -456,7 +464,7 @@ fun DocumentViewerScreen(
                                     )
                                 }
                                 IconButton(onClick = {
-                                    val firstVisible = listState.firstVisibleItemIndex
+                                    val firstVisible = nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex)
                                     val snippet = nodes.getOrNull(firstVisible)?.let { node ->
                                         when (node) {
                                              is DocumentNode.Heading -> node.text
@@ -524,7 +532,7 @@ fun DocumentViewerScreen(
                                 } else if (ttsState.isPaused) {
                                     viewModel.resumeTts()
                                 } else {
-                                    viewModel.playTts(listState.firstVisibleItemIndex)
+                                    viewModel.playTts(nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex))
                                 }
                             },
                             onStopClick = {
@@ -546,7 +554,7 @@ fun DocumentViewerScreen(
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
-                                            listState.animateScrollToItem(targetNodeIndex)
+                                            listState.animateScrollToItem(lazyIndexForNode(readerEntries, targetNodeIndex))
                                         } catch (_: Exception) {}
                                     }
                                     if (ttsState.isSpeaking) {
@@ -563,7 +571,7 @@ fun DocumentViewerScreen(
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
-                                            listState.animateScrollToItem(targetNodeIndex)
+                                            listState.animateScrollToItem(lazyIndexForNode(readerEntries, targetNodeIndex))
                                         } catch (_: Exception) {}
                                     }
                                     if (ttsState.isSpeaking) {
@@ -593,7 +601,7 @@ fun DocumentViewerScreen(
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
-                                            listState.animateScrollToItem(targetNodeIndex)
+                                            listState.animateScrollToItem(lazyIndexForNode(readerEntries, targetNodeIndex))
                                         } catch (_: Exception) {}
                                     }
                                 }
@@ -605,7 +613,7 @@ fun DocumentViewerScreen(
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
-                                            listState.animateScrollToItem(targetNodeIndex)
+                                            listState.animateScrollToItem(lazyIndexForNode(readerEntries, targetNodeIndex))
                                         } catch (_: Exception) {}
                                     }
                                 }
@@ -673,7 +681,7 @@ fun DocumentViewerScreen(
 
                             Column(modifier = Modifier.fillMaxSize()) {
                                 if (sheetLandmarks.size > 1) {
-                                    val firstVis = listState.firstVisibleItemIndex
+                                    val firstVis = nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex)
                                     val activeSheetIdx = remember(firstVis, sheetLandmarks) {
                                         val match = sheetLandmarks.indexOfLast { it.second <= firstVis }
                                         if (match >= 0) match else 0
@@ -698,7 +706,7 @@ fun DocumentViewerScreen(
                                                     onClick = {
                                                         userInteractedWithScroll = false
                                                         coroutineScope.launch {
-                                                            listState.animateScrollToItem(nodeIdx)
+                                                            listState.animateScrollToItem(lazyIndexForNode(readerEntries, nodeIdx))
                                                         }
                                                         if (ttsState.isEnabled) {
                                                             viewModel.seekToNode(nodeIdx)
@@ -736,6 +744,7 @@ fun DocumentViewerScreen(
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                     DocumentNodesList(
                                         nodes = state.nodes,
+                                        readerEntries = readerEntries,
                                         listState = listState,
                                         fontScale = fontScale,
                                         searchQuery = searchQuery,
@@ -751,14 +760,15 @@ fun DocumentViewerScreen(
                                     // High-performance vertical scrubber with live position pill
                                     val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
                                     FastScrollScrubber(
-                                        totalItems = state.nodes.size,
+                                        totalItems = readerEntries.size.coerceAtLeast(1),
                                         firstVisibleIndex = firstVisibleIndex,
                                         currentPage = currentPage,
                                         totalPages = totalPages,
                                         currentHeading = currentHeadingText,
                                         onScrollToFraction = { fraction ->
                                             coroutineScope.launch {
-                                                val targetIndex = (fraction * (state.nodes.size - 1)).roundToInt().coerceIn(0, state.nodes.size - 1)
+                                                val last = (readerEntries.size - 1).coerceAtLeast(0)
+                                                val targetIndex = (fraction * last).roundToInt().coerceIn(0, last)
                                                 listState.scrollToItem(targetIndex)
                                             }
                                         },
@@ -783,7 +793,7 @@ fun DocumentViewerScreen(
                     val targetIndex = getPageStartNodeIndex(selectedPage, totalPages, nodes, pageStartIndices)
                     coroutineScope.launch {
                         try {
-                            listState.animateScrollToItem(targetIndex)
+                            listState.animateScrollToItem(lazyIndexForNode(readerEntries, targetIndex))
                         } catch (_: Exception) {}
                     }
                     if (ttsState.isSpeaking) {
@@ -805,6 +815,7 @@ fun DocumentViewerScreen(
 @Composable
 private fun DocumentNodesList(
     nodes: List<DocumentNode>,
+    readerEntries: List<ReaderListEntry>,
     listState: LazyListState,
     fontScale: Float,
     searchQuery: String,
@@ -813,6 +824,8 @@ private fun DocumentNodesList(
     onShareSection: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    if (nodes.isEmpty()) return
+    var inspecting by remember { mutableStateOf<Triple<DocumentNode.Table, Int, Int>?>(null) }
     // A one-line page cannot move to the top unless there is a screen of space after it.
     // Without that space, Go to Page 100 stops on an earlier page that still fills the screen.
     val density = LocalDensity.current
@@ -828,71 +841,107 @@ private fun DocumentNodesList(
         modifier = modifier
     ) {
         itemsIndexed(
-            items = nodes,
-            key = { index, node -> "${node.javaClass.simpleName}_${node.readingOrder}_$index" }
-        ) { index, node ->
-            when (node) {
-                is DocumentNode.Heading -> {
-                    HeadingNodeItem(
-                        node = node,
+            items = readerEntries,
+            key = { index, entry ->
+                when (entry) {
+                    is ReaderListEntry.Block -> "${entry.node.javaClass.simpleName}_${entry.node.readingOrder}_${entry.nodeIndex}"
+                    is ReaderListEntry.TableBanner -> "table_banner_${entry.nodeIndex}"
+                    is ReaderListEntry.TableCellEntry -> "table_cell_${entry.nodeIndex}_${entry.rowIndex}_${entry.columnIndex}_$index"
+                }
+            }
+        ) { _, entry ->
+            when (entry) {
+                is ReaderListEntry.TableBanner -> {
+                    TableReaderBanner(
+                        table = entry.table,
+                        onInspect = { inspecting = Triple(entry.table, 0, 0) }
+                    )
+                }
+                is ReaderListEntry.TableCellEntry -> {
+                    TableReaderCell(
+                        cell = entry.cell,
+                        rowIndex = entry.rowIndex,
+                        colIndex = entry.columnIndex,
+                        totalCols = entry.columnCount,
+                        headerDescription = entry.header,
                         fontScale = fontScale,
                         searchQuery = searchQuery,
-                        onReadFromHere = { onReadFromHere(index) },
-                        onCopyText = { onCopySection(node.text) },
-                        onShareText = { onShareSection(node.text) }
+                        onInspect = { row, column ->
+                            inspecting = Triple(entry.table, row, column)
+                        }
                     )
                 }
-
-                is DocumentNode.Paragraph -> {
-                    ParagraphNodeItem(
-                        node = node,
-                        fontScale = fontScale,
-                        searchQuery = searchQuery,
-                        onReadFromHere = { onReadFromHere(index) },
-                        onCopyText = { onCopySection(node.text) },
-                        onShareText = { onShareSection(node.text) }
-                    )
-                }
-
-                is DocumentNode.ListItem -> {
-                    ListNodeItem(
-                        node = node,
-                        fontScale = fontScale,
-                        searchQuery = searchQuery
-                    )
-                }
-
-                is DocumentNode.Link -> {
-                    LinkNodeItem(
-                        node = node,
-                        fontScale = fontScale,
-                        searchQuery = searchQuery
-                    )
-                }
-
-                is DocumentNode.Image -> {
-                    ImageNodeItem(
-                        node = node,
-                        fontScale = fontScale
-                    )
-                }
-
-                is DocumentNode.Table -> {
-                    TableNodeItem(
-                        node = node,
-                        fontScale = fontScale,
-                        searchQuery = searchQuery
-                    )
-                }
-
-                is DocumentNode.PageBreak -> {
-                    PageBreakItem(
-                        node = node,
-                        fontScale = fontScale
-                    )
+                is ReaderListEntry.Block -> {
+                    val index = entry.nodeIndex
+                    val node = entry.node
+                    when (node) {
+                        is DocumentNode.Heading -> {
+                            HeadingNodeItem(
+                                node = node,
+                                fontScale = fontScale,
+                                searchQuery = searchQuery,
+                                onReadFromHere = { onReadFromHere(index) },
+                                onCopyText = { onCopySection(node.text) },
+                                onShareText = { onShareSection(node.text) }
+                            )
+                        }
+                        is DocumentNode.Paragraph -> {
+                            ParagraphNodeItem(
+                                node = node,
+                                fontScale = fontScale,
+                                searchQuery = searchQuery,
+                                onReadFromHere = { onReadFromHere(index) },
+                                onCopyText = { onCopySection(node.text) },
+                                onShareText = { onShareSection(node.text) }
+                            )
+                        }
+                        is DocumentNode.ListItem -> {
+                            ListNodeItem(
+                                node = node,
+                                fontScale = fontScale,
+                                searchQuery = searchQuery
+                            )
+                        }
+                        is DocumentNode.Link -> {
+                            LinkNodeItem(
+                                node = node,
+                                fontScale = fontScale,
+                                searchQuery = searchQuery
+                            )
+                        }
+                        is DocumentNode.Image -> {
+                            ImageNodeItem(
+                                node = node,
+                                fontScale = fontScale
+                            )
+                        }
+                        is DocumentNode.Table -> {
+                            TableNodeItem(
+                                node = node,
+                                fontScale = fontScale,
+                                searchQuery = searchQuery
+                            )
+                        }
+                        is DocumentNode.PageBreak -> {
+                            PageBreakItem(
+                                node = node,
+                                fontScale = fontScale
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+    val request = inspecting
+    if (request != null) {
+        TableInteractiveViewer(
+            table = request.first,
+            initialRow = request.second,
+            initialCol = request.third,
+            fontScale = fontScale,
+            onDismissRequest = { inspecting = null }
+        )
     }
 }
 

@@ -1,4 +1,4 @@
-CORE v1.0.32-beta
+CORE v1.0.33-beta
 
 Reading
-- Closing a document and opening another one stops the previous speech. Play reads only the document on screen, including Kokoro.
+- A table shows every row and every column, including rows past 12, so TalkBack can move through cells that start off screen.

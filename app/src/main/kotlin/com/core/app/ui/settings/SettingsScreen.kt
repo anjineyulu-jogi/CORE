@@ -1128,7 +1128,7 @@ private fun ScreenReaderTipsContent() {
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "• Headings: Each heading includes its level, such as Heading level 2. In TalkBack, switch granularity to Headings and swipe to move between sections.\n• Tables: Speech reads one row at a time, with the header for that column. The grid shows the first 12 rows. Inspect reads every row and moves by column.\n• Lists: Speaks the item number or bullet, including nested lists.",
+                text = "• Headings: Each heading includes its level, such as Heading level 2. In TalkBack, switch granularity to Headings and swipe to move between sections.\n• Tables: Speech reads one row at a time, with the header for that column. The grid shows every row and every column. Swipe to reach cells that start off screen.\n• Lists: Speaks the item number or bullet, including nested lists.",
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
