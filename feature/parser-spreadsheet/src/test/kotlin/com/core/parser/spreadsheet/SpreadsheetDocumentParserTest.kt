@@ -254,6 +254,97 @@ class SpreadsheetDocumentParserTest {
     }
 
     @Test
+    fun testSpreadsheet_doesNotInventTrailingEmptyRowsOrColumns() = runBlocking {
+        val csv = "Name,Score,\r\nAda,10,\r\n"
+        val csvNodes = parser.parse(ByteArrayInputStream(csv.toByteArray(StandardCharsets.UTF_8)))
+        val csvTable = csvNodes.filterIsInstance<DocumentNode.Table>().first()
+        assertEquals(2, csvTable.rows.size)
+        assertEquals(2, csvTable.rows[0].cells.size)
+        assertEquals(listOf("Name", "Score"), csvTable.rows[0].cells.map { it.text })
+        assertEquals(listOf("Ada", "10"), csvTable.rows[1].cells.map { it.text })
+        assertFalse(csvTable.rows.any { row -> row.cells.all { it.text.isBlank() } })
+        assertFalse(csvTable.rows[0].cells.last().text.isBlank())
+
+        // J10 is a formula whose cached result is blank. Excel shows nothing there.
+        // It must not grow the sheet out to column J or row 10.
+        val xlsxBytes = buildSampleXlsx(
+            sheets = listOf(
+                SampleSheet(
+                    name = "Scores",
+                    sharedStrings = listOf("Name", "Score", "Ada"),
+                    rows = listOf(
+                        listOf(CellSpec("A1", "s", "0"), CellSpec("B1", "s", "1")),
+                        listOf(
+                            CellSpec("A2", "s", "2"),
+                            CellSpec("B2", null, "42", formula = "SUM(B2)")
+                        ),
+                        listOf(CellSpec("J10", null, "", formula = "SUM(A10)"))
+                    )
+                )
+            )
+        )
+        val xlsxNodes = parser.parse(ByteArrayInputStream(xlsxBytes))
+        val xlsxTable = xlsxNodes.filterIsInstance<DocumentNode.Table>().first()
+        assertEquals(2, xlsxTable.rows.size)
+        assertEquals(2, xlsxTable.rows[0].cells.size)
+        assertEquals(listOf("Name", "Score"), xlsxTable.rows[0].cells.map { it.text })
+        assertEquals(listOf("Ada", "42"), xlsxTable.rows[1].cells.map { it.text })
+        assertFalse(xlsxTable.rows.any { row -> row.cells.all { it.text.isBlank() } })
+        assertTrue(xlsxTable.rows.all { row -> row.cells.any { it.text.isNotBlank() } })
+    }
+
+    @Test
+    fun testSpreadsheet_keepsGapOnlyWhenSourceHasOne() = runBlocking {
+        val gapCsv = "Left,,Right\r\n1,,3\r\n"
+        val gapNodes = parser.parse(ByteArrayInputStream(gapCsv.toByteArray(StandardCharsets.UTF_8)))
+        val gapTable = gapNodes.filterIsInstance<DocumentNode.Table>().first()
+        assertEquals(2, gapTable.rows.size)
+        assertEquals(3, gapTable.rows[0].cells.size)
+        assertEquals(listOf("Left", "", "Right"), gapTable.rows[0].cells.map { it.text })
+        assertEquals(listOf("1", "", "3"), gapTable.rows[1].cells.map { it.text })
+
+        val tightCsv = "Left,Right\r\n1,3\r\n"
+        val tightNodes = parser.parse(ByteArrayInputStream(tightCsv.toByteArray(StandardCharsets.UTF_8)))
+        val tightTable = tightNodes.filterIsInstance<DocumentNode.Table>().first()
+        assertEquals(2, tightTable.rows.size)
+        assertEquals(2, tightTable.rows[0].cells.size)
+        assertEquals(listOf("Left", "Right"), tightTable.rows[0].cells.map { it.text })
+        assertTrue(tightTable.rows.all { row -> row.cells.none { it.text.isBlank() } })
+
+        val gapXlsx = buildSampleXlsx(
+            sheets = listOf(
+                SampleSheet(
+                    name = "Gap",
+                    sharedStrings = listOf("Left", "Right"),
+                    rows = listOf(
+                        listOf(CellSpec("A1", "s", "0"), CellSpec("C1", "s", "1"))
+                    )
+                )
+            )
+        )
+        val gapSheet = parser.parse(ByteArrayInputStream(gapXlsx))
+            .filterIsInstance<DocumentNode.Table>().first()
+        assertEquals(1, gapSheet.rows.size)
+        assertEquals(listOf("Left", "", "Right"), gapSheet.rows[0].cells.map { it.text })
+
+        val tightXlsx = buildSampleXlsx(
+            sheets = listOf(
+                SampleSheet(
+                    name = "Tight",
+                    sharedStrings = listOf("Left", "Right"),
+                    rows = listOf(
+                        listOf(CellSpec("A1", "s", "0"), CellSpec("B1", "s", "1"))
+                    )
+                )
+            )
+        )
+        val tightSheet = parser.parse(ByteArrayInputStream(tightXlsx))
+            .filterIsInstance<DocumentNode.Table>().first()
+        assertEquals(1, tightSheet.rows.size)
+        assertEquals(listOf("Left", "Right"), tightSheet.rows[0].cells.map { it.text })
+    }
+
+    @Test
     fun testXlsxParser_preservesIntentionalBlankSpacerRow() = runBlocking {
         // Row 1: Header (A1, B1)
         // Row 2: <blank row>
@@ -302,7 +393,12 @@ class SpreadsheetDocumentParserTest {
     }
 
     // --- Helper for in-memory XLSX ZIP generation ---
-    private data class CellSpec(val ref: String, val type: String?, val value: String)
+    private data class CellSpec(
+        val ref: String,
+        val type: String?,
+        val value: String,
+        val formula: String? = null
+    )
     private data class SampleSheet(
         val name: String,
         val sharedStrings: List<String> = emptyList(),
@@ -379,7 +475,8 @@ class SpreadsheetDocumentParserTest {
                         append("""<row r="${rIdx + 1}">""")
                         row.forEach { cell ->
                             val tAttr = if (cell.type != null) """ t="${cell.type}"""" else ""
-                            append("""<c r="${cell.ref}"$tAttr><v>${cell.value}</v></c>""")
+                            val formulaXml = cell.formula?.let { "<f>${it}</f>" }.orEmpty()
+                            append("""<c r="${cell.ref}"$tAttr>$formulaXml<v>${cell.value}</v></c>""")
                         }
                         append("""</row>""")
                     }

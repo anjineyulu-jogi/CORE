@@ -1,4 +1,4 @@
-CORE v1.0.33-beta
+CORE v1.0.34-beta
 
 Reading
-- A table shows every row and every column, including rows past 12, so TalkBack can move through cells that start off screen.
+- Excel and CSV no longer add empty rows or columns that are not in the file. A blank that sits between two values stays.

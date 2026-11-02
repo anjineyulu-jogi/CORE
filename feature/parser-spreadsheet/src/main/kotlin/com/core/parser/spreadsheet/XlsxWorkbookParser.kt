@@ -320,7 +320,7 @@ object XlsxWorkbookParser {
 
         var minRow = populatedCells.keys.minOfOrNull { it.first } ?: 0
         var maxRow = populatedCells.keys.maxOfOrNull { it.first } ?: 0
-        val minCol = 0
+        val minCol = populatedCells.keys.minOfOrNull { it.second } ?: 0
         var maxCol = populatedCells.keys.maxOfOrNull { it.second } ?: 0
 
         for (m in mergedRegions) {
@@ -440,17 +440,16 @@ object XlsxWorkbookParser {
                 getTagText(cEl, "v")
             }
             else -> {
-                // Number or default
+                // Number, or a formula's cached result. A blank cache means Excel
+                // shows an empty cell. Substituting the formula text would mark
+                // that cell as content and pull in empty template rows and columns.
                 val v = getTagText(cEl, "v")
                 if (v.isBlank()) {
-                    getTagText(cEl, "f") // Formula if no value
+                    ""
+                } else if (v.endsWith(".0") && v.substringBefore(".0").toLongOrNull() != null) {
+                    v.substringBefore(".0")
                 } else {
-                    // Clean integer formatting if ends with .0
-                    if (v.endsWith(".0") && v.substringBefore(".0").toLongOrNull() != null) {
-                        v.substringBefore(".0")
-                    } else {
-                        v
-                    }
+                    v
                 }
             }
         }

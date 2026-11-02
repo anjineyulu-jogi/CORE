@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets
  * Supports:
  * - Comma (,), Tab (\t), Semicolon (;), and Pipe (|) delimiters.
  * - Quoted fields with embedded delimiters, escaped quotes (""), and multiline values.
- * - Automatic rectangular grid normalization for ragged rows.
+ * - Rectangular rows sized to columns that contain text, keeping a blank field only when it sits between values.
  * - Content-aware numeric alignment (RIGHT for numbers/currency/percentage, LEFT for text).
  */
 object CsvTsvParser {
@@ -93,12 +93,18 @@ object CsvTsvParser {
             return emptyList()
         }
 
-        // Normalize grid so all rows have uniform column count
-        val maxCols = rawRows.maxOfOrNull { it.size } ?: 0
-        if (maxCols == 0) return emptyList()
+        // Column bounds follow cells that actually contain text.
+        // A trailing delimiter must not add an empty column, and a blank field
+        // between two values stays so the gap is not closed.
+        val firstCol = rawRows.minOf { row ->
+            val index = row.indexOfFirst { it.isNotBlank() }
+            if (index < 0) Int.MAX_VALUE else index
+        }
+        val lastCol = rawRows.maxOf { row -> row.indexOfLast { it.isNotBlank() } }
+        if (firstCol == Int.MAX_VALUE || lastCol < firstCol) return emptyList()
 
         val tableRows = rawRows.mapIndexed { rowIndex, rowFields ->
-            val cells = (0 until maxCols).map { colIndex ->
+            val cells = (firstCol..lastCol).map { colIndex ->
                 val text = rowFields.getOrNull(colIndex) ?: ""
                 val isHeader = (rowIndex == 0)
                 val alignment = if (isHeader || !NUMERIC_REGEX.matches(text.trim())) {
