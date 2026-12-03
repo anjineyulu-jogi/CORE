@@ -14,7 +14,8 @@ sealed class DocumentNode {
         val alignment: TextAlignment = TextAlignment.LEFT,
         val fontSize: Float? = null,
         val isBold: Boolean = false,
-        val isItalic: Boolean = false
+        val isItalic: Boolean = false,
+        val links: List<InlineLink> = emptyList()
     ) : DocumentNode()
 
     data class Heading(
@@ -25,7 +26,8 @@ sealed class DocumentNode {
         val alignment: TextAlignment = TextAlignment.LEFT,
         val fontSize: Float? = null,
         val isBold: Boolean = true,
-        val isItalic: Boolean = false
+        val isItalic: Boolean = false,
+        val links: List<InlineLink> = emptyList()
     ) : DocumentNode()
 
     data class ListItem(
@@ -38,7 +40,8 @@ sealed class DocumentNode {
         val alignment: TextAlignment = TextAlignment.LEFT,
         val fontSize: Float? = null,
         val isBold: Boolean = false,
-        val isItalic: Boolean = false
+        val isItalic: Boolean = false,
+        val links: List<InlineLink> = emptyList()
     ) : DocumentNode()
 
     data class Link(
@@ -104,6 +107,16 @@ data class InlineSpan(
     val start: Int,
     val end: Int,
     val type: SpanType
+)
+
+/**
+ * Inline hyperlink span within a [DocumentNode.Paragraph], [DocumentNode.Heading],
+ * or [DocumentNode.ListItem], preserving surrounding prose for TalkBack and TTS.
+ */
+data class InlineLink(
+    val start: Int,
+    val end: Int,
+    val url: String
 )
 
 enum class SpanType {

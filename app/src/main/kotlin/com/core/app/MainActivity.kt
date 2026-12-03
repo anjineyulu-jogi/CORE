@@ -204,16 +204,27 @@ class MainActivity : ComponentActivity() {
                             val assetName = record.assetName ?: record.displayName
                             loadDocumentFromAsset(
                                 assetName = assetName,
-                                mimeType = record.mimeType
+                                mimeType = record.mimeType,
+                                initialPage = record.lastReadPage
                             )
                         } else {
                             val localFile = resolveLocalFile(record)
                             if (localFile != null && localFile.exists()) {
-                                loadDocumentFromFile(localFile, record.displayName, record.mimeType, originalId = record.id)
+                                loadDocumentFromFile(
+                                    file = localFile,
+                                    displayName = record.displayName,
+                                    fallbackMimeType = record.mimeType,
+                                    originalId = record.id,
+                                    initialPage = record.lastReadPage
+                                )
                             } else {
                                 try {
                                     val uri = Uri.parse(record.id)
-                                    loadDocumentFromUri(uri, originalId = record.id)
+                                    loadDocumentFromUri(
+                                        uri = uri,
+                                        originalId = record.id,
+                                        initialPage = record.lastReadPage
+                                    )
                                 } catch (e: SecurityException) {
                                     viewModel.setError("File permission expired for '${record.displayName}'. Please tap 'Open Document' to re-select it.", e)
                                 } catch (e: Exception) {
@@ -378,82 +389,147 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadDocumentFromFile(file: File, displayName: String, fallbackMimeType: String, originalId: String? = null) {
-        val resolvedMimeType = sniffMimeType(file, displayName, fallbackMimeType)
-        val meta = DocumentMeta(
-            name = displayName,
-            mimeType = resolvedMimeType,
-            sizeBytes = file.length()
-        )
+    private fun loadDocumentFromFile(
+        file: File,
+        displayName: String,
+        fallbackMimeType: String,
+        originalId: String? = null,
+        initialPage: Int = 1
+    ) {
+        val docId = originalId ?: file.absolutePath
+        viewModel.setLoading(displayName)
         lifecycleScope.launch {
+            val resolvedMimeType = withContext(Dispatchers.IO) {
+                sniffMimeType(file, displayName, fallbackMimeType)
+            }
+            val meta = DocumentMeta(
+                name = displayName,
+                mimeType = resolvedMimeType,
+                sizeBytes = file.length(),
+                documentId = docId
+            )
             historyRepository.recordDocument(
-                id = originalId ?: file.absolutePath,
+                id = docId,
                 displayName = displayName,
                 mimeType = resolvedMimeType,
                 sizeBytes = file.length(),
                 isAsset = false,
                 localFilePath = file.absolutePath
             )
-        }
-        viewModel.loadDocument(meta) {
-            FileInputStream(file)
+            viewModel.loadDocumentFromFile(
+                meta = meta,
+                file = file,
+                initialPage = initialPage,
+                mediaCacheDir = File(cacheDir, "doc_media")
+            )
         }
     }
 
-    private fun loadDocumentFromAsset(assetName: String, mimeType: String) {
-        val safeMime = if (mimeType.isNotBlank() && mimeType != "application/octet-stream") {
-            mimeType
-        } else if (assetName.endsWith(".pdf", ignoreCase = true)) {
-            "application/pdf"
-        } else if (assetName.endsWith(".txt", ignoreCase = true)) {
-            "text/plain"
-        } else if (assetName.endsWith(".csv", ignoreCase = true)) {
-            "text/csv"
-        } else if (assetName.endsWith(".tsv", ignoreCase = true)) {
-            "text/tab-separated-values"
-        } else if (assetName.endsWith(".xlsx", ignoreCase = true) || assetName.endsWith(".xlsm", ignoreCase = true)) {
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        } else if (assetName.endsWith(".xls", ignoreCase = true)) {
-            "application/vnd.ms-excel"
-        } else {
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        }
-        val meta = DocumentMeta(
-            name = assetName,
-            mimeType = safeMime
-        )
-        try {
-            assets.open(assetName).close()
+    private fun loadDocumentFromAsset(
+        assetName: String,
+        mimeType: String,
+        initialPage: Int = 1
+    ) {
+        val initialMime = resolveMimeType(assetName, mimeType)
+        viewModel.setLoading(assetName)
+        lifecycleScope.launch {
+            try {
+                // Verify asset exists before caching
+                withContext(Dispatchers.IO) {
+                    assets.open(assetName).close()
+                }
+            } catch (e: Exception) {
+                viewModel.setError("Sample document '$assetName' is not found in app resources.", e)
+                return@launch
+            }
 
-            lifecycleScope.launch {
+            val cachedFile = withContext(Dispatchers.IO) {
+                runCatching { copyAssetToCacheFile(assetName) }.getOrNull()
+            }
+
+            if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0L) {
+                val finalMime = withContext(Dispatchers.IO) {
+                    sniffMimeType(cachedFile, assetName, initialMime)
+                }
+                val meta = DocumentMeta(
+                    name = assetName,
+                    mimeType = finalMime,
+                    sizeBytes = cachedFile.length(),
+                    documentId = "asset://$assetName"
+                )
                 historyRepository.recordDocument(
                     id = "asset://$assetName",
                     displayName = assetName,
-                    mimeType = safeMime,
+                    mimeType = finalMime,
+                    sizeBytes = cachedFile.length(),
+                    isAsset = true,
+                    assetName = assetName
+                )
+                viewModel.loadDocumentFromFile(
+                    meta = meta,
+                    file = cachedFile,
+                    initialPage = initialPage,
+                    mediaCacheDir = File(cacheDir, "doc_media")
+                )
+            } else {
+                val meta = DocumentMeta(
+                    name = assetName,
+                    mimeType = initialMime,
+                    documentId = "asset://$assetName"
+                )
+                historyRepository.recordDocument(
+                    id = "asset://$assetName",
+                    displayName = assetName,
+                    mimeType = initialMime,
                     sizeBytes = 0L,
                     isAsset = true,
                     assetName = assetName
                 )
+                viewModel.loadDocument(meta) {
+                    assets.open(assetName)
+                }
             }
-            viewModel.loadDocument(meta) {
-                assets.open(assetName)
-            }
-        } catch (e: Exception) {
-            viewModel.setError("Sample document '$assetName' is not found in app resources.", e)
         }
     }
 
-    private fun loadDocumentFromUri(uri: Uri, originalId: String? = null) {
+    private fun copyAssetToCacheFile(assetName: String): File {
+        val assetCacheDir = File(cacheDir, "asset_docs").apply { mkdirs() }
+        val ext = if (assetName.contains('.')) ".${assetName.substringAfterLast('.')}" else ""
+        val base = assetName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)
+        val hash = Integer.toHexString(assetName.hashCode())
+        val target = File(assetCacheDir, "asset_${base}_${hash}$ext")
+        if (target.exists() && target.length() > 0L) {
+            return target
+        }
+        val tmp = File(assetCacheDir, "asset_${base}_${hash}$ext.tmp")
+        assets.open(assetName).use { input ->
+            tmp.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (target.exists()) {
+            target.delete()
+        }
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+        return target
+    }
+
+    private fun loadDocumentFromUri(
+        uri: Uri,
+        originalId: String? = null,
+        initialPage: Int = 1
+    ) {
         lastAttemptedUri = uri
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Exception) {}
 
         val (displayName, sizeBytes) = queryFileDetails(uri)
-        var initialMime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
-        if (initialMime.isNullOrBlank() || initialMime == "application/octet-stream") {
-            initialMime = inferMimeTypeFromName(displayName)
-        }
+        val rawMime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
+        val initialMime = resolveMimeType(displayName, rawMime.orEmpty())
 
         viewModel.setLoading(displayName)
 
@@ -462,23 +538,30 @@ class MainActivity : ComponentActivity() {
                 val localFile = withContext(Dispatchers.IO) {
                     copyUriToInternalStorage(uri, displayName)
                 }
-                val finalMime = sniffMimeType(localFile, displayName, initialMime)
+                val finalMime = withContext(Dispatchers.IO) {
+                    sniffMimeType(localFile, displayName, initialMime)
+                }
+                val docId = originalId ?: uri.toString()
                 val finalMeta = DocumentMeta(
                     name = displayName,
                     mimeType = finalMime,
-                    sizeBytes = localFile.length()
+                    sizeBytes = localFile.length(),
+                    documentId = docId
                 )
                 historyRepository.recordDocument(
-                    id = originalId ?: uri.toString(),
+                    id = docId,
                     displayName = displayName,
                     mimeType = finalMime,
                     sizeBytes = localFile.length(),
                     isAsset = false,
                     localFilePath = localFile.absolutePath
                 )
-                viewModel.loadDocument(finalMeta) {
-                    FileInputStream(localFile)
-                }
+                viewModel.loadDocumentFromFile(
+                    meta = finalMeta,
+                    file = localFile,
+                    initialPage = initialPage,
+                    mediaCacheDir = File(cacheDir, "doc_media")
+                )
             } catch (e: Exception) {
                 // If local sandbox copying fails, attempt direct streaming as fallback
                 try {
@@ -489,7 +572,8 @@ class MainActivity : ComponentActivity() {
                         val fallbackMeta = DocumentMeta(
                             name = displayName,
                             mimeType = initialMime,
-                            sizeBytes = sizeBytes
+                            sizeBytes = sizeBytes,
+                            documentId = originalId ?: uri.toString()
                         )
                         viewModel.loadDocument(fallbackMeta) {
                             openInputStreamForUri(uri)
@@ -578,6 +662,17 @@ class MainActivity : ComponentActivity() {
                             return "application/pdf"
                         }
                         if (header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) {
+                            // Deep inspection of zip entries first before trusting metadata hints
+                            try {
+                                java.util.zip.ZipFile(file).use { zip ->
+                                    if (zip.getEntry("xl/workbook.xml") != null) {
+                                        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    }
+                                    if (zip.getEntry("word/document.xml") != null) {
+                                        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                    }
+                                }
+                            } catch (_: Exception) {}
                             if (name.endsWith(".xlsx", ignoreCase = true) ||
                                 name.endsWith(".xlsm", ignoreCase = true) ||
                                 fallback.contains("sheet", ignoreCase = true) ||
@@ -585,18 +680,13 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                             }
-                            // Deep inspection of zip entries if ambiguous
-                            try {
-                                java.util.zip.ZipFile(file).use { zip ->
-                                    if (zip.getEntry("xl/workbook.xml") != null) {
-                                        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                                    }
-                                }
-                            } catch (_: Exception) {}
                             return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         }
                         if (header[0] == 0xD0.toByte() && header[1] == 0xCF.toByte() && header[2] == 0x11.toByte() && header[3] == 0xE0.toByte()) {
-                            if (name.endsWith(".xls", ignoreCase = true) || fallback.contains("excel", ignoreCase = true)) {
+                            if (name.endsWith(".xls", ignoreCase = true) ||
+                                fallback.contains("excel", ignoreCase = true) ||
+                                fallback.contains("sheet", ignoreCase = true)
+                            ) {
                                 return "application/vnd.ms-excel"
                             }
                             return "application/msword"
@@ -605,13 +695,28 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (_: Exception) {}
         }
+        return resolveMimeType(name = name, fallback = fallback)
+    }
+
+    private fun resolveMimeType(name: String, fallback: String): String {
+        val baseFallback = fallback.substringBefore(';').trim()
         val inferred = inferMimeTypeFromName(name)
-        return if (inferred != "application/octet-stream") {
-            inferred
-        } else if (fallback.isNotBlank() && fallback != "application/octet-stream") {
-            fallback
+        val isWeakFallback = baseFallback.isBlank() ||
+            baseFallback.equals("application/octet-stream", ignoreCase = true) ||
+            baseFallback.equals("binary/octet-stream", ignoreCase = true) ||
+            baseFallback.equals("text/plain", ignoreCase = true) ||
+            baseFallback.equals("application/zip", ignoreCase = true) ||
+            baseFallback.equals("application/x-zip-compressed", ignoreCase = true) ||
+            baseFallback.equals("text/comma-separated-values", ignoreCase = true)
+
+        return if (isWeakFallback) {
+            if (inferred != "application/octet-stream") {
+                inferred
+            } else {
+                baseFallback.ifBlank { "application/octet-stream" }
+            }
         } else {
-            "application/octet-stream"
+            baseFallback
         }
     }
 

@@ -211,11 +211,12 @@ fun DocumentViewerScreen(
         }
     }
 
-    var initialPositionRestored by remember(nodes) { mutableStateOf(false) }
+    val activeDocumentMeta = (uiState as? DocumentUiState.Success)?.meta
+    var initialPositionRestored by remember(activeDocumentMeta) { mutableStateOf(false) }
     var lastHandledScrollIndex by remember { mutableStateOf<Int?>(null) }
 
     // One-time restoration when document is initially loaded
-    LaunchedEffect(nodes) {
+    LaunchedEffect(nodes, activeDocumentMeta) {
         if (nodes.isNotEmpty() && !initialPositionRestored) {
             initialPositionRestored = true
             if (scrollToIndex != null && scrollToIndex in nodes.indices) {
@@ -269,23 +270,21 @@ fun DocumentViewerScreen(
         pageStartIndices.entries.sortedBy { it.value }
     }
 
-    val totalPages = remember(nodes) {
-        nodes.filterIsInstance<DocumentNode.PageBreak>().firstOrNull()?.totalPages
-            ?: (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.pageNumber } ?: 1)
+    val totalPages = remember(uiState) {
+        (uiState as? DocumentUiState.Success)?.totalPages ?: 1
     }
 
     val currentPage by remember(sortedPageEntries) {
         derivedStateOf {
             val visibleIdx = nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex)
-            var page = 1
-            for (i in sortedPageEntries.indices.reversed()) {
-                val entry = sortedPageEntries[i]
-                if (entry.value <= visibleIdx) {
-                    page = entry.key
-                    break
-                }
-            }
-            page
+            pageForNodeIndex(visibleIdx, sortedPageEntries)
+        }
+    }
+
+    // Lazily load current visible page and prefetch the next page during paged sessions
+    LaunchedEffect(currentPage, uiState) {
+        if (uiState is DocumentUiState.Success) {
+            viewModel.ensurePageLoaded(currentPage)
         }
     }
 
@@ -314,13 +313,28 @@ fun DocumentViewerScreen(
         }
     }
 
-    // Extract headings for Table of Contents
-    val tocItems = remember(uiState) {
-        if (uiState is DocumentUiState.Success) {
-            (uiState as DocumentUiState.Success).nodes.mapIndexedNotNull { index, node ->
+    // Extract headings for Table of Contents (preferring sessionTocOutline when available)
+    val tocItems = remember(uiState, pageStartIndices, totalPages) {
+        val success = uiState as? DocumentUiState.Success ?: return@remember emptyList()
+        if (success.sessionTocOutline.isNotEmpty()) {
+            success.sessionTocOutline.mapIndexed { idx, entry ->
+                val clampedPage = entry.pageNumber.coerceIn(1, totalPages.coerceAtLeast(1))
+                val pageStartIdx = getPageStartNodeIndex(clampedPage, totalPages, success.nodes, pageStartIndices)
+                val targetIdx = findMatchingHeadingOnPage(success.nodes, pageStartIdx, entry.title) ?: pageStartIdx
+                TocItem(
+                    nodeIndex = targetIdx,
+                    heading = DocumentNode.Heading(
+                        readingOrder = idx,
+                        text = entry.title,
+                        level = entry.level.coerceIn(1, 6)
+                    )
+                )
+            }
+        } else {
+            success.nodes.mapIndexedNotNull { index, node ->
                 if (node is DocumentNode.Heading) TocItem(index, node) else null
             }
-        } else emptyList()
+        }
     }
 
     // Continuous reading position tracking
@@ -328,14 +342,7 @@ fun DocumentViewerScreen(
         if (nodes.isNotEmpty()) {
             snapshotFlow {
                 val idx = nodeIndexAtLazy(readerEntries, listState.firstVisibleItemIndex)
-                var page = 1
-                for (i in sortedPageEntries.indices.reversed()) {
-                    val entry = sortedPageEntries[i]
-                    if (entry.value <= idx) {
-                        page = entry.key
-                        break
-                    }
-                }
+                val page = pageForNodeIndex(idx, sortedPageEntries)
                 Pair(idx, page)
             }
             .distinctUntilChanged()
@@ -353,6 +360,8 @@ fun DocumentViewerScreen(
             TableOfContentsDrawer(
                 headings = tocItems,
                 onHeadingClick = { targetIndex ->
+                    val targetPage = pageForNodeIndex(targetIndex, sortedPageEntries)
+                    viewModel.ensurePageLoaded(targetPage)
                     coroutineScope.launch {
                         drawerState.close()
                         listState.animateScrollToItem(lazyIndexForNode(readerEntries, targetIndex))
@@ -551,6 +560,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                    viewModel.ensurePageLoaded(targetPage)
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
@@ -568,6 +578,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                    viewModel.ensurePageLoaded(targetPage)
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
@@ -598,6 +609,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = if (currentPage > 1) (currentPage - 1) else 1
+                                    viewModel.ensurePageLoaded(targetPage)
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
@@ -610,6 +622,7 @@ fun DocumentViewerScreen(
                                 userInteractedWithScroll = false
                                 if (nodes.isNotEmpty()) {
                                     val targetPage = (currentPage + 1).coerceAtMost(totalPages)
+                                    viewModel.ensurePageLoaded(targetPage)
                                     val targetNodeIndex = getPageStartNodeIndex(targetPage, totalPages, nodes, pageStartIndices)
                                     coroutineScope.launch {
                                         try {
@@ -705,6 +718,8 @@ fun DocumentViewerScreen(
                                                     selected = isSelected,
                                                     onClick = {
                                                         userInteractedWithScroll = false
+                                                        val targetPage = pageForNodeIndex(nodeIdx, sortedPageEntries)
+                                                        viewModel.ensurePageLoaded(targetPage)
                                                         coroutineScope.launch {
                                                             listState.animateScrollToItem(lazyIndexForNode(readerEntries, nodeIdx))
                                                         }
@@ -790,6 +805,7 @@ fun DocumentViewerScreen(
             onPageSelected = { selectedPage ->
                 userInteractedWithScroll = false
                 if (nodes.isNotEmpty()) {
+                    viewModel.ensurePageLoaded(selectedPage)
                     val targetIndex = getPageStartNodeIndex(selectedPage, totalPages, nodes, pageStartIndices)
                     coroutineScope.launch {
                         try {
@@ -1157,5 +1173,38 @@ private fun getPageStartNodeIndex(
     }
 
     return 0
+}
+
+private fun pageForNodeIndex(
+    nodeIndex: Int,
+    sortedPageEntries: List<Map.Entry<Int, Int>>
+): Int {
+    var page = 1
+    for (i in sortedPageEntries.indices.reversed()) {
+        val entry = sortedPageEntries[i]
+        if (entry.value <= nodeIndex) {
+            page = entry.key
+            break
+        }
+    }
+    return page
+}
+
+private fun findMatchingHeadingOnPage(
+    nodes: List<DocumentNode>,
+    pageStartIdx: Int,
+    title: String
+): Int? {
+    val trimmedTitle = title.trim()
+    if (trimmedTitle.isEmpty()) return null
+    val start = (pageStartIdx + 1).coerceAtLeast(0)
+    for (i in start until nodes.size) {
+        val node = nodes[i]
+        if (node is DocumentNode.PageBreak) break
+        if (node is DocumentNode.Heading && node.text.trim().equals(trimmedTitle, ignoreCase = true)) {
+            return i
+        }
+    }
+    return null
 }
 

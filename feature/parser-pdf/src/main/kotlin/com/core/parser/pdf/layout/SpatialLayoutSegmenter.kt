@@ -1,6 +1,7 @@
 package com.core.parser.pdf.layout
 
 import com.core.model.DocumentNode
+import com.core.model.InlineLink
 import com.core.model.InlineSpan
 import com.core.model.SpanType
 import com.core.model.TableCell
@@ -8,6 +9,7 @@ import com.core.model.TableRow
 import com.core.model.TextAlignment
 import com.core.parser.pdf.model.PageSpatialData
 import com.core.parser.pdf.model.TextLine
+import com.core.parser.pdf.model.TextWord
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -17,7 +19,8 @@ import kotlin.math.max
  * Employs Recursive XY-Cut whitespace analysis:
  * 1. Clusters visual line fragments into baseline rows and decomposes into discrete CellItems.
  * 2. Unambiguously classifies sections:
- *    - 2-Column Academic Papers: Central page gutter with long sentence text lines.
+ *    - 2-Column Academic Papers: Page-level voted central gutter preserving short ending lines
+ *      and routing gutter-straddling spans by cell center.
  *    - Tables: 3+ column alignments or structured 2-column key-value financial rows.
  *    - Single Column: Standard body text, headings, and lists.
  * 3. In Two-Column sections, guarantees left-column is read completely before right-column.
@@ -34,10 +37,11 @@ class SpatialLayoutSegmenter {
         val height: Float,
         val fontSize: Float,
         val isBold: Boolean = false,
-        val isItalic: Boolean = false
+        val isItalic: Boolean = false,
+        val words: List<TextWord> = emptyList()
     ) {
         val right: Float get() = x + width
-        val bottom: Float get() = y + height
+        val centerX: Float get() = x + (width / 2f)
     }
 
     private data class BaselineRow(
@@ -86,15 +90,20 @@ class SpatialLayoutSegmenter {
 
                 SectionKind.TWO_COLUMN -> {
                     val gutter = section.gutterX
-                    val leftLines = section.rows
-                        .flatMap { row -> row.cells.filter { it.right <= gutter } }
-                        .map { cellToTextLine(it) }
-                        .sortedBy { it.y }
+                    val leftCells = mutableListOf<CellItem>()
+                    val rightCells = mutableListOf<CellItem>()
+                    for (row in section.rows) {
+                        for (cell in row.cells) {
+                            if (cell.centerX <= gutter) {
+                                leftCells.add(cell)
+                            } else {
+                                rightCells.add(cell)
+                            }
+                        }
+                    }
 
-                    val rightLines = section.rows
-                        .flatMap { row -> row.cells.filter { it.x >= gutter } }
-                        .map { cellToTextLine(it) }
-                        .sortedBy { it.y }
+                    val leftLines = leftCells.map { cellToTextLine(it) }.sortedBy { it.y }
+                    val rightLines = rightCells.map { cellToTextLine(it) }.sortedBy { it.y }
 
                     // Process Left column completely top-to-bottom
                     val leftNodes = processSequentialLines(leftLines, dominantBodyFontSize, currentOrder)
@@ -125,7 +134,7 @@ class SpatialLayoutSegmenter {
 
     private fun cellToTextLine(cell: CellItem): TextLine {
         return TextLine(
-            words = emptyList(),
+            words = cell.words,
             text = cell.text,
             x = cell.x,
             y = cell.y,
@@ -139,7 +148,7 @@ class SpatialLayoutSegmenter {
 
     /**
      * Clusters lines into horizontal baseline rows.
-     * Decomposes any line with internal gaps > 20pt into multiple CellItems.
+     * Decomposes any line with internal gaps exceeding the column gap threshold into multiple CellItems.
      */
     private fun clusterBaselineRows(lines: List<TextLine>): List<BaselineRow> {
         val sorted = lines.sortedWith(compareBy({ it.y }, { it.x }))
@@ -167,7 +176,6 @@ class SpatialLayoutSegmenter {
             val cells = mutableListOf<CellItem>()
 
             for (line in rowLines) {
-                // If line contains internal words separated by wide gaps, break into cells
                 if (line.words.size >= 2 && hasInternalWideGaps(line)) {
                     cells.addAll(decomposeLineIntoCells(line))
                 } else {
@@ -180,7 +188,8 @@ class SpatialLayoutSegmenter {
                             height = line.height,
                             fontSize = line.avgFontSize,
                             isBold = line.isBold,
-                            isItalic = line.isItalic
+                            isItalic = line.isItalic,
+                            words = line.words
                         )
                     )
                 }
@@ -209,7 +218,7 @@ class SpatialLayoutSegmenter {
     private fun decomposeLineIntoCells(line: TextLine): List<CellItem> {
         val threshold = getColumnGapThreshold(line)
         val result = mutableListOf<CellItem>()
-        var cellWords = mutableListOf<com.core.parser.pdf.model.TextWord>()
+        var cellWords = mutableListOf<TextWord>()
 
         fun flushCell() {
             if (cellWords.isNotEmpty()) {
@@ -231,7 +240,8 @@ class SpatialLayoutSegmenter {
                         height = height,
                         fontSize = fontSize,
                         isBold = isBold,
-                        isItalic = isItalic
+                        isItalic = isItalic,
+                        words = ArrayList(cellWords)
                     )
                 )
                 cellWords = mutableListOf()
@@ -253,6 +263,8 @@ class SpatialLayoutSegmenter {
 
     /**
      * Partitions rows into vertical sections: Single Column, Two Column, or Table.
+     * Uses page-level column gutter voting so short paragraph-ending lines and slight
+     * gutter-straddling cells do not break a 2-column layout.
      */
     private fun partitionSections(
         rows: List<BaselineRow>,
@@ -261,8 +273,10 @@ class SpatialLayoutSegmenter {
     ): List<LayoutSection> {
         if (rows.isEmpty()) return emptyList()
 
+        val pageGutter = votePageTwoColumnGutter(rows, pageWidth)
+
         val sections = mutableListOf<LayoutSection>()
-        var currentSectionRows = mutableListOf<BaselineRow>()
+        val currentSectionRows = mutableListOf<BaselineRow>()
         var currentSectionKind = SectionKind.SINGLE_COLUMN
         var currentGutter = 0f
 
@@ -281,8 +295,15 @@ class SpatialLayoutSegmenter {
 
         var i = 0
         while (i < rows.size) {
-            // Priority 1: Check if upcoming rows form a Table (supports 20+ rows, multi-line wraps, subheaders)
-            val tableRows = extractTableCandidateRows(rows, i, pageWidth, dominantBodyFontSize)
+            // Priority 1: Check if upcoming rows form a Table
+            val tableRows = extractTableCandidateRows(
+                rows = rows,
+                startIndex = i,
+                pageWidth = pageWidth,
+                dominantBodyFontSize = dominantBodyFontSize,
+                pageGutter = pageGutter,
+                inTwoColumnSection = currentSectionKind == SectionKind.TWO_COLUMN
+            )
             if (tableRows.size >= 2) {
                 flushSection()
                 sections.add(
@@ -293,26 +314,38 @@ class SpatialLayoutSegmenter {
                 )
                 i += tableRows.size
                 currentSectionKind = SectionKind.SINGLE_COLUMN
+                currentGutter = 0f
                 continue
             }
 
             val row = rows[i]
 
-            // Priority 2: Check if row belongs to a 2-column academic section
-            val gutterCheck = detectTwoColumnGutter(row, pageWidth)
-            if (gutterCheck != null) {
-                if (currentSectionKind != SectionKind.TWO_COLUMN) {
-                    flushSection()
-                    currentSectionKind = SectionKind.TWO_COLUMN
-                    currentGutter = gutterCheck
-                }
-                currentSectionRows.add(row)
-            } else {
-                if (currentSectionKind == SectionKind.TWO_COLUMN) {
+            // Priority 2: Evaluate Two-Column continuity or entry using page-voted gutter
+            if (currentSectionKind == SectionKind.TWO_COLUMN) {
+                if (isRowCompatibleWithTwoColumnGutter(row, currentGutter, pageWidth)) {
+                    currentSectionRows.add(row)
+                } else {
                     flushSection()
                     currentSectionKind = SectionKind.SINGLE_COLUMN
+                    currentGutter = 0f
+                    currentSectionRows.add(row)
                 }
-                currentSectionRows.add(row)
+            } else {
+                val strongRowGutter = detectTwoColumnGutter(row, pageWidth)
+                val targetGutter = pageGutter ?: strongRowGutter
+                val entersTwoColumn = strongRowGutter != null || (
+                    pageGutter != null &&
+                        isTwoColumnEntryRow(row, rows, i, pageGutter, pageWidth)
+                    )
+
+                if (entersTwoColumn && targetGutter != null) {
+                    flushSection()
+                    currentSectionKind = SectionKind.TWO_COLUMN
+                    currentGutter = targetGutter
+                    currentSectionRows.add(row)
+                } else {
+                    currentSectionRows.add(row)
+                }
             }
             i++
         }
@@ -322,39 +355,151 @@ class SpatialLayoutSegmenter {
     }
 
     /**
-     * Detects if a row represents a 2-column academic paper line:
-     * - Exactly 2 cell fragments.
-     * - Cell 1 is on the left ($right <= 0.48 * W$).
-     * - Cell 2 is on the right ($x >= 0.52 * W$).
-     * - Central gutter width >= 16pt.
-     * - Text in cell 1 is typical column width/sentence length (>= 20 chars or width >= 0.28 * W).
+     * Votes for a page-wide central two-column gutter across all rows containing
+     * two substantial prose-like columns. Returns the center of the physical whitespace
+     * between the left column's right edge and the right column's left edge.
+     */
+    private fun votePageTwoColumnGutter(rows: List<BaselineRow>, pageWidth: Float): Float? {
+        if (pageWidth <= 0f) return null
+        data class GutterVote(val mid: Float, val leftRight: Float, val rightX: Float)
+
+        val votes = mutableListOf<GutterVote>()
+        for (row in rows) {
+            val mid = detectTwoColumnGutter(row, pageWidth) ?: continue
+            val left = row.cells[0]
+            val right = row.cells[1]
+            votes.add(GutterVote(mid = mid, leftRight = left.right, rightX = right.x))
+        }
+        if (votes.isEmpty()) return null
+
+        val clusters = mutableListOf<MutableList<GutterVote>>()
+        for (vote in votes) {
+            val matchingCluster = clusters.firstOrNull { cluster ->
+                val mean = cluster.map { it.mid }.average().toFloat()
+                abs(mean - vote.mid) <= 24f
+            }
+            if (matchingCluster != null) {
+                matchingCluster.add(vote)
+            } else {
+                clusters.add(mutableListOf(vote))
+            }
+        }
+
+        val bestCluster = clusters.maxByOrNull { it.size } ?: return null
+        val maxLeftRight = bestCluster.maxOf { it.leftRight }
+        val minRightX = bestCluster.minOf { it.rightX }
+        return if (minRightX > maxLeftRight) {
+            (maxLeftRight + minRightX) / 2f
+        } else {
+            bestCluster.map { it.mid }.average().toFloat()
+        }
+    }
+
+    private fun isTwoColumnEntryRow(
+        row: BaselineRow,
+        rows: List<BaselineRow>,
+        index: Int,
+        pageGutter: Float,
+        pageWidth: Float
+    ): Boolean {
+        if (!isTwoColumnPairMatchingGutter(row, pageGutter, pageWidth)) return false
+        val left = row.cells[0]
+        val right = row.cells[1]
+        val hasProseCell = left.text.length >= 25 ||
+            left.width >= pageWidth * 0.28f ||
+            right.text.length >= 25 ||
+            right.width >= pageWidth * 0.28f
+        if (hasProseCell) return true
+
+        // Allow starting a 2-column section on a short header/opening line if the next row is strong 2-col
+        val nextRow = rows.getOrNull(index + 1) ?: return false
+        return detectTwoColumnGutter(nextRow, pageWidth) != null
+    }
+
+    private fun isTwoColumnPairMatchingGutter(
+        row: BaselineRow,
+        gutter: Float,
+        pageWidth: Float
+    ): Boolean {
+        if (row.cells.size != 2) return false
+        val left = row.cells[0]
+        val right = row.cells[1]
+        val gap = right.x - left.right
+        // Allow small gutter straddling so long/hyphens or kerning never drop a line
+        return left.centerX <= gutter &&
+            right.centerX > gutter &&
+            left.x < pageWidth * 0.45f &&
+            right.x >= pageWidth * 0.44f &&
+            gap >= 8f
+    }
+
+    private fun isRowCompatibleWithTwoColumnGutter(
+        row: BaselineRow,
+        gutter: Float,
+        pageWidth: Float
+    ): Boolean {
+        if (row.cells.size == 2) {
+            return isTwoColumnPairMatchingGutter(row, gutter, pageWidth)
+        }
+        if (row.cells.size == 1) {
+            val cell = row.cells[0]
+            // A wide banner, centered title/footer, or single-column prose line straddling the gutter ends TWO_COLUMN
+            val straddlesGutterWidely = cell.x < (gutter - 16f) && cell.right > (gutter + 16f)
+            if (straddlesGutterWidely || cell.width >= pageWidth * 0.55f) {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Detects if a row is a strong 2-column academic paper line:
+     * - Exactly 2 cell fragments separated by a central gutter >= 16pt.
+     * - Both columns have substantial sentence/paragraph text (>= 25 chars or >= 28% page width).
      */
     private fun detectTwoColumnGutter(row: BaselineRow, pageWidth: Float): Float? {
         if (row.cells.size != 2) return null
         val leftCell = row.cells[0]
         val rightCell = row.cells[1]
 
-        val leftMax = pageWidth * 0.48f
-        val rightMin = pageWidth * 0.52f
-        val isLeftValid = leftCell.right <= leftMax
+        val leftMax = pageWidth * 0.52f
+        val rightMin = pageWidth * 0.48f
+        val isLeftValid = leftCell.right <= leftMax && leftCell.x < pageWidth * 0.45f
         val isRightValid = rightCell.x >= rightMin
         val gutterWidth = rightCell.x - leftCell.right
 
         if (isLeftValid && isRightValid && gutterWidth >= 16f) {
-            // An academic 2-column paper has substantial sentence/paragraph text in BOTH columns
+            val mid = (leftCell.right + rightCell.x) / 2f
+            if (mid !in (pageWidth * 0.35f)..(pageWidth * 0.65f)) return null
             val isLeftColumn = (leftCell.text.length >= 25 || leftCell.width >= (pageWidth * 0.28f))
             val isRightColumn = (rightCell.text.length >= 25 || rightCell.width >= (pageWidth * 0.28f))
             if (isLeftColumn && isRightColumn) {
-                return (leftCell.right + rightCell.x) / 2f
+                return mid
             }
         }
         return null
     }
 
-    private fun isTabularRow(row: BaselineRow, pageWidth: Float): Boolean {
+    private fun isTabularRow(
+        row: BaselineRow,
+        pageWidth: Float,
+        pageGutter: Float? = null,
+        inTwoColumnSection: Boolean = false
+    ): Boolean {
         if (row.cells.size >= 3) return true
         if (row.cells.size == 2) {
             if (detectTwoColumnGutter(row, pageWidth) != null) return false
+            if (pageGutter != null && isTwoColumnPairMatchingGutter(row, pageGutter, pageWidth)) {
+                val left = row.cells[0]
+                val right = row.cells[1]
+                val looksLikeProseColumn = inTwoColumnSection ||
+                    left.text.length >= 25 ||
+                    right.text.length >= 25 ||
+                    left.width >= pageWidth * 0.28f ||
+                    right.width >= pageWidth * 0.28f
+                if (looksLikeProseColumn) return false
+            }
             val gap = row.cells[1].x - row.cells[0].right
             return gap >= 16f
         }
@@ -371,11 +516,13 @@ class SpatialLayoutSegmenter {
         rows: List<BaselineRow>,
         startIndex: Int,
         pageWidth: Float,
-        dominantBodyFontSize: Float = 11f
+        dominantBodyFontSize: Float = 11f,
+        pageGutter: Float? = null,
+        inTwoColumnSection: Boolean = false
     ): List<BaselineRow> {
         if (startIndex >= rows.size) return emptyList()
         val firstRow = rows[startIndex]
-        if (!isTabularRow(firstRow, pageWidth)) return emptyList()
+        if (!isTabularRow(firstRow, pageWidth, pageGutter, inTwoColumnSection)) return emptyList()
 
         val candidates = mutableListOf<BaselineRow>()
         var idx = startIndex
@@ -407,19 +554,15 @@ class SpatialLayoutSegmenter {
                 }
             }
 
-            // 4. Tabular evaluation with strict paragraph exclusion
-            if (isTabularRow(row, pageWidth)) {
+            // 4. Tabular evaluation with strict paragraph exclusion & table bounds enforcement
+            if (isTabularRow(row, pageWidth, pageGutter, inTwoColumnSection = false)) {
                 candidates.add(row)
                 idx++
             } else {
-                // A single-cell row can ONLY be an internal table continuation (wrapped cell or subheader) if:
-                // - We already have candidates
-                // - It is vertically tight with the previous table row (not a normal paragraph gap)
-                // - The immediate next row exists, is within vertical gap, and is a tabular row continuing the grid
-                // - It is an internal element (wrapped description or bold subheader, not a full-width body paragraph)
-                val isCloseToPrevRow = candidates.isNotEmpty() && ((row.y - candidates.last().y) <= dominantBodyFontSize * 2.8f)
+                val isCloseToPrevRow = candidates.isNotEmpty() &&
+                    ((row.y - candidates.last().y) <= dominantBodyFontSize * 2.8f)
                 val hasNextTabularRow = (idx + 1 < rows.size) &&
-                    isTabularRow(rows[idx + 1], pageWidth) &&
+                    isTabularRow(rows[idx + 1], pageWidth, pageGutter, inTwoColumnSection = false) &&
                     ((rows[idx + 1].y - row.y) <= maxAllowedGap)
 
                 val tableMinX = if (candidates.isNotEmpty()) candidates.minOf { it.minX } else 0f
@@ -430,21 +573,18 @@ class SpatialLayoutSegmenter {
                     row.cells[0].width < pageWidth * 0.70f
 
                 val isInternalTableElement = isCloseToPrevRow &&
-                    row.cells.isNotEmpty() &&
                     hasNextTabularRow &&
-                    (row.cells[0].isBold || row.cells[0].width < pageWidth * 0.70f)
+                    isWithinTableBounds
 
                 if (isInternalTableElement) {
                     candidates.add(row)
                     idx++
                 } else {
-                    // Regular paragraph text or end of table
                     break
                 }
             }
         }
 
-        // Table must contain at least 2 rows and at least 2 multi-column rows
         val multiCellCount = candidates.count { it.cells.size >= 2 }
         if (candidates.size >= 2 && multiCellCount >= 2) {
             return candidates
@@ -455,8 +595,8 @@ class SpatialLayoutSegmenter {
 
     /**
      * Builds a structured [DocumentNode.Table] from aligned baseline rows.
-     * Uses start X column anchors to strictly guarantee columns never mix or bleed.
-     * Consolidates multi-line wrapped text within cells without splitting into phantom rows.
+     * Uses start X column anchors and dynamically expands column count if any row
+     * pushes trailing cells beyond the initial anchor count.
      */
     private fun buildTableNode(tableRows: List<BaselineRow>, readingOrder: Int): DocumentNode.Table {
         val maxCols = max(2, tableRows.maxOf { it.cells.size })
@@ -493,7 +633,7 @@ class SpatialLayoutSegmenter {
         }
 
         val anchors = columnClusters.map { it.average().toFloat() }.sorted()
-        val numCols = max(maxCols, anchors.size)
+        var effectiveNumCols = max(maxCols, anchors.size)
 
         val boundaries = mutableListOf<Float>()
         for (k in 0 until anchors.size - 1) {
@@ -529,22 +669,21 @@ class SpatialLayoutSegmenter {
         for ((rowIndex, row) in tableRows.withIndex()) {
             val isHeaderRow = (rowIndex == 0 && row.cells.any { it.isBold })
 
-            // Assign cells to monotonically increasing column slots:
-            // Prevents columns from ever collapsing backwards or mixing into each other!
-            val cellColMapping = mutableMapOf<Int, CellItem>()
+            // Assign cells to monotonically increasing column slots, expanding column count if needed
+            val cellColMapping = LinkedHashMap<Int, CellItem>(row.cells.size)
             var minCol = 0
             for (cell in row.cells) {
-                var col = findColumnIndex(cell).coerceIn(0, numCols - 1)
+                var col = findColumnIndex(cell).coerceAtLeast(0)
                 if (col < minCol) {
                     col = minCol
                 }
-                if (col < numCols) {
-                    cellColMapping[col] = cell
-                    minCol = col + 1
+                cellColMapping[col] = cell
+                minCol = col + 1
+                if (col + 1 > effectiveNumCols) {
+                    effectiveNumCols = col + 1
                 }
             }
 
-            // Check if this row is a wrapped continuation of previous row
             val isCloseToLast = assembledRows.isNotEmpty() && !isHeaderRow &&
                 ((row.y - lastRowY) <= max(lastRowHeight, 14f) * 2.2f)
 
@@ -558,9 +697,6 @@ class SpatialLayoutSegmenter {
             val isWideSpanSubheader = row.cells.size == 1 &&
                 (row.cells[0].isBold && (row.cells[0].width > 120f || row.y - lastRowY > max(lastRowHeight, 14f) * 1.5f))
 
-            // A row is ONLY a wrapped continuation if:
-            // Text explicitly starts with lowercase or continuation symbol (e.g. "with ...", "(onsite)", "and ...", "- ")
-            // Distinct data rows starting with uppercase/digits are NEVER merged, even if leading or trailing columns are blank!
             val isContinuation = isCloseToLast &&
                 hasMatchingColumns &&
                 !startsWithNewItemCode &&
@@ -568,33 +704,37 @@ class SpatialLayoutSegmenter {
                 run {
                     val startsWithContinuationChar = firstCellText.isNotEmpty() &&
                         (firstCellText.first().isLowerCase() || firstCellText.startsWith("(") || firstCellText.startsWith("-") || firstCellText.startsWith("/"))
-                    startsWithContinuationChar && (cellColMapping.size < numCols)
+                    startsWithContinuationChar && (cellColMapping.size < effectiveNumCols)
                 }
 
             if (isContinuation) {
                 val prevRowCells = assembledRows.last()
+                while (prevRowCells.size < effectiveNumCols) {
+                    prevRowCells.add(TableCell(text = "", isHeader = prevRowCells.any { it.isHeader }, alignment = TextAlignment.LEFT))
+                }
                 for ((col, cellItem) in cellColMapping) {
                     if (col < prevRowCells.size) {
                         val existing = prevRowCells[col]
                         val combined = if (existing.text.isEmpty()) cellItem.text.trim() else "${existing.text} ${cellItem.text.trim()}"
                         prevRowCells[col] = existing.copy(
-                            text = combined.replace(Regex("\\s+"), " ")
+                            text = combined.replace(WHITESPACE_RUN_REGEX, " ")
                         )
                     }
                 }
             } else {
-                val cellsArray = Array(numCols) { colIdx ->
+                val rowIsHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1)
+                val cellsList = MutableList(effectiveNumCols) {
                     TableCell(
                         text = "",
-                        isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1),
+                        isHeader = rowIsHeader,
                         alignment = TextAlignment.LEFT
                     )
                 }
 
                 for ((col, cellItem) in cellColMapping) {
-                    cellsArray[col] = TableCell(
-                        text = cellItem.text.trim().replace(Regex("\\s+"), " "),
-                        isHeader = isHeaderRow || (row.cells.all { it.isBold } && rowIndex <= 1),
+                    cellsList[col] = TableCell(
+                        text = cellItem.text.trim().replace(WHITESPACE_RUN_REGEX, " "),
+                        isHeader = rowIsHeader,
                         alignment = determineCellAlignment(cellItem, col),
                         fontSize = cellItem.fontSize,
                         isBold = cellItem.isBold,
@@ -602,16 +742,36 @@ class SpatialLayoutSegmenter {
                     )
                 }
 
-                assembledRows.add(cellsArray.toMutableList())
+                assembledRows.add(cellsList)
             }
 
             lastRowY = row.y
             lastRowHeight = row.height
         }
 
+        // Normalize all rows to uniform column count if trailing cells expanded effectiveNumCols
+        val normalizedRows = assembledRows.map { rowCells ->
+            if (rowCells.size < effectiveNumCols) {
+                val padded = ArrayList<TableCell>(effectiveNumCols).apply { addAll(rowCells) }
+                val rowIsHeader = rowCells.any { it.isHeader }
+                while (padded.size < effectiveNumCols) {
+                    padded.add(
+                        TableCell(
+                            text = "",
+                            isHeader = rowIsHeader,
+                            alignment = TextAlignment.LEFT
+                        )
+                    )
+                }
+                TableRow(padded)
+            } else {
+                TableRow(rowCells)
+            }
+        }
+
         return DocumentNode.Table(
             readingOrder = readingOrder,
-            rows = assembledRows.map { TableRow(it) },
+            rows = normalizedRows,
             structureEstimated = true
         )
     }
@@ -653,18 +813,17 @@ class SpatialLayoutSegmenter {
             val nextLine = if (lineIndex + 1 < sortedLines.size) sortedLines[lineIndex + 1] else null
 
             if (isHeading(currentLine, dominantBodySize, prevLine, nextLine)) {
-                // Group multi-line headings (e.g. wrapped titles)
                 val headingLines = mutableListOf(currentLine)
                 var nextIdx = lineIndex + 1
                 while (nextIdx < sortedLines.size) {
                     val candidate = sortedLines[nextIdx]
                     val gap = candidate.y - headingLines.last().bottom
                     val isSameHeadingStyle = abs(candidate.avgFontSize - currentLine.avgFontSize) < 1.2f &&
-                            candidate.isBold == currentLine.isBold &&
-                            gap <= (currentLine.height * 1.5f) &&
-                            !isListItem(candidate) &&
-                            !isCommonSectionTitle(candidate.text) &&
-                            !Regex("^(\\d+(\\.\\d+)*)\\s+.*").matches(candidate.text)
+                        candidate.isBold == currentLine.isBold &&
+                        gap <= (currentLine.height * 1.5f) &&
+                        !isListItem(candidate) &&
+                        !isCommonSectionTitle(candidate.text) &&
+                        !NUMBERED_SECTION_REGEX.matches(candidate.text.trim())
                     if (isSameHeadingStyle && (headingLines.sumOf { it.text.length } + candidate.text.length) <= 120) {
                         headingLines.add(candidate)
                         nextIdx++
@@ -672,8 +831,7 @@ class SpatialLayoutSegmenter {
                         break
                     }
                 }
-                val headingText = headingLines.joinToString(" ") { it.text.trim() }
-                    .replace(Regex("\\s+"), " ")
+                val (headingText, headingLinks) = assembleTextAndLinks(headingLines)
                 val level = determineHeadingLevel(currentLine, dominantBodySize)
                 val alignment = determineLineAlignment(currentLine, sortedLines)
                 nodes.add(
@@ -685,27 +843,36 @@ class SpatialLayoutSegmenter {
                         alignment = alignment,
                         fontSize = currentLine.avgFontSize,
                         isBold = currentLine.isBold,
-                        isItalic = currentLine.isItalic
+                        isItalic = currentLine.isItalic,
+                        links = headingLinks
                     )
                 )
                 order++
                 lineIndex = nextIdx
             } else if (isListItem(currentLine)) {
+                val cleaned = cleanBulletText(currentLine.text)
+                val trimmed = currentLine.text.trim()
+                val prefixOffset = trimmed.indexOf(cleaned).coerceAtLeast(0)
+                val itemLinks = extractLineLinks(currentLine, trimmed).mapNotNull { link ->
+                    val newStart = (link.start - prefixOffset).coerceIn(0, cleaned.length)
+                    val newEnd = (link.end - prefixOffset).coerceIn(0, cleaned.length)
+                    if (newEnd > newStart) InlineLink(newStart, newEnd, link.url) else null
+                }
                 nodes.add(
                     DocumentNode.ListItem(
                         readingOrder = order,
-                        text = cleanBulletText(currentLine.text),
-                        isOrdered = currentLine.text.trim().firstOrNull()?.isDigit() == true,
+                        text = cleaned,
+                        isOrdered = trimmed.firstOrNull()?.isDigit() == true,
                         level = 0,
                         spans = extractSpans(currentLine),
                         alignment = TextAlignment.LEFT,
-                        fontSize = currentLine.avgFontSize
+                        fontSize = currentLine.avgFontSize,
+                        links = itemLinks
                     )
                 )
                 order++
                 lineIndex++
             } else {
-                // Group consecutive lines into a Paragraph
                 val paragraphLines = mutableListOf(currentLine)
                 var nextIndex = lineIndex + 1
                 while (nextIndex < sortedLines.size) {
@@ -724,7 +891,7 @@ class SpatialLayoutSegmenter {
                     nextIndex++
                 }
 
-                val fullText = assembleParagraphText(paragraphLines)
+                val (fullText, paragraphLinks) = assembleTextAndLinks(paragraphLines)
                 val alignment = determineParagraphAlignment(paragraphLines, sortedLines)
                 val avgFontSize = paragraphLines.map { it.avgFontSize }.average().toFloat()
                 val isBold = paragraphLines.all { it.isBold }
@@ -737,7 +904,8 @@ class SpatialLayoutSegmenter {
                         alignment = alignment,
                         fontSize = avgFontSize,
                         isBold = isBold,
-                        isItalic = isItalic
+                        isItalic = isItalic,
+                        links = paragraphLinks
                     )
                 )
                 order++
@@ -811,24 +979,64 @@ class SpatialLayoutSegmenter {
         return spans
     }
 
-    private fun assembleParagraphText(lines: List<TextLine>): String {
+    private fun assembleTextAndLinks(lines: List<TextLine>): Pair<String, List<InlineLink>> {
         val sb = StringBuilder()
+        val rawLinks = mutableListOf<InlineLink>()
+
         for (line in lines) {
-            val trimmed = line.text.trim()
+            val trimmed = line.text.trim().replace(WHITESPACE_RUN_REGEX, " ")
             if (trimmed.isEmpty()) continue
-            if (sb.isEmpty()) {
-                sb.append(trimmed)
+            val lineStartOffset = if (sb.isEmpty()) {
+                0
+            } else if (sb.endsWith("-") && !sb.endsWith(" -") && trimmed.firstOrNull()?.isLowerCase() == true) {
+                sb.deleteCharAt(sb.length - 1)
+                sb.length
             } else {
-                // Check if previous line ended with a hyphen indicating a broken word (e.g. "segmenta-")
-                if (sb.endsWith("-") && !sb.endsWith(" -") && trimmed.firstOrNull()?.isLowerCase() == true) {
-                    sb.deleteCharAt(sb.length - 1)
-                    sb.append(trimmed)
-                } else {
-                    sb.append(" ").append(trimmed)
+                sb.append(' ')
+                sb.length
+            }
+            sb.append(trimmed)
+
+            for (link in extractLineLinks(line, trimmed)) {
+                val absStart = (lineStartOffset + link.start).coerceIn(0, sb.length)
+                val absEnd = (lineStartOffset + link.end).coerceIn(0, sb.length)
+                if (absEnd > absStart) {
+                    val last = rawLinks.lastOrNull()
+                    if (last != null && last.url == link.url && absStart <= last.end + 1) {
+                        rawLinks[rawLinks.lastIndex] = last.copy(end = absEnd)
+                    } else {
+                        rawLinks.add(InlineLink(absStart, absEnd, link.url))
+                    }
                 }
             }
         }
-        return sb.toString().replace(Regex("\\s+"), " ").trim()
+
+        val finalText = sb.toString().trim()
+        return finalText to rawLinks
+    }
+
+    private fun extractLineLinks(line: TextLine, normalizedLineText: String): List<InlineLink> {
+        if (line.words.isEmpty() || line.words.none { it.linkUrl != null }) return emptyList()
+
+        val links = mutableListOf<InlineLink>()
+        var searchCursor = 0
+        for (word in line.words) {
+            val wordText = word.text.trim()
+            if (wordText.isEmpty()) continue
+            val idx = normalizedLineText.indexOf(wordText, startIndex = searchCursor)
+            if (idx < 0) continue
+            val wordEnd = idx + wordText.length
+            searchCursor = wordEnd
+
+            val url = word.linkUrl ?: continue
+            val prev = links.lastOrNull()
+            if (prev != null && prev.url == url && idx <= prev.end + 1) {
+                links[links.lastIndex] = prev.copy(end = wordEnd)
+            } else {
+                links.add(InlineLink(start = idx, end = wordEnd, url = url))
+            }
+        }
+        return links
     }
 
     private fun isHeading(
@@ -847,37 +1055,50 @@ class SpatialLayoutSegmenter {
         if (isBulletListItem(line)) return false
 
         // A heading does not contain multiple full sentences ending in ". "
-        val sentenceBreaks = text.split(Regex("\\.\\s+"))
+        val sentenceBreaks = text.split(SENTENCE_BREAK_REGEX)
         if (sentenceBreaks.size > 2) return false
 
-        // Check if it matches a numbered academic section (e.g. "1. Introduction", "1. Executive Summary", "2.1 Benchmarks")
-        val isNumberedSection = Regex("^(\\d+(\\.\\d+)*)\\s+[A-Z].*").matches(text)
-        if (isNumberedSection && (line.isBold || line.avgFontSize >= (dominantBodySize * 0.95f))) {
+        val isPrecededByBreak = prevLine == null || (line.y - prevLine.bottom) >= (line.height * 0.7f)
+        val isFollowedByBreak = nextLine == null || (nextLine.y - line.bottom) >= (line.height * 0.7f)
+
+        // Numbered academic section headings (e.g. "1. Executive Summary", "2.1 Benchmarks")
+        // Plain body lines like "100 Main Street" or "2025 Revenue" are NOT matched here unless
+        // they have elevated font size or bold styling.
+        val isNumberedSection = NUMBERED_SECTION_REGEX.matches(text)
+        if (isNumberedSection) {
+            val isProminent = line.isBold || line.avgFontSize > (dominantBodySize * 1.08f)
+            val isShortIsolatedTitle = text.length <= 60 &&
+                !text.endsWith(".") &&
+                !text.endsWith(",") &&
+                isPrecededByBreak &&
+                isFollowedByBreak
+            if (isProminent || isShortIsolatedTitle) {
+                return true
+            }
+        }
+
+        // Un-dotted short 1..2 digit section headings (e.g. "1 Introduction") require prominence
+        if (UN_DOTTED_SHORT_SECTION_REGEX.matches(text) &&
+            (line.isBold || line.avgFontSize > (dominantBodySize * 1.08f))
+        ) {
             return true
         }
 
         // Case A: Visually prominent font size (at least 25% larger than body text and +1.8pt delta)
         val isSignificantlyLarger = line.avgFontSize >= (dominantBodySize * 1.25f) &&
-                (line.avgFontSize - dominantBodySize) >= 1.8f
+            (line.avgFontSize - dominantBodySize) >= 1.8f
         if (isSignificantlyLarger) {
             return true
         }
 
         // Case B: Bold section title or header
         if (line.isBold && text.length <= 80) {
-            // Cannot end with trailing continuation punctuation
             if (text.endsWith(",") || text.endsWith(";") || text.endsWith("...") || text.endsWith("-")) {
                 return false
             }
 
-            // Check standard section titles
             if (isCommonSectionTitle(text)) return true
 
-            // Standalone short bold text
-            val isPrecededByBreak = prevLine == null || (line.y - prevLine.bottom) >= (line.height * 0.7f)
-            val isFollowedByBreak = nextLine == null || (nextLine.y - line.bottom) >= (line.height * 0.7f)
-
-            // If preceded and followed by consecutive bold lines of body font size, it's a bold paragraph
             val isPartOfBoldParagraph = (prevLine?.isBold == true && !isPrecededByBreak) && (nextLine?.isBold == true)
             if (isPartOfBoldParagraph) return false
 
@@ -892,13 +1113,7 @@ class SpatialLayoutSegmenter {
 
     private fun isCommonSectionTitle(text: String): Boolean {
         val clean = text.lowercase(Locale.ROOT).trim().removeSuffix(":")
-        return clean in setOf(
-            "abstract", "introduction", "background", "methodology", "methods",
-            "results", "discussion", "conclusion", "conclusions", "references",
-            "acknowledgments", "executive summary", "overview", "financial statement",
-            "balance sheet", "income statement", "cash flow", "notes to financial statements",
-            "audit report", "key takeaways", "table of contents", "appendix"
-        )
+        return clean in COMMON_SECTION_TITLES
     }
 
     private fun determineHeadingLevel(line: TextLine, dominantBodySize: Float): Int {
@@ -913,8 +1128,8 @@ class SpatialLayoutSegmenter {
     private fun isListItem(line: TextLine): Boolean {
         val trimmed = line.text.trim()
         if (isBulletListItem(line)) return true
-        if (Regex("^\\d+[.)]\\s+.*").matches(trimmed)) {
-            val isCapitalizedSectionTitle = Regex("^(\\d+(\\.\\d+)*)\\s+[A-Z].*").matches(trimmed)
+        if (ORDERED_LIST_ITEM_REGEX.matches(trimmed)) {
+            val isCapitalizedSectionTitle = NUMBERED_SECTION_REGEX.matches(trimmed)
             if (isCapitalizedSectionTitle && (line.isBold || line.avgFontSize >= 13f)) {
                 return false
             }
@@ -925,22 +1140,21 @@ class SpatialLayoutSegmenter {
 
     private fun isBulletListItem(line: TextLine): Boolean {
         val trimmed = line.text.trim()
-        return trimmed.startsWith("•") ||
-                trimmed.startsWith("-") ||
-                trimmed.startsWith("*") ||
-                trimmed.startsWith("–") ||
-                trimmed.startsWith("—")
+        if (!BULLET_PREFIX_WITH_SPACE_REGEX.matches(trimmed)) return false
+        // Never treat negative numbers ("-12.5%", "-42", "-3.1B") or numeric ranges ("-5 to +5", "- 5 to +5") as bullets
+        if (NEGATIVE_NUMBER_OR_RANGE_REGEX.containsMatchIn(trimmed)) return false
+        return true
     }
 
     private fun cleanBulletText(text: String): String {
         val trimmed = text.trim()
-        val bulletPrefixes = listOf("•", "-", "*", "–", "—")
-        for (prefix in bulletPrefixes) {
-            if (trimmed.startsWith(prefix)) {
-                return trimmed.removePrefix(prefix).trim()
+        if (!NEGATIVE_NUMBER_OR_RANGE_REGEX.containsMatchIn(trimmed)) {
+            val bulletMatch = BULLET_STRIP_REGEX.find(trimmed)
+            if (bulletMatch != null) {
+                return trimmed.substring(bulletMatch.range.last + 1).trim()
             }
         }
-        val numberedMatch = Regex("^\\d+[.)]\\s+").find(trimmed)
+        val numberedMatch = ORDERED_NUMBER_STRIP_REGEX.find(trimmed)
         if (numberedMatch != null) {
             return trimmed.substring(numberedMatch.range.last + 1).trim()
         }
@@ -956,5 +1170,25 @@ class SpatialLayoutSegmenter {
             spans.add(InlineSpan(start = 0, end = line.text.length, type = SpanType.ITALIC))
         }
         return spans
+    }
+
+    private companion object {
+        private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+        private val SENTENCE_BREAK_REGEX = Regex("\\.\\s+")
+        private val NUMBERED_SECTION_REGEX = Regex("^(\\d{1,2}(?:\\.\\d+)+|\\d{1,2}\\.)\\s+[A-Z].*")
+        private val UN_DOTTED_SHORT_SECTION_REGEX = Regex("^\\d{1,2}\\s+[A-Z][a-zA-Z]{2,}.*")
+        private val ORDERED_LIST_ITEM_REGEX = Regex("^\\d+[.)]\\s+.*")
+        private val ORDERED_NUMBER_STRIP_REGEX = Regex("^\\d+[.)]\\s+")
+        private val BULLET_PREFIX_WITH_SPACE_REGEX = Regex("^[•\\-*–—][\\s\\u00A0]+\\S.*")
+        private val BULLET_STRIP_REGEX = Regex("^[•\\-*–—][\\s\\u00A0]+")
+        private val NEGATIVE_NUMBER_OR_RANGE_REGEX = Regex("^[-–—]\\s*[\\d$€£¥(]")
+
+        private val COMMON_SECTION_TITLES = setOf(
+            "abstract", "introduction", "background", "methodology", "methods",
+            "results", "discussion", "conclusion", "conclusions", "references",
+            "acknowledgments", "executive summary", "overview", "financial statement",
+            "balance sheet", "income statement", "cash flow", "notes to financial statements",
+            "audit report", "key takeaways", "table of contents", "appendix"
+        )
     }
 }

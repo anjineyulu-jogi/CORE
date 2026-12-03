@@ -6,18 +6,30 @@ import androidx.lifecycle.viewModelScope
 import com.core.model.DocumentMeta
 import com.core.model.DocumentNode
 import com.core.parser.api.DocumentParserRegistry
+import com.core.parser.api.DocumentSession
+import com.core.parser.api.DocumentSessionTocEntry
 import com.core.viewer.tts.TtsController
 import com.core.viewer.tts.TtsUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * ViewModel managing document ingestion, asynchronous parsing on [ioDispatcher],
@@ -25,7 +37,8 @@ import java.io.InputStream
  */
 class DocumentViewerViewModel(
     private val parserRegistry: DocumentParserRegistry,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val computeDispatcher: CoroutineDispatcher = if (ioDispatcher == Dispatchers.IO) Dispatchers.Default else ioDispatcher
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<DocumentUiState>(DocumentUiState.Idle)
@@ -161,7 +174,10 @@ class DocumentViewerViewModel(
         _fontScale.value = scale.coerceIn(0.8f, 1.8f)
     }
 
+    private var searchJob: Job? = null
+
     fun updateSearchQuery(query: String) {
+        searchJob?.cancel()
         _searchQuery.value = query
         val currentState = _uiState.value
         if (query.isBlank() || currentState !is DocumentUiState.Success) {
@@ -171,16 +187,37 @@ class DocumentViewerViewModel(
         }
 
         val trimmed = query.trim()
+        searchJob = viewModelScope.launch {
+            val matches = withContext(computeDispatcher) {
+                computeSearchMatches(currentState.nodes, trimmed)
+            }
+            if (isActive && _searchQuery.value == query && _uiState.value === currentState) {
+                _searchMatches.value = matches
+                _currentMatchIndex.value = if (matches.isNotEmpty()) 0 else -1
+            }
+        }
+    }
+
+    private suspend fun computeSearchMatches(
+        nodes: List<DocumentNode>,
+        trimmedQuery: String
+    ): List<Int> {
         val matches = mutableListOf<Int>()
-        currentState.nodes.forEachIndexed { index, node ->
+        for (index in nodes.indices) {
+            if (index % 200 == 0) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            }
+            val node = nodes[index]
             val matchesNode = when (node) {
-                is DocumentNode.Heading -> node.text.contains(trimmed, ignoreCase = true)
-                is DocumentNode.Paragraph -> node.text.contains(trimmed, ignoreCase = true)
-                is DocumentNode.ListItem -> node.text.contains(trimmed, ignoreCase = true)
-                is DocumentNode.Link -> node.text.contains(trimmed, ignoreCase = true) || node.url.contains(trimmed, ignoreCase = true)
-                is DocumentNode.Image -> node.contentDescription.contains(trimmed, ignoreCase = true) || (node.caption?.contains(trimmed, ignoreCase = true) == true)
+                is DocumentNode.Heading -> node.text.contains(trimmedQuery, ignoreCase = true)
+                is DocumentNode.Paragraph -> node.text.contains(trimmedQuery, ignoreCase = true)
+                is DocumentNode.ListItem -> node.text.contains(trimmedQuery, ignoreCase = true)
+                is DocumentNode.Link -> node.text.contains(trimmedQuery, ignoreCase = true) ||
+                    node.url.contains(trimmedQuery, ignoreCase = true)
+                is DocumentNode.Image -> node.contentDescription.contains(trimmedQuery, ignoreCase = true) ||
+                    (node.caption?.contains(trimmedQuery, ignoreCase = true) == true)
                 is DocumentNode.Table -> node.rows.any { row ->
-                    row.cells.any { cell -> cell.text.contains(trimmed, ignoreCase = true) }
+                    row.cells.any { cell -> cell.text.contains(trimmedQuery, ignoreCase = true) }
                 }
                 is DocumentNode.PageBreak -> false
             }
@@ -188,9 +225,7 @@ class DocumentViewerViewModel(
                 matches.add(index)
             }
         }
-
-        _searchMatches.value = matches
-        _currentMatchIndex.value = if (matches.isNotEmpty()) 0 else -1
+        return matches
     }
 
     // Feature 4: Bookmarks
@@ -234,28 +269,52 @@ class DocumentViewerViewModel(
     }
 
     fun clearSearch() {
+        searchJob?.cancel()
         _searchQuery.value = ""
         _searchMatches.value = emptyList()
         _currentMatchIndex.value = -1
     }
 
     private var documentLoadJob: Job? = null
+    private val sessionMutex = Mutex()
+    private val publishMutex = Mutex()
+    private val sessionGeneration = AtomicLong(0L)
 
-    /**
-     * Loads and parses a document from an input stream.
-     * Enforces non-blocking execution by reading the stream and parsing on Dispatchers.IO.
-     */
+    @Volatile
+    private var activeSession: DocumentSession? = null
+
+    @Volatile
+    private var activeSessionMeta: DocumentMeta? = null
+
+    @Volatile
+    private var activeSessionTotalPages: Int = 1
+
+    @Volatile
+    private var activeSessionPageTitles: List<String> = emptyList()
+
+    @Volatile
+    private var activeSessionTocOutline: List<DocumentSessionTocEntry> = emptyList()
+
+    private val loadedPageNodes = ConcurrentHashMap<Int, List<DocumentNode>>()
+    private val inFlightPages = ConcurrentHashMap.newKeySet<Int>()
+    private val activePageJobs = mutableSetOf<Job>()
+
     /**
      * Shows nodes that were already extracted, such as an OCR scan.
      * Does not call the PDF, Word, or spreadsheet parsers.
      */
     fun openPreparedDocument(meta: DocumentMeta, nodes: List<DocumentNode>) {
         cancelSpeechForDocumentChange()
-        documentLoadJob?.cancel()
+        val closeJob = detachAndScheduleCloseSession()
+        val generation = sessionGeneration.get()
         documentLoadJob = viewModelScope.launch {
             _uiState.value = DocumentUiState.Loading(documentName = meta.name)
             clearSearch()
-            val processed = ensurePageBreaks(nodes, meta)
+            closeJob?.join()
+            val processed = withContext(computeDispatcher) {
+                ensurePageBreaks(nodes, meta)
+            }
+            if (!isActive || sessionGeneration.get() != generation) return@launch
             _uiState.value = if (processed.isEmpty()) {
                 DocumentUiState.Error(message = "No text was found in the scan.")
             } else {
@@ -264,24 +323,33 @@ class DocumentViewerViewModel(
         }
     }
 
+    /**
+     * Loads and parses a document from an input stream.
+     * Enforces non-blocking execution by reading the stream and parsing on [ioDispatcher].
+     */
     fun loadDocument(
         meta: DocumentMeta,
         openInputStream: () -> InputStream?
     ) {
         cancelSpeechForDocumentChange()
-        documentLoadJob?.cancel()
+        val closeJob = detachAndScheduleCloseSession()
+        val generation = sessionGeneration.get()
         documentLoadJob = viewModelScope.launch {
             _uiState.value = DocumentUiState.Loading(documentName = meta.name)
             clearSearch()
             try {
+                closeJob?.join()
                 val rawNodes = withContext(ioDispatcher) {
                     val stream = openInputStream()
                         ?: throw IllegalArgumentException("Could not open ${meta.name}.")
                     stream.use { s ->
-                        parserRegistry.parseDocument(meta.mimeType, s)
+                        parserRegistry.parseDocument(meta.mimeType, s, meta.name)
                     }
                 }
-                val processedNodes = ensurePageBreaks(rawNodes, meta)
+                val processedNodes = withContext(computeDispatcher) {
+                    ensurePageBreaks(rawNodes, meta)
+                }
+                if (!isActive || sessionGeneration.get() != generation) return@launch
                 _uiState.value = DocumentUiState.Success(
                     meta = meta,
                     nodes = processedNodes
@@ -289,12 +357,373 @@ class DocumentViewerViewModel(
             } catch (e: CancellationException) {
                 // Ignore cancellation so cancelled jobs do not set DocumentUiState.Error
             } catch (e: Throwable) {
-                _uiState.value = DocumentUiState.Error(
-                    message = e.localizedMessage ?: "Failed to extract document contents",
-                    cause = e
+                if (sessionGeneration.get() == generation) {
+                    _uiState.value = DocumentUiState.Error(
+                        message = e.localizedMessage ?: "Failed to extract document contents",
+                        cause = e
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens a local [File] using a streaming [DocumentSession] when supported by the parser,
+     * eagerly loading only the initial page window and fetching remaining pages on demand.
+     */
+    fun loadDocumentFromFile(
+        meta: DocumentMeta,
+        file: File,
+        initialPage: Int = 1,
+        mediaCacheDir: File? = null
+    ) {
+        cancelSpeechForDocumentChange()
+        val closeJob = detachAndScheduleCloseSession()
+        val generation = sessionGeneration.get()
+        documentLoadJob = viewModelScope.launch {
+            _uiState.value = DocumentUiState.Loading(documentName = meta.name)
+            clearSearch()
+            var openedSession: DocumentSession? = null
+            try {
+                closeJob?.join()
+                val session = withContext(ioDispatcher) {
+                    parserRegistry.openSession(file, meta.mimeType, meta.name, mediaCacheDir)
+                }
+                if (!isActive || sessionGeneration.get() != generation) {
+                    closeSessionUnattached(session)
+                    return@launch
+                }
+
+                if (session == null) {
+                    val rawNodes = withContext(ioDispatcher) {
+                        parserRegistry.parseFile(file, meta.mimeType, meta.name)
+                    }
+                    val processedNodes = withContext(computeDispatcher) {
+                        ensurePageBreaks(rawNodes, meta)
+                    }
+                    if (!isActive || sessionGeneration.get() != generation) return@launch
+                    _uiState.value = DocumentUiState.Success(
+                        meta = meta,
+                        nodes = processedNodes
+                    )
+                    return@launch
+                }
+
+                openedSession = session
+                val totalPages = session.totalPages.coerceAtLeast(1)
+                val pageTitles = withContext(ioDispatcher) { session.pageTitles }
+                val tocOutline = withContext(ioDispatcher) { session.tocOutline }
+
+                if (!isActive || sessionGeneration.get() != generation) {
+                    closeSessionUnattached(session)
+                    return@launch
+                }
+
+                activeSession = session
+                activeSessionMeta = meta
+                activeSessionTotalPages = totalPages
+                activeSessionPageTitles = pageTitles
+                activeSessionTocOutline = tocOutline
+                loadedPageNodes.clear()
+                inFlightPages.clear()
+
+                val initialPages = buildInitialPageTargets(initialPage, totalPages)
+                inFlightPages.addAll(initialPages)
+                try {
+                    for (pageNum in initialPages) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (sessionGeneration.get() != generation || activeSession !== session) {
+                            return@launch
+                        }
+                        val pageNodes = withContext(ioDispatcher) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            session.loadPage(pageNum - 1)
+                        }
+                        if (sessionGeneration.get() != generation || activeSession !== session) {
+                            return@launch
+                        }
+                        loadedPageNodes[pageNum] = pageNodes
+                    }
+                } finally {
+                    inFlightPages.removeAll(initialPages.toSet())
+                }
+
+                publishSessionSuccess(generation = generation, session = session, meta = meta)
+            } catch (e: CancellationException) {
+                if (openedSession != null && activeSession === openedSession) {
+                    activeSession = null
+                    closeSessionUnattached(openedSession)
+                }
+            } catch (e: Throwable) {
+                if (openedSession != null && activeSession === openedSession) {
+                    activeSession = null
+                    closeSessionUnattached(openedSession)
+                } else if (openedSession != null && sessionGeneration.get() == generation) {
+                    closeSessionUnattached(openedSession)
+                }
+                if (sessionGeneration.get() == generation) {
+                    _uiState.value = DocumentUiState.Error(
+                        message = e.localizedMessage ?: "Failed to extract document contents",
+                        cause = e
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Lazily loads [pageNumber] (1-based) and prefetches `pageNumber + 1` from the active
+     * [DocumentSession], updating [DocumentUiState.Success] monotonically.
+     */
+    fun ensurePageLoaded(pageNumber: Int) {
+        val session = activeSession ?: return
+        val meta = activeSessionMeta ?: return
+        val generation = sessionGeneration.get()
+        val totalPages = activeSessionTotalPages
+        if (pageNumber !in 1..totalPages) return
+
+        val candidates = listOfNotNull(
+            pageNumber,
+            (pageNumber + 1).takeIf { it <= totalPages }
+        )
+        val toLoad = candidates.filter { !loadedPageNodes.containsKey(it) && inFlightPages.add(it) }
+        if (toLoad.isEmpty()) return
+
+        lateinit var pageJob: Job
+        pageJob = viewModelScope.launch {
+            try {
+                var loadedAny = false
+                for (targetPage in toLoad) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (sessionGeneration.get() != generation || activeSession !== session) {
+                        return@launch
+                    }
+                    val pageNodes = withContext(ioDispatcher) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        session.loadPage(targetPage - 1)
+                    }
+                    if (sessionGeneration.get() != generation || activeSession !== session) {
+                        return@launch
+                    }
+                    loadedPageNodes[targetPage] = pageNodes
+                    loadedAny = true
+                }
+                if (loadedAny && sessionGeneration.get() == generation && activeSession === session) {
+                    publishSessionSuccess(generation = generation, session = session, meta = meta)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Keep existing DocumentUiState.Success intact; finally releases inFlightPages for retry.
+            } finally {
+                inFlightPages.removeAll(toLoad.toSet())
+            }
+        }
+        synchronized(activePageJobs) {
+            if (pageJob.isActive) {
+                activePageJobs.add(pageJob)
+            }
+        }
+        pageJob.invokeOnCompletion {
+            synchronized(activePageJobs) {
+                activePageJobs.remove(pageJob)
+            }
+        }
+    }
+
+    fun isPageLoaded(pageNumber: Int): Boolean = loadedPageNodes.containsKey(pageNumber)
+
+    private fun buildInitialPageTargets(initialPage: Int, totalPages: Int): List<Int> {
+        val targets = ArrayList<Int>(4)
+        targets.add(1)
+        if (totalPages >= 2) {
+            targets.add(2)
+        }
+        val clampedInitial = initialPage.coerceIn(1, totalPages)
+        if (clampedInitial !in targets) {
+            targets.add(clampedInitial)
+        }
+        val nextInitial = clampedInitial + 1
+        if (nextInitial <= totalPages && nextInitial !in targets) {
+            targets.add(nextInitial)
+        }
+        return targets
+    }
+
+    private suspend fun publishSessionSuccess(
+        generation: Long,
+        session: DocumentSession,
+        meta: DocumentMeta
+    ) {
+        publishMutex.withLock {
+            if (sessionGeneration.get() != generation || activeSession !== session) return
+            val totalPages = activeSessionTotalPages
+            val pageTitles = activeSessionPageTitles
+            val tocOutline = activeSessionTocOutline
+            val snapshot = HashMap<Int, List<DocumentNode>>(loadedPageNodes)
+            val mergedNodes = withContext(computeDispatcher) {
+                buildMergedSessionNodes(
+                    meta = meta,
+                    totalPages = totalPages,
+                    pageTitles = pageTitles,
+                    loadedSnapshot = snapshot
+                )
+            }
+            if (sessionGeneration.get() != generation || activeSession !== session) return
+            val successState = DocumentUiState.Success(
+                meta = meta,
+                nodes = mergedNodes,
+                totalPages = totalPages,
+                loadedPages = snapshot.keys.toSet(),
+                sessionTocOutline = tocOutline
+            )
+            _uiState.value = successState
+            if (_searchQuery.value.isNotBlank()) {
+                updateSearchQuery(_searchQuery.value)
+            }
+        }
+    }
+
+    private fun buildMergedSessionNodes(
+        meta: DocumentMeta,
+        totalPages: Int,
+        pageTitles: List<String>,
+        loadedSnapshot: Map<Int, List<DocumentNode>>
+    ): List<DocumentNode> {
+        val emitSheetPlaceholderHeading = meta.isSpreadsheet &&
+            !meta.mimeType.contains("csv", ignoreCase = true) &&
+            !meta.mimeType.contains("tab-separated", ignoreCase = true) &&
+            !meta.name.endsWith(".csv", ignoreCase = true) &&
+            !meta.name.endsWith(".tsv", ignoreCase = true)
+
+        val merged = ArrayList<DocumentNode>(totalPages * 3)
+        var order = 0
+        for (pageNum in 1..totalPages) {
+            val pageNodes = loadedSnapshot[pageNum]
+            if (pageNodes != null) {
+                val firstNode = pageNodes.firstOrNull()
+                if (firstNode !is DocumentNode.PageBreak) {
+                    merged.add(
+                        DocumentNode.PageBreak(
+                            readingOrder = order++,
+                            pageNumber = pageNum,
+                            totalPages = totalPages
+                        )
+                    )
+                }
+                for (idx in pageNodes.indices) {
+                    val node = pageNodes[idx]
+                    val pageOverride = if (idx == 0 && node is DocumentNode.PageBreak) pageNum else null
+                    val totalOverride = if (node is DocumentNode.PageBreak) totalPages else null
+                    merged.add(copyNodeWithOrder(node, order++, pageOverride, totalOverride))
+                }
+            } else {
+                merged.add(
+                    DocumentNode.PageBreak(
+                        readingOrder = order++,
+                        pageNumber = pageNum,
+                        totalPages = totalPages
+                    )
+                )
+                if (emitSheetPlaceholderHeading) {
+                    val title = pageTitles.getOrNull(pageNum - 1)?.trim()
+                    if (!title.isNullOrBlank()) {
+                        val headingText = if (title.startsWith("Sheet:", ignoreCase = true)) {
+                            title
+                        } else {
+                            "Sheet: $title"
+                        }
+                        merged.add(
+                            DocumentNode.Heading(
+                                readingOrder = order++,
+                                text = headingText,
+                                level = 1,
+                                isBold = true
+                            )
+                        )
+                    }
+                }
+                merged.add(
+                    DocumentNode.Paragraph(
+                        readingOrder = order++,
+                        text = "Loading page $pageNum..."
+                    )
                 )
             }
         }
+        return merged
+    }
+
+    private fun detachAndScheduleCloseSession(useAppScope: Boolean = false): Job? {
+        sessionGeneration.incrementAndGet()
+        val prevLoadJob = documentLoadJob
+        documentLoadJob = null
+        prevLoadJob?.cancel()
+
+        val prevPageJobs = synchronized(activePageJobs) {
+            val copy = activePageJobs.toList()
+            activePageJobs.clear()
+            copy
+        }
+        prevPageJobs.forEach { it.cancel() }
+
+        val sessionToClose = activeSession
+        activeSession = null
+        activeSessionMeta = null
+        activeSessionTotalPages = 1
+        activeSessionPageTitles = emptyList()
+        activeSessionTocOutline = emptyList()
+        loadedPageNodes.clear()
+        inFlightPages.clear()
+
+        if (sessionToClose == null && prevLoadJob == null && prevPageJobs.isEmpty()) {
+            return null
+        }
+
+        val scope = if (useAppScope) {
+            CoroutineScope(SupervisorJob() + ioDispatcher)
+        } else {
+            viewModelScope
+        }
+        return scope.launch {
+            withContext(NonCancellable + ioDispatcher) {
+                prevLoadJob?.let { runCatching { it.join() } }
+                prevPageJobs.forEach { job -> runCatching { job.join() } }
+                if (sessionToClose != null) {
+                    sessionMutex.withLock {
+                        runCatching { sessionToClose.close() }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun closeSessionUnattached(session: DocumentSession?) {
+        if (session == null) return
+        withContext(NonCancellable + ioDispatcher) {
+            sessionMutex.withLock {
+                runCatching { session.close() }
+            }
+        }
+    }
+
+    private fun copyNodeWithOrder(
+        node: DocumentNode,
+        readingOrder: Int,
+        pageNumberOverride: Int? = null,
+        totalPagesOverride: Int? = null
+    ): DocumentNode = when (node) {
+        is DocumentNode.PageBreak -> node.copy(
+            readingOrder = readingOrder,
+            pageNumber = pageNumberOverride ?: node.pageNumber,
+            totalPages = totalPagesOverride ?: node.totalPages
+        )
+        is DocumentNode.Heading -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Paragraph -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.ListItem -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Link -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Image -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Table -> node.copy(readingOrder = readingOrder)
     }
 
     private fun ensurePageBreaks(nodes: List<DocumentNode>, meta: DocumentMeta): List<DocumentNode> {
@@ -305,15 +734,11 @@ class DocumentViewerViewModel(
             val totalPages = (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.pageNumber } ?: 1)
             var currentOrder = 0
             return nodes.map { node ->
-                when (node) {
-                    is DocumentNode.PageBreak -> node.copy(readingOrder = currentOrder++, totalPages = totalPages)
-                    is DocumentNode.Heading -> node.copy(readingOrder = currentOrder++)
-                    is DocumentNode.Paragraph -> node.copy(readingOrder = currentOrder++)
-                    is DocumentNode.ListItem -> node.copy(readingOrder = currentOrder++)
-                    is DocumentNode.Link -> node.copy(readingOrder = currentOrder++)
-                    is DocumentNode.Image -> node.copy(readingOrder = currentOrder++)
-                    is DocumentNode.Table -> node.copy(readingOrder = currentOrder++)
-                }
+                copyNodeWithOrder(
+                    node = node,
+                    readingOrder = currentOrder++,
+                    totalPagesOverride = if (node is DocumentNode.PageBreak) totalPages else null
+                )
             }
         }
 
@@ -324,15 +749,11 @@ class DocumentViewerViewModel(
             result.add(DocumentNode.PageBreak(readingOrder = currentOrder++, pageNumber = 1, totalPages = 1))
             nodes.forEach { node ->
                 result.add(
-                    when (node) {
-                        is DocumentNode.PageBreak -> node.copy(readingOrder = currentOrder++, totalPages = 1)
-                        is DocumentNode.Heading -> node.copy(readingOrder = currentOrder++)
-                        is DocumentNode.Paragraph -> node.copy(readingOrder = currentOrder++)
-                        is DocumentNode.ListItem -> node.copy(readingOrder = currentOrder++)
-                        is DocumentNode.Link -> node.copy(readingOrder = currentOrder++)
-                        is DocumentNode.Image -> node.copy(readingOrder = currentOrder++)
-                        is DocumentNode.Table -> node.copy(readingOrder = currentOrder++)
-                    }
+                    copyNodeWithOrder(
+                        node = node,
+                        readingOrder = currentOrder++,
+                        totalPagesOverride = if (node is DocumentNode.PageBreak) 1 else null
+                    )
                 )
             }
             return result
@@ -358,16 +779,7 @@ class DocumentViewerViewModel(
                     )
                 )
             }
-            val reordered = when (node) {
-                is DocumentNode.PageBreak -> node.copy(readingOrder = order++)
-                is DocumentNode.Heading -> node.copy(readingOrder = order++)
-                is DocumentNode.Paragraph -> node.copy(readingOrder = order++)
-                is DocumentNode.ListItem -> node.copy(readingOrder = order++)
-                is DocumentNode.Link -> node.copy(readingOrder = order++)
-                is DocumentNode.Image -> node.copy(readingOrder = order++)
-                is DocumentNode.Table -> node.copy(readingOrder = order++)
-            }
-            result.add(reordered)
+            result.add(copyNodeWithOrder(node, order++))
         }
         return result
     }
@@ -377,6 +789,7 @@ class DocumentViewerViewModel(
      */
     fun reset() {
         cancelSpeechForDocumentChange()
+        detachAndScheduleCloseSession()
         clearSearch()
         _uiState.value = DocumentUiState.Idle
     }
@@ -386,6 +799,7 @@ class DocumentViewerViewModel(
      */
     fun setLoading(documentName: String) {
         cancelSpeechForDocumentChange()
+        detachAndScheduleCloseSession()
         clearSearch()
         _uiState.value = DocumentUiState.Loading(documentName = documentName)
     }
@@ -395,6 +809,7 @@ class DocumentViewerViewModel(
      */
     fun setError(message: String, cause: Throwable? = null) {
         cancelSpeechForDocumentChange()
+        detachAndScheduleCloseSession()
         clearSearch()
         _uiState.value = DocumentUiState.Error(message = message, cause = cause)
     }
@@ -409,7 +824,8 @@ class DocumentViewerViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        documentLoadJob?.cancel()
+        searchJob?.cancel()
+        detachAndScheduleCloseSession(useAppScope = true)
         _ttsController?.release()
         _ttsController = null
     }

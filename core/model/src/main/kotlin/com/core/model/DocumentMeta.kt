@@ -6,7 +6,8 @@ package com.core.model
 data class DocumentMeta(
     val name: String,
     val mimeType: String,
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val documentId: String? = null
 ) {
     val isPdf: Boolean
         get() = mimeType.equals("application/pdf", ignoreCase = true) || name.endsWith(".pdf", ignoreCase = true)

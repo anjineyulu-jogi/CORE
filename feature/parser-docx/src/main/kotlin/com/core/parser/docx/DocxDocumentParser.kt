@@ -1,33 +1,47 @@
 package com.core.parser.docx
 
 import com.core.model.DocumentNode
+import com.core.model.InlineLink
 import com.core.model.InlineSpan
 import com.core.model.SpanType
 import com.core.model.TableCell
 import com.core.model.TableRow
 import com.core.model.TextAlignment
-import com.core.parser.api.DocumentParser
+import com.core.parser.api.DocumentSession
+import com.core.parser.api.DocumentSessionTocEntry
+import com.core.parser.api.PagedDocumentParser
 import com.core.parser.api.ParserException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.w3c.dom.Element
-import org.w3c.dom.Node
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.InputStream
-import java.util.zip.ZipInputStream
-import javax.xml.parsers.DocumentBuilderFactory
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 /**
- * DOCX Parsing Engine.
- * Extracts document structure directly from OpenXML WordprocessingML (word/document.xml).
- * Strictly guarantees:
- * - 1:1 mapping of paragraphs, headings, and tables.
- * - Non-blocking execution wrapped in Dispatchers.IO.
- * - Lightweight, memory-safe, fast compilation.
+ * Streaming and paged OpenXML DOCX Parsing Engine.
+ *
+ * - Reads directly from [ZipFile] via `openSession(file, mediaCacheDir)` without preloading
+ *   `word/media` into RAM; `parse(inputStream)` streams to a temporary file cleaned up on exit.
+ * - Uses streaming [XmlPullParser] with DOCTYPE/XXE rejection and bounded ZIP-bomb caps.
+ * - Preserves `vMerge` table row structure with accurate `rowSpan` / `colSpan`, inline hyperlinks
+ *   (`DocumentNode.InlineLink`), combined text + drawing paragraphs, explicit `PageBreak`s, and
+ *   `word/numbering.xml` ordered/unordered list resolution.
+ * - Implements [PagedDocumentParser] for fast page-by-page loading.
  */
-class DocxDocumentParser : DocumentParser {
+class DocxDocumentParser : PagedDocumentParser {
 
     override val engineName: String = "OPENXML_DOCX_PARSER"
 
@@ -37,806 +51,1758 @@ class DocxDocumentParser : DocumentParser {
     )
 
     override fun canParse(mimeType: String): Boolean {
-        return supportedMimeTypes.any { it.equals(mimeType.trim(), ignoreCase = true) }
+        val trimmed = mimeType.trim()
+        return supportedMimeTypes.any { it.equals(trimmed, ignoreCase = true) } ||
+            trimmed.lowercase().endsWith(".docx")
     }
 
     override suspend fun parse(inputStream: InputStream): List<DocumentNode> = withContext(Dispatchers.IO) {
-        val archive = extractArchiveContents(inputStream)
-            ?: throw ParserException("This Word file could not be opened.")
-
-        val relsMap = archive.relsXml?.let { parseRelationships(it) } ?: emptyMap()
-
-        java.io.ByteArrayInputStream(archive.documentXml).use { xmlStream ->
-            parseDocumentXml(xmlStream, relsMap, archive.mediaMap)
+        val tempFile = File.createTempFile("core_docx_", ".docx")
+        try {
+            copyStreamToTempFile(inputStream, tempFile)
+            val parsed = parseFromZipFile(
+                file = tempFile,
+                mediaCacheDir = null,
+                paginate = false
+            )
+            try {
+                val mediaLoader = parsed.mediaLoader
+                val flatNodes = mutableListOf<DocumentNode>()
+                var readingOrder = 1
+                for (item in parsed.flatItems) {
+                    currentCoroutineContext().ensureActive()
+                    when (item) {
+                        is ParsedItem.ExplicitPageBreak -> {
+                            flatNodes.add(
+                                DocumentNode.PageBreak(
+                                    readingOrder = readingOrder++,
+                                    pageNumber = item.pageNumber,
+                                    totalPages = parsed.totalExplicitPages
+                                )
+                            )
+                        }
+                        is ParsedItem.ReadyNode -> {
+                            flatNodes.add(assignReadingOrder(item.node, readingOrder++))
+                        }
+                        is ParsedItem.PendingImage -> {
+                            flatNodes.add(mediaLoader.materialize(item, readingOrder++))
+                        }
+                    }
+                }
+                if (flatNodes.isEmpty()) {
+                    flatNodes.add(
+                        DocumentNode.Paragraph(
+                            readingOrder = 1,
+                            text = "No readable content found in DOCX."
+                        )
+                    )
+                }
+                flatNodes
+            } finally {
+                runCatching { parsed.zipFile.close() }
+            }
+        } finally {
+            tempFile.delete()
         }
     }
 
-    private data class DocxArchiveContents(
-        val documentXml: ByteArray,
-        val relsXml: ByteArray?,
-        val mediaMap: Map<String, ByteArray>
-    )
-
-    /**
-     * Extracts 'word/document.xml', 'word/_rels/document.xml.rels', and media files from the DOCX zip archive.
-     */
-    private suspend fun extractArchiveContents(inputStream: InputStream): DocxArchiveContents? {
-        var docXmlBytes: ByteArray? = null
-        var relsXmlBytes: ByteArray? = null
-        val mediaMap = mutableMapOf<String, ByteArray>()
-
-        ZipInputStream(inputStream).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                currentCoroutineContext().ensureActive()
-                val normalizedName = entry.name.replace('\\', '/')
-                if (normalizedName == "word/document.xml" || normalizedName.endsWith("/document.xml") || normalizedName == "document.xml") {
-                    docXmlBytes = readZipEntryBytes(zip)
-                } else if (normalizedName == "word/_rels/document.xml.rels" || normalizedName.endsWith("/document.xml.rels")) {
-                    relsXmlBytes = readZipEntryBytes(zip)
-                } else if (normalizedName.contains("/media/") || normalizedName.startsWith("media/")) {
-                    val mediaBytes = readZipEntryBytes(zip)
-                    val fullKey = normalizedName.substringAfter("word/")
-                    val filenameKey = normalizedName.substringAfterLast("/")
-                    mediaMap[fullKey] = mediaBytes
-                    mediaMap[filenameKey] = mediaBytes
-                    mediaMap[normalizedName] = mediaBytes
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
+    override suspend fun openSession(file: File, mediaCacheDir: File?): DocumentSession =
+        withContext(Dispatchers.IO) {
+            if (!file.exists() || !file.isFile) {
+                throw ParserException("This Word file could not be opened.")
             }
-        }
-
-        return docXmlBytes?.let {
-            DocxArchiveContents(
-                documentXml = it,
-                relsXml = relsXmlBytes,
-                mediaMap = mediaMap
+            val parsed = parseFromZipFile(
+                file = file,
+                mediaCacheDir = mediaCacheDir,
+                paginate = true
+            )
+            DocxDocumentSession(
+                engineName = engineName,
+                zipFile = parsed.zipFile,
+                pages = parsed.virtualPages,
+                pageTitles = parsed.pageTitles,
+                tocOutline = parsed.tocOutline,
+                mediaLoader = parsed.mediaLoader
             )
         }
-    }
 
-    private fun readZipEntryBytes(zip: ZipInputStream): ByteArray {
-        val buffer = java.io.ByteArrayOutputStream()
-        val data = ByteArray(8192)
-        var count: Int
-        while (zip.read(data, 0, data.size).also { count = it } != -1) {
-            buffer.write(data, 0, count)
-        }
-        return buffer.toByteArray()
-    }
-
-    private data class RelationshipInfo(
-        val id: String,
-        val target: String,
-        val type: String
-    )
-
-    private fun parseRelationships(relsBytes: ByteArray): Map<String, RelationshipInfo> {
-        val map = mutableMapOf<String, RelationshipInfo>()
-        try {
-            val dbFactory = DocumentBuilderFactory.newInstance().apply {
-                isNamespaceAware = true
-            }
-            val dBuilder = dbFactory.newDocumentBuilder()
-            val doc = dBuilder.parse(java.io.ByteArrayInputStream(relsBytes))
-            val relNodes = doc.getElementsByTagNameNS("*", "Relationship")
-            for (i in 0 until relNodes.length) {
-                val elem = relNodes.item(i) as Element
-                val id = elem.getAttribute("Id")
-                val target = elem.getAttribute("Target")
-                val type = elem.getAttribute("Type")
-                if (id.isNotBlank() && target.isNotBlank()) {
-                    map[id] = RelationshipInfo(id, target, type)
+    private suspend fun copyStreamToTempFile(inputStream: InputStream, tempFile: File) {
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        var totalBytes = 0L
+        FileOutputStream(tempFile).use { out ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val read = inputStream.read(buffer)
+                if (read < 0) break
+                totalBytes += read
+                if (totalBytes > MAX_COMPRESSED_STREAM_BYTES) {
+                    throw ParserException("DOCX input exceeds maximum supported size.")
                 }
+                out.write(buffer, 0, read)
             }
-        } catch (_: Exception) {}
+        }
+    }
+
+    private suspend fun parseFromZipFile(
+        file: File,
+        mediaCacheDir: File?,
+        paginate: Boolean
+    ): ParsedDocxArchive {
+        val zipFile = try {
+            ZipFile(file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ParserException("This Word file could not be opened.", e)
+        }
+
+        return try {
+            val cumulativeBytes = AtomicLong(0L)
+            val entryLookup = indexZipEntries(zipFile)
+
+            val relsEntry = findEntry(entryLookup, "word/_rels/document.xml.rels", "/document.xml.rels")
+            val relsMap = if (relsEntry != null) {
+                openBoundedEntryStream(zipFile, relsEntry, MAX_XML_ENTRY_BYTES, cumulativeBytes).use { stream ->
+                    parseRelationships(stream)
+                }
+            } else {
+                emptyMap()
+            }
+
+            val numberingEntry = findEntry(entryLookup, "word/numbering.xml", "/numbering.xml")
+            val numbering = if (numberingEntry != null) {
+                openBoundedEntryStream(zipFile, numberingEntry, MAX_XML_ENTRY_BYTES, cumulativeBytes).use { stream ->
+                    parseNumbering(stream)
+                }
+            } else {
+                NumberingDefinitions.EMPTY
+            }
+
+            val documentEntry = findEntry(entryLookup, "word/document.xml", "/document.xml")
+                ?: entryLookup.entries.firstOrNull { it.key == "document.xml" }?.value
+                ?: throw ParserException("This Word file could not be opened.")
+
+            val mediaLoader = DocxMediaLoader(
+                zipFile = zipFile,
+                entryLookup = entryLookup,
+                relsMap = relsMap,
+                mediaCacheDir = mediaCacheDir,
+                cumulativeBytes = cumulativeBytes
+            )
+
+            val streamItems = openBoundedEntryStream(
+                zipFile = zipFile,
+                entry = documentEntry,
+                maxEntryBytes = MAX_XML_ENTRY_BYTES,
+                cumulativeBytes = cumulativeBytes
+            ).use { docStream ->
+                parseDocumentXml(docStream, relsMap, numbering, mediaLoader)
+            }
+
+            if (!paginate) {
+                var explicitPageNum = 1
+                val indexedFlat = ArrayList<ParsedItem>(streamItems.size)
+                for (item in streamItems) {
+                    when (item) {
+                        is ParsedItem.ExplicitPageBreak -> {
+                            explicitPageNum++
+                            indexedFlat.add(ParsedItem.ExplicitPageBreak(explicitPageNum))
+                        }
+                        else -> indexedFlat.add(item)
+                    }
+                }
+                ParsedDocxArchive(
+                    zipFile = zipFile,
+                    mediaLoader = mediaLoader,
+                    flatItems = indexedFlat,
+                    totalExplicitPages = explicitPageNum,
+                    virtualPages = emptyList(),
+                    pageTitles = emptyList(),
+                    tocOutline = emptyList()
+                )
+            } else {
+                val (virtualPages, pageTitles, tocOutline) = paginateItems(streamItems)
+                ParsedDocxArchive(
+                    zipFile = zipFile,
+                    mediaLoader = mediaLoader,
+                    flatItems = emptyList(),
+                    totalExplicitPages = 1,
+                    virtualPages = virtualPages,
+                    pageTitles = pageTitles,
+                    tocOutline = tocOutline
+                )
+            }
+        } catch (e: CancellationException) {
+            runCatching { zipFile.close() }
+            throw e
+        } catch (e: ParserException) {
+            runCatching { zipFile.close() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { zipFile.close() }
+            throw ParserException("This Word file could not be opened.", e)
+        }
+    }
+
+    private fun indexZipEntries(zipFile: ZipFile): Map<String, ZipEntry> {
+        val map = LinkedHashMap<String, ZipEntry>()
+        val entries = zipFile.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            if (entry.isDirectory) continue
+            val normalized = entry.name.replace('\\', '/').trimStart('/')
+            map[normalized.lowercase()] = entry
+        }
         return map
     }
 
-    /**
-     * Parses the OpenXML structure into unified DocumentNodes using DOM.
-     */
-    private suspend fun parseDocumentXml(
-        xmlStream: InputStream,
-        relsMap: Map<String, RelationshipInfo>,
-        mediaMap: Map<String, ByteArray>
-    ): List<DocumentNode> {
-        val dbFactory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-        }
-        val dBuilder = dbFactory.newDocumentBuilder()
-        val doc = dBuilder.parse(xmlStream)
-        doc.documentElement.normalize()
-
-        val bodyNode = doc.getElementsByTagNameNS("*", "body").item(0)
-            ?: doc.getElementsByTagName("w:body").item(0)
-            ?: return emptyList()
-
-        val nodes = mutableListOf<DocumentNode>()
-        var readingOrder = 1
-        val listCounters = mutableMapOf<String, Int>()
-
-        val topElements = collectTopElements(bodyNode)
-        for (elem in topElements) {
-            currentCoroutineContext().ensureActive()
-            val localName = elem.localName ?: elem.nodeName.substringAfter(":")
-
-            when (localName) {
-                "p" -> {
-                    val node = parseParagraphOrHeading(elem, readingOrder, relsMap, mediaMap, listCounters)
-                    if (node != null) {
-                        nodes.add(node)
-                        readingOrder++
-                    }
-                }
-                "tbl" -> {
-                    val table = parseTable(elem, readingOrder)
-                    if (table != null) {
-                        nodes.add(table)
-                        readingOrder++
-                    }
-                }
-            }
-        }
-
-        if (nodes.isEmpty()) {
-            nodes.add(
-                DocumentNode.Paragraph(
-                    readingOrder = 1,
-                    text = "No readable content found in DOCX."
-                )
-            )
-        }
-
-        return nodes
+    private fun findEntry(
+        entryLookup: Map<String, ZipEntry>,
+        exactPath: String,
+        suffix: String
+    ): ZipEntry? {
+        return entryLookup[exactPath.lowercase()]
+            ?: entryLookup.entries.firstOrNull { it.key.endsWith(suffix.lowercase()) }?.value
     }
 
-    private fun parseParagraphOrHeading(
-        pElem: Element,
-        readingOrder: Int,
-        relsMap: Map<String, RelationshipInfo>,
-        mediaMap: Map<String, ByteArray>,
-        listCounters: MutableMap<String, Int>
-    ): DocumentNode? {
-        val styleVal = extractParagraphStyle(pElem)
-        val headingLevel = extractHeadingLevel(styleVal)
-
-        val (fullText, spans) = extractTextAndSpans(pElem)
-
-        // 1. Check for embedded drawing / image
-        val drawingNode = extractImageNode(pElem, readingOrder, fullText, relsMap, mediaMap)
-        if (drawingNode != null) {
-            return drawingNode
+    private fun openBoundedEntryStream(
+        zipFile: ZipFile,
+        entry: ZipEntry,
+        maxEntryBytes: Long,
+        cumulativeBytes: AtomicLong
+    ): InputStream {
+        if (entry.size > maxEntryBytes) {
+            throw ParserException("DOCX entry '${entry.name}' exceeds maximum allowed uncompressed size.")
         }
-
-        // 2. Check for explicit <w:hyperlink> element
-        val hyperlinkList = pElem.getElementsByTagNameNS("*", "hyperlink")
-        if (hyperlinkList.length > 0) {
-            val hlElem = hyperlinkList.item(0) as Element
-            val rId = hlElem.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id")
-                .ifEmpty { hlElem.getAttribute("r:id") }
-                .ifEmpty { hlElem.getAttribute("id") }
-            val targetUrl = relsMap[rId]?.target
-            if (!targetUrl.isNullOrBlank()) {
-                val hlText = extractElementText(hlElem).ifBlank { fullText }
-                return DocumentNode.Link(
-                    readingOrder = readingOrder,
-                    text = hlText,
-                    url = targetUrl
-                )
-            }
+        if (entry.size > 0 && cumulativeBytes.get() + entry.size > MAX_CUMULATIVE_UNCOMPRESSED_BYTES) {
+            throw ParserException("DOCX archive exceeds maximum cumulative uncompressed size.")
         }
-
-        if (fullText.isEmpty()) return null
-
-        val alignment = extractParagraphAlignment(pElem)
-        val fontSize = extractParagraphFontSize(pElem)
-        val isBold = spans.any { it.type == SpanType.BOLD } || isElementBold(pElem)
-        val isItalic = spans.any { it.type == SpanType.ITALIC } || isElementItalic(pElem)
-
-        // 3. Check for bulleted or numbered list item
-        val listInfo = extractListInfo(pElem)
-        if (listInfo != null) {
-            val (isOrdered, level, numId) = listInfo
-            val counterKey = "${numId}_$level"
-            val itemIdx = if (isOrdered) {
-                val nextVal = (listCounters[counterKey] ?: 0) + 1
-                listCounters[counterKey] = nextVal
-                nextVal
-            } else 1
-
-            return DocumentNode.ListItem(
-                readingOrder = readingOrder,
-                text = fullText,
-                isOrdered = isOrdered,
-                level = level,
-                itemIndex = itemIdx,
-                spans = spans,
-                alignment = alignment,
-                fontSize = fontSize,
-                isBold = isBold,
-                isItalic = isItalic
-            )
-        }
-
-        // 4. Check for standalone URL in text
-        if (fullText.startsWith("http://") || fullText.startsWith("https://")) {
-            return DocumentNode.Link(
-                readingOrder = readingOrder,
-                text = fullText,
-                url = fullText
-            )
-        }
-
-        return if (headingLevel != null && headingLevel > 0) {
-            DocumentNode.Heading(
-                readingOrder = readingOrder,
-                text = fullText,
-                level = headingLevel,
-                spans = spans,
-                alignment = alignment,
-                fontSize = fontSize,
-                isBold = isBold,
-                isItalic = isItalic
-            )
-        } else {
-            DocumentNode.Paragraph(
-                readingOrder = readingOrder,
-                text = fullText,
-                spans = spans,
-                alignment = alignment,
-                fontSize = fontSize,
-                isBold = isBold,
-                isItalic = isItalic
-            )
-        }
-    }
-
-    private fun extractListInfo(pElem: Element): Triple<Boolean, Int, String>? {
-        val pPrList = pElem.getElementsByTagNameNS("*", "pPr")
-        if (pPrList.length == 0) return null
-        val pPr = pPrList.item(0) as Element
-        val numPrList = pPr.getElementsByTagNameNS("*", "numPr")
-        if (numPrList.length == 0) return null
-        val numPr = numPrList.item(0) as Element
-
-        val ilvlList = numPr.getElementsByTagNameNS("*", "ilvl")
-        val level = if (ilvlList.length > 0) {
-            val ilvlElem = ilvlList.item(0) as Element
-            (ilvlElem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-                .ifEmpty { ilvlElem.getAttribute("w:val") }
-                .ifEmpty { ilvlElem.getAttribute("val") }).toIntOrNull() ?: 0
-        } else 0
-
-        val numIdList = numPr.getElementsByTagNameNS("*", "numId")
-        val numId = if (numIdList.length > 0) {
-            val numIdElem = numIdList.item(0) as Element
-            val nVal = numIdElem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-                .ifEmpty { numIdElem.getAttribute("w:val") }
-                .ifEmpty { numIdElem.getAttribute("val") }
-            nVal.ifEmpty { "1" }
-        } else "1"
-
-        val pStyle = extractParagraphStyle(pElem)?.lowercase().orEmpty()
-        val isOrdered = pStyle.contains("number") || pStyle.contains("ordered")
-
-        return Triple(isOrdered, level, numId)
-    }
-
-    private fun extractElementText(elem: Element): String {
-        val sb = StringBuilder()
-        val tNodes = elem.getElementsByTagNameNS("*", "t")
-        for (i in 0 until tNodes.length) {
-            sb.append(tNodes.item(i).textContent)
-        }
-        if (sb.isEmpty()) {
-            val tNodesLocal = elem.getElementsByTagName("w:t")
-            for (i in 0 until tNodesLocal.length) {
-                sb.append(tNodesLocal.item(i).textContent)
-            }
-        }
-        return sb.toString().trim()
-    }
-
-    private fun extractImageNode(
-        pElem: Element,
-        readingOrder: Int,
-        captionText: String,
-        relsMap: Map<String, RelationshipInfo>,
-        mediaMap: Map<String, ByteArray>
-    ): DocumentNode.Image? {
-        val drawings = pElem.getElementsByTagNameNS("*", "drawing")
-        val picts = pElem.getElementsByTagNameNS("*", "pict")
-        if (drawings.length == 0 && picts.length == 0) return null
-
-        var rId: String? = null
-        var altText: String? = null
-
-        // Check <wp:docPr> for descriptive name / title / descr
-        val docPrList = pElem.getElementsByTagNameNS("*", "docPr")
-        if (docPrList.length > 0) {
-            val docPr = docPrList.item(0) as Element
-            altText = docPr.getAttribute("descr")
-                .ifEmpty { docPr.getAttribute("title") }
-                .ifEmpty { docPr.getAttribute("name") }
-        }
-
-        // Check <a:blip>
-        val blipList = pElem.getElementsByTagNameNS("*", "blip")
-        if (blipList.length > 0) {
-            val blip = blipList.item(0) as Element
-            rId = blip.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "embed")
-                .ifEmpty { blip.getAttribute("r:embed") }
-                .ifEmpty { blip.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "link") }
-                .ifEmpty { blip.getAttribute("r:link") }
-        }
-
-        // Check <v:imagedata> if blip not found
-        if (rId.isNullOrEmpty()) {
-            val imgDataList = pElem.getElementsByTagNameNS("*", "imagedata")
-            if (imgDataList.length > 0) {
-                val imgData = imgDataList.item(0) as Element
-                rId = imgData.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id")
-                    .ifEmpty { imgData.getAttribute("r:id") }
-                    .ifEmpty { imgData.getAttribute("id") }
-            }
-        }
-
-        var imageBytes: ByteArray? = null
-        if (!rId.isNullOrEmpty()) {
-            val target = relsMap[rId]?.target
-            if (!target.isNullOrEmpty()) {
-                val cleanTarget = target.replace('\\', '/')
-                val filename = cleanTarget.substringAfterLast("/")
-                imageBytes = mediaMap[cleanTarget]
-                    ?: mediaMap[cleanTarget.removePrefix("media/")]
-                    ?: mediaMap["media/$filename"]
-                    ?: mediaMap[filename]
-                    ?: mediaMap["word/media/$filename"]
-            }
-        }
-
-        val finalAltText = altText?.takeIf { it.isNotBlank() }
-            ?: captionText.takeIf { it.isNotBlank() }
-            ?: "Document embedded image"
-
-        return DocumentNode.Image(
-            readingOrder = readingOrder,
-            contentDescription = finalAltText,
-            caption = captionText.takeIf { it.isNotBlank() },
-            imageBytes = imageBytes
+        val raw = zipFile.getInputStream(entry)
+        return BoundedZipEntryInputStream(
+            delegate = BufferedInputStream(raw, IO_BUFFER_SIZE),
+            entryName = entry.name,
+            maxEntryBytes = maxEntryBytes,
+            cumulativeCounter = cumulativeBytes,
+            maxCumulativeBytes = MAX_CUMULATIVE_UNCOMPRESSED_BYTES
         )
     }
 
-    private fun extractTextAndSpans(pElem: Element): Pair<String, List<InlineSpan>> {
-        val textBuilder = StringBuilder()
-        val spans = mutableListOf<InlineSpan>()
+    // -------------------------------------------------------------------------
+    // Relationships & Numbering (XmlPullParser)
+    // -------------------------------------------------------------------------
 
-        val runs = pElem.getElementsByTagNameNS("*", "r")
-        for (i in 0 until runs.length) {
-            val rElem = runs.item(i) as Element
-            val runText = StringBuilder()
-            val childNodes = rElem.childNodes
-            for (j in 0 until childNodes.length) {
-                val child = childNodes.item(j)
-                if (child.nodeType == Node.ELEMENT_NODE) {
-                    val elem = child as Element
-                    val local = elem.localName ?: elem.nodeName.substringAfter(":")
-                    when (local) {
-                        "t" -> runText.append(elem.textContent)
-                        "br", "cr" -> runText.append(" ")
-                        "tab" -> runText.append(" ")
-                    }
+    private suspend fun parseRelationships(xmlStream: InputStream): Map<String, RelationshipInfo> {
+        val map = HashMap<String, RelationshipInfo>()
+        val parser = newXmlPullParser()
+        parser.setInput(xmlStream, null)
+        val counter = IntArray(1)
+
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.localName() == "Relationship") {
+                val id = parser.attr("Id").orEmpty()
+                val target = parser.attr("Target").orEmpty()
+                val type = parser.attr("Type").orEmpty()
+                val targetMode = parser.attr("TargetMode").orEmpty()
+                if (id.isNotBlank() && target.isNotBlank()) {
+                    map[id] = RelationshipInfo(id = id, target = target, type = type, targetMode = targetMode)
                 }
             }
-            if (runText.isEmpty()) {
-                val tList = rElem.getElementsByTagNameNS("*", "t")
-                for (j in 0 until tList.length) {
-                    runText.append(tList.item(j).textContent)
-                }
-            }
-            val runStr = runText.toString()
-            if (runStr.isEmpty()) continue
-
-            val start = textBuilder.length
-            textBuilder.append(runStr)
-            val end = textBuilder.length
-
-            val rPrList = rElem.getElementsByTagNameNS("*", "rPr")
-            if (rPrList.length > 0) {
-                val rPr = rPrList.item(0) as Element
-                if (hasStyleTag(rPr, "b")) {
-                    spans.add(InlineSpan(start, end, SpanType.BOLD))
-                }
-                if (hasStyleTag(rPr, "i")) {
-                    spans.add(InlineSpan(start, end, SpanType.ITALIC))
-                }
-                if (hasStyleTag(rPr, "u")) {
-                    spans.add(InlineSpan(start, end, SpanType.UNDERLINE))
-                }
-                if (hasStyleTag(rPr, "strike")) {
-                    spans.add(InlineSpan(start, end, SpanType.STRIKETHROUGH))
-                }
-            }
+            event = nextXmlToken(parser, counter)
         }
-
-        if (textBuilder.isEmpty()) {
-            val textNodes = pElem.getElementsByTagNameNS("*", "t")
-            for (i in 0 until textNodes.length) {
-                textBuilder.append(textNodes.item(i).textContent)
-            }
-        }
-
-        return Pair(textBuilder.toString().trim(), spans)
+        return map
     }
 
-    private fun extractParagraphAlignment(pElem: Element): TextAlignment {
-        val pPrList = pElem.getElementsByTagNameNS("*", "pPr")
-        if (pPrList.length == 0) return TextAlignment.LEFT
-        val pPr = pPrList.item(0) as Element
-        val jcList = pPr.getElementsByTagNameNS("*", "jc")
-        if (jcList.length == 0) return TextAlignment.LEFT
-        val jcElem = jcList.item(0) as Element
-        val valAttr = (jcElem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-            .ifEmpty { jcElem.getAttribute("w:val") }
-            .ifEmpty { jcElem.getAttribute("val") }).lowercase()
-        return when (valAttr) {
-            "center" -> TextAlignment.CENTER
-            "right", "end" -> TextAlignment.RIGHT
-            "both" -> TextAlignment.JUSTIFY
-            else -> TextAlignment.LEFT
-        }
-    }
+    private suspend fun parseNumbering(xmlStream: InputStream): NumberingDefinitions {
+        val abstractNums = HashMap<String, MutableMap<Int, LevelSpec>>()
+        val numToAbstract = HashMap<String, String>()
+        val numOverrides = HashMap<String, MutableMap<Int, LevelSpec>>()
 
-    private fun extractParagraphFontSize(pElem: Element): Float? {
-        val pPrList = pElem.getElementsByTagNameNS("*", "pPr")
-        if (pPrList.length > 0) {
-            val pPr = pPrList.item(0) as Element
-            val rPrList = pPr.getElementsByTagNameNS("*", "rPr")
-            if (rPrList.length > 0) {
-                val sz = extractSzVal(rPrList.item(0) as Element)
-                if (sz != null) return sz
-            }
-        }
-        val runs = pElem.getElementsByTagNameNS("*", "r")
-        for (i in 0 until runs.length) {
-            val r = runs.item(i) as Element
-            val rPrList = r.getElementsByTagNameNS("*", "rPr")
-            if (rPrList.length > 0) {
-                val sz = extractSzVal(rPrList.item(0) as Element)
-                if (sz != null) return sz
-            }
-        }
-        return null
-    }
+        val parser = newXmlPullParser()
+        parser.setInput(xmlStream, null)
+        val counter = IntArray(1)
 
-    private fun extractSzVal(rPr: Element): Float? {
-        val szList = rPr.getElementsByTagNameNS("*", "sz")
-        if (szList.length > 0) {
-            val szElem = szList.item(0) as Element
-            val valAttr = szElem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-                .ifEmpty { szElem.getAttribute("w:val") }
-                .ifEmpty { szElem.getAttribute("val") }
-            val halfPoints = valAttr.toIntOrNull()
-            if (halfPoints != null && halfPoints > 0) {
-                return halfPoints / 2f
-            }
-        }
-        return null
-    }
+        var currentAbstractId: String? = null
+        var currentNumId: String? = null
+        var currentLvl: Int? = null
+        var inLvlOverride = false
+        var currentFmt: String? = null
+        var currentStart: Int? = null
 
-    private fun isElementBold(pElem: Element): Boolean {
-        val runs = pElem.getElementsByTagNameNS("*", "r")
-        for (i in 0 until runs.length) {
-            val rPrList = (runs.item(i) as Element).getElementsByTagNameNS("*", "rPr")
-            if (rPrList.length > 0 && hasStyleTag(rPrList.item(0) as Element, "b")) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun isElementItalic(pElem: Element): Boolean {
-        val runs = pElem.getElementsByTagNameNS("*", "r")
-        for (i in 0 until runs.length) {
-            val rPrList = (runs.item(i) as Element).getElementsByTagNameNS("*", "rPr")
-            if (rPrList.length > 0 && hasStyleTag(rPrList.item(0) as Element, "i")) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun findFirstParagraphInCell(tcElem: Element): Element? {
-        val children = tcElem.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeType == Node.ELEMENT_NODE) {
-                val elem = child as Element
-                val local = elem.localName ?: elem.nodeName.substringAfter(":")
-                if (local == "p") return elem
-                if (local == "sdt") {
-                    val pList = elem.getElementsByTagNameNS("*", "p")
-                    if (pList.length > 0) return pList.item(0) as Element
-                }
-            }
-        }
-        return null
-    }
-
-    private fun hasStyleTag(rPr: Element, tagName: String): Boolean {
-        val list = rPr.getElementsByTagNameNS("*", tagName)
-        if (list.length == 0) return false
-        val elem = list.item(0) as Element
-        val valAttr = elem.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-            .ifEmpty { elem.getAttribute("w:val") }
-            .ifEmpty { elem.getAttribute("val") }
-        return valAttr.isEmpty() || valAttr == "true" || valAttr == "1" || valAttr == "on"
-    }
-
-    private fun extractParagraphStyle(pElem: Element): String? {
-        val pPrList = pElem.getElementsByTagNameNS("*", "pPr")
-        if (pPrList.length == 0) return null
-        val pPr = pPrList.item(0) as Element
-        val pStyleList = pPr.getElementsByTagNameNS("*", "pStyle")
-        if (pStyleList.length == 0) return null
-        val pStyle = pStyleList.item(0) as Element
-
-        return pStyle.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-            .ifEmpty { pStyle.getAttribute("w:val") }
-            .ifEmpty { pStyle.getAttribute("val") }
-    }
-
-    private fun collectTopElements(container: Node): List<Element> {
-        val result = mutableListOf<Element>()
-        val children = container.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeType != Node.ELEMENT_NODE) continue
-            val elem = child as Element
-            val localName = elem.localName ?: elem.nodeName.substringAfter(":")
-            when (localName) {
-                "p", "tbl" -> result.add(elem)
-                "sdt" -> {
-                    val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
-                    if (sdtContentList.length > 0) {
-                        result.addAll(collectTopElements(sdtContentList.item(0)))
-                    }
-                }
-            }
-        }
-        return result
-    }
-
-    private fun collectRowElements(parent: Node): List<Element> {
-        val result = mutableListOf<Element>()
-        val children = parent.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeType == Node.ELEMENT_NODE) {
-                val elem = child as Element
-                val localName = elem.localName ?: elem.nodeName.substringAfter(":")
-                when (localName) {
-                    "tr" -> result.add(elem)
-                    "sdt" -> {
-                        val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
-                        if (sdtContentList.length > 0) {
-                            result.addAll(collectRowElements(sdtContentList.item(0)))
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "abstractNum" -> {
+                            currentAbstractId = parser.attr("abstractNumId")
                         }
-                    }
-                }
-            }
-        }
-        return result
-    }
-
-    private fun collectCellElements(parent: Node): List<Element> {
-        val result = mutableListOf<Element>()
-        val children = parent.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeType == Node.ELEMENT_NODE) {
-                val elem = child as Element
-                val localName = elem.localName ?: elem.nodeName.substringAfter(":")
-                when (localName) {
-                    "tc" -> result.add(elem)
-                    "sdt" -> {
-                        val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
-                        if (sdtContentList.length > 0) {
-                            result.addAll(collectCellElements(sdtContentList.item(0)))
+                        "num" -> {
+                            currentNumId = parser.attr("numId")
                         }
-                    }
-                }
-            }
-        }
-        return result
-    }
-
-    private data class ParsedCellData(
-        val cell: TableCell,
-        val isVMergeContinue: Boolean = false
-    )
-
-    private fun parseTable(tblElem: Element, readingOrder: Int): DocumentNode.Table? {
-        val rows = mutableListOf<MutableList<TableCell>>()
-        val rowElements = collectRowElements(tblElem)
-        val explicitHeader = rowElements.map { trElem ->
-            trElem.getElementsByTagNameNS("*", "tblHeader").length > 0
-        }
-        val anyExplicitHeader = explicitHeader.any { it }
-
-        for (rowIndex in rowElements.indices) {
-            val trElem = rowElements[rowIndex]
-            val isHeaderRow = if (anyExplicitHeader) explicitHeader[rowIndex] else rowIndex == 0
-
-            val parsedRowCells = mutableListOf<ParsedCellData>()
-            val tcElements = collectCellElements(trElem)
-
-            for (tcElem in tcElements) {
-                // Extract paragraph text strictly without bleeding nested <w:tbl> into cell text
-                val paragraphTexts = mutableListOf<String>()
-                val tcChildren = tcElem.childNodes
-                for (k in 0 until tcChildren.length) {
-                    val child = tcChildren.item(k)
-                    if (child.nodeType == Node.ELEMENT_NODE) {
-                        val elem = child as Element
-                        val local = elem.localName ?: elem.nodeName.substringAfter(":")
-                        if (local == "p") {
-                            val (pText, _) = extractTextAndSpans(elem)
-                            if (pText.isNotBlank()) {
-                                paragraphTexts.add(pText)
+                        "abstractNumId" -> {
+                            val absId = parser.attr("val")
+                            if (currentNumId != null && !absId.isNullOrBlank()) {
+                                numToAbstract[currentNumId] = absId
                             }
-                        } else if (local == "sdt") {
-                            val sdtContentList = elem.getElementsByTagNameNS("*", "sdtContent")
-                            if (sdtContentList.length > 0) {
-                                val sdtChildren = (sdtContentList.item(0) as Element).childNodes
-                                for (m in 0 until sdtChildren.length) {
-                                    val sc = sdtChildren.item(m)
-                                    if (sc.nodeType == Node.ELEMENT_NODE) {
-                                        val sElem = sc as Element
-                                        val sLocal = sElem.localName ?: sElem.nodeName.substringAfter(":")
-                                        if (sLocal == "p") {
-                                            val (pText, _) = extractTextAndSpans(sElem)
-                                            if (pText.isNotBlank()) {
-                                                paragraphTexts.add(pText)
-                                            }
-                                        }
-                                    }
+                        }
+                        "lvlOverride" -> {
+                            inLvlOverride = true
+                            currentLvl = parser.attr("ilvl")?.toIntOrNull()
+                            currentFmt = null
+                            currentStart = null
+                        }
+                        "lvl" -> {
+                            val ilvl = parser.attr("ilvl")?.toIntOrNull()
+                            if (ilvl != null) {
+                                currentLvl = ilvl
+                            }
+                            currentFmt = null
+                            currentStart = null
+                        }
+                        "numFmt" -> {
+                            currentFmt = parser.attr("val")
+                        }
+                        "start" -> {
+                            currentStart = parser.attr("val")?.toIntOrNull()
+                        }
+                        "startOverride" -> {
+                            if (inLvlOverride && currentStart == null) {
+                                currentStart = parser.attr("val")?.toIntOrNull()
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    when (parser.localName()) {
+                        "lvl" -> {
+                            val lvl = currentLvl
+                            if (lvl != null && (currentFmt != null || currentStart != null)) {
+                                val spec = LevelSpec(
+                                    numFmt = currentFmt,
+                                    start = currentStart ?: 1
+                                )
+                                if (currentAbstractId != null) {
+                                    abstractNums
+                                        .getOrPut(currentAbstractId) { HashMap() }[lvl] = spec
+                                } else if (currentNumId != null && inLvlOverride) {
+                                    numOverrides
+                                        .getOrPut(currentNumId) { HashMap() }[lvl] = spec
                                 }
                             }
-                        }
-                    }
-                }
-
-                val cellText = if (paragraphTexts.isNotEmpty()) {
-                    paragraphTexts.joinToString(" ").trim()
-                } else {
-                    val textBuilder = StringBuilder()
-                    val tcChildrenNodes = tcElem.childNodes
-                    for (k in 0 until tcChildrenNodes.length) {
-                        val child = tcChildrenNodes.item(k)
-                        if (child.nodeType == Node.ELEMENT_NODE) {
-                            val elem = child as Element
-                            val local = elem.localName ?: elem.nodeName.substringAfter(":")
-                            if (local != "tbl") {
-                                val tNodes = elem.getElementsByTagNameNS("*", "t")
-                                for (t in 0 until tNodes.length) {
-                                    textBuilder.append(tNodes.item(t).textContent)
-                                }
+                            if (!inLvlOverride) {
+                                currentLvl = null
+                                currentFmt = null
+                                currentStart = null
                             }
                         }
-                    }
-                    textBuilder.toString().trim()
-                }
-
-                // Parse merged cell spans: gridSpan for colSpan and vMerge
-                val tcPrList = tcElem.getElementsByTagNameNS("*", "tcPr")
-                var colSpan = 1
-                var isVMergeContinue = false
-                if (tcPrList.length > 0) {
-                    val tcPr = tcPrList.item(0) as Element
-                    val gridSpanList = tcPr.getElementsByTagNameNS("*", "gridSpan")
-                    if (gridSpanList.length > 0) {
-                        val gs = gridSpanList.item(0) as Element
-                        colSpan = (gs.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-                            .ifEmpty { gs.getAttribute("w:val") }
-                            .ifEmpty { gs.getAttribute("val") }).toIntOrNull() ?: 1
-                    }
-                    val vMergeList = tcPr.getElementsByTagNameNS("*", "vMerge")
-                    if (vMergeList.length > 0) {
-                        val vm = vMergeList.item(0) as Element
-                        val vmVal = vm.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
-                            .ifEmpty { vm.getAttribute("w:val") }
-                            .ifEmpty { vm.getAttribute("val") }
-                        if (!vmVal.equals("restart", ignoreCase = true)) {
-                            isVMergeContinue = true
+                        "lvlOverride" -> {
+                            val lvl = currentLvl
+                            if (currentNumId != null && lvl != null && (currentFmt != null || currentStart != null)) {
+                                val existing = numOverrides
+                                    .getOrPut(currentNumId) { HashMap() }[lvl]
+                                numOverrides[currentNumId]!![lvl] = LevelSpec(
+                                    numFmt = currentFmt ?: existing?.numFmt,
+                                    start = currentStart ?: existing?.start ?: 1
+                                )
+                            }
+                            inLvlOverride = false
+                            currentLvl = null
+                            currentFmt = null
+                            currentStart = null
                         }
+                        "abstractNum" -> currentAbstractId = null
+                        "num" -> currentNumId = null
                     }
                 }
+            }
+            event = nextXmlToken(parser, counter)
+        }
 
-                val firstP = findFirstParagraphInCell(tcElem)
-                val cellAlignment = firstP?.let { extractParagraphAlignment(it) } ?: TextAlignment.LEFT
-                val cellFontSize = firstP?.let { extractParagraphFontSize(it) }
-                val cellIsBold = isHeaderRow || (firstP?.let { isElementBold(it) } ?: false)
-                val cellIsItalic = firstP?.let { isElementItalic(it) } ?: false
+        return NumberingDefinitions(
+            abstractNums = abstractNums,
+            numToAbstract = numToAbstract,
+            numOverrides = numOverrides
+        )
+    }
 
-                parsedRowCells.add(
-                    ParsedCellData(
-                        cell = TableCell(
-                            text = cellText,
-                            isHeader = isHeaderRow,
-                            colSpan = colSpan,
-                            rowSpan = 1,
-                            alignment = cellAlignment,
-                            fontSize = cellFontSize,
-                            isBold = cellIsBold,
-                            isItalic = cellIsItalic
-                        ),
-                        isVMergeContinue = isVMergeContinue
-                    )
+    // -------------------------------------------------------------------------
+    // Document Body Streaming Parser (XmlPullParser)
+    // -------------------------------------------------------------------------
+
+    private suspend fun parseDocumentXml(
+        xmlStream: InputStream,
+        relsMap: Map<String, RelationshipInfo>,
+        numbering: NumberingDefinitions,
+        mediaLoader: DocxMediaLoader
+    ): List<ParsedItem> {
+        val parser = newXmlPullParser()
+        parser.setInput(xmlStream, null)
+        val counter = IntArray(1)
+
+        val items = mutableListOf<ParsedItem>()
+        val listCounters = HashMap<String, Int>()
+        val breakState = PageBreakEmitState()
+
+        var foundBody = false
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.localName() == "body") {
+                foundBody = true
+                parseBodyContainer(
+                    parser = parser,
+                    endTagName = "body",
+                    relsMap = relsMap,
+                    numbering = numbering,
+                    mediaLoader = mediaLoader,
+                    listCounters = listCounters,
+                    breakState = breakState,
+                    items = items,
+                    counter = counter
                 )
+                break
             }
+            event = nextXmlToken(parser, counter)
+        }
 
-            if (parsedRowCells.isEmpty()) continue
+        if (!foundBody) return emptyList()
+        return items
+    }
 
-            // Map cells to their respective grid column indices taking gridSpan into account
-            var currentGridCol = 0
-            val gridColMappedCells = mutableListOf<Pair<Int, ParsedCellData>>()
-            for (tcData in parsedRowCells) {
-                gridColMappedCells.add(Pair(currentGridCol, tcData))
-                currentGridCol += tcData.cell.colSpan
-            }
-
-            // Check if this row is a continuation / wrap of previous row
-            val isWrappedContinuation = rows.isNotEmpty() && !isHeaderRow && run {
-                val hasVMergeContinue = parsedRowCells.any { it.isVMergeContinue }
-                if (hasVMergeContinue) return@run true
-
-                // In Word DOCX, each <w:tr> represents an authentic table row.
-                // It must NEVER be merged into the previous row if it contains multiple data columns,
-                // or if its text represents a new entity/item (starting with uppercase/digit/symbol).
-                val prevRowCells = rows.last()
-                val nonBlankCells = gridColMappedCells.filter { it.second.cell.text.isNotBlank() }
-
-                // Only merge if exactly ONE cell has text, all other cells are empty,
-                // and that single text starts with lowercase (e.g. "and TalkBack Accessibility Testing")
-                // explicitly continuing a sentence from the corresponding column above.
-                if (nonBlankCells.size == 1) {
-                    val (colIdx, cellData) = nonBlankCells.first()
-                    val text = cellData.cell.text.trim()
-                    val isSentenceContinuation = text.isNotEmpty() && text.first().isLowerCase()
-                    if (isSentenceContinuation && colIdx < prevRowCells.size && prevRowCells[colIdx].text.isNotBlank()) {
-                        return@run true
+    private suspend fun parseBodyContainer(
+        parser: XmlPullParser,
+        endTagName: String,
+        relsMap: Map<String, RelationshipInfo>,
+        numbering: NumberingDefinitions,
+        mediaLoader: DocxMediaLoader,
+        listCounters: MutableMap<String, Int>,
+        breakState: PageBreakEmitState,
+        items: MutableList<ParsedItem>,
+        counter: IntArray
+    ) {
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "p" -> {
+                            parseParagraphElement(
+                                parser = parser,
+                                relsMap = relsMap,
+                                numbering = numbering,
+                                mediaLoader = mediaLoader,
+                                listCounters = listCounters,
+                                breakState = breakState,
+                                items = items,
+                                counter = counter
+                            )
+                        }
+                        "tbl" -> {
+                            val table = parseTableElement(parser, counter)
+                            if (table != null) {
+                                items.add(ParsedItem.ReadyNode(table))
+                                breakState.onContentEmitted()
+                            }
+                        }
+                        "sdt", "sdtContent", "customXml", "ins" -> {
+                            val wrapperName = parser.localName()
+                            parseBodyContainer(
+                                parser = parser,
+                                endTagName = wrapperName,
+                                relsMap = relsMap,
+                                numbering = numbering,
+                                mediaLoader = mediaLoader,
+                                listCounters = listCounters,
+                                breakState = breakState,
+                                items = items,
+                                counter = counter
+                            )
+                        }
+                        "sectPr" -> {
+                            // Trailing <w:sectPr> directly under <w:body> defines document page geometry, not a break.
+                            skipCurrentElement(parser, counter)
+                        }
+                        else -> skipCurrentElement(parser, counter)
                     }
                 }
-
-                false
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == endTagName) return
+                }
             }
+            event = nextXmlToken(parser, counter)
+        }
+    }
 
-            if (isWrappedContinuation) {
-                val prevRowCells = rows.last()
-                for ((gridCol, parsed) in gridColMappedCells) {
-                    if (gridCol < prevRowCells.size) {
-                        val extraText = parsed.cell.text.trim()
-                        val existing = prevRowCells[gridCol]
-                        if (extraText.isNotEmpty()) {
-                            val combined = if (existing.text.isEmpty()) extraText else "${existing.text} $extraText"
-                            prevRowCells[gridCol] = existing.copy(text = combined)
+    // -------------------------------------------------------------------------
+    // Paragraph, Runs, Hyperlinks, Drawings & PageBreaks
+    // -------------------------------------------------------------------------
+
+    private suspend fun parseParagraphElement(
+        parser: XmlPullParser,
+        relsMap: Map<String, RelationshipInfo>,
+        numbering: NumberingDefinitions,
+        mediaLoader: DocxMediaLoader,
+        listCounters: MutableMap<String, Int>,
+        breakState: PageBreakEmitState,
+        items: MutableList<ParsedItem>,
+        counter: IntArray
+    ) {
+        val props = ParagraphProps()
+        val acc = ParagraphAccumulator()
+
+        fun emitPageBreak(fromLastRendered: Boolean) {
+            if (fromLastRendered && breakState.justEmittedExplicitBreakWithoutContent) {
+                return
+            }
+            items.add(ParsedItem.ExplicitPageBreak(0))
+            breakState.onBreakEmitted(isExplicitNonRendered = !fromLastRendered)
+        }
+
+        fun flushSegment() {
+            val rawText = acc.text.toString()
+            val (trimmed, adjSpans, adjLinks) = trimWithOffsets(rawText, acc.spans, acc.links)
+
+            val textNode: DocumentNode? = if (trimmed.isNotEmpty()) {
+                val headingLevel = extractHeadingLevel(props.styleVal)
+                val numId = props.numId
+                val isList = !numId.isNullOrBlank() && numId != "0"
+                val isBold = adjSpans.any { it.type == SpanType.BOLD } || props.pBold || acc.anyRunBold
+                val isItalic = adjSpans.any { it.type == SpanType.ITALIC } || props.pItalic || acc.anyRunItalic
+                val fontSize = props.pFontSize ?: acc.firstRunFontSize
+
+                when {
+                    isList -> {
+                        val isOrdered = numbering.isOrdered(numId, props.ilvl)
+                            ?: props.styleVal?.lowercase()?.let {
+                                it.contains("number") || it.contains("ordered")
+                            }
+                            ?: false
+                        val counterKey = "${numId}_${props.ilvl}"
+                        val itemIndex = if (isOrdered) {
+                            val current = listCounters[counterKey]
+                            val nextVal = if (current == null) {
+                                numbering.startValue(numId, props.ilvl)
+                            } else {
+                                current + 1
+                            }
+                            listCounters[counterKey] = nextVal
+                            nextVal
+                        } else {
+                            1
                         }
-                        if (parsed.isVMergeContinue) {
-                            prevRowCells[gridCol] = prevRowCells[gridCol].copy(rowSpan = prevRowCells[gridCol].rowSpan + 1)
-                        }
+                        DocumentNode.ListItem(
+                            readingOrder = 0,
+                            text = trimmed,
+                            isOrdered = isOrdered,
+                            level = props.ilvl,
+                            itemIndex = itemIndex,
+                            spans = adjSpans,
+                            alignment = props.alignment,
+                            fontSize = fontSize,
+                            isBold = isBold,
+                            isItalic = isItalic,
+                            links = adjLinks
+                        )
+                    }
+                    headingLevel != null && headingLevel > 0 -> {
+                        DocumentNode.Heading(
+                            readingOrder = 0,
+                            text = trimmed,
+                            level = headingLevel,
+                            spans = adjSpans,
+                            alignment = props.alignment,
+                            fontSize = fontSize,
+                            isBold = isBold,
+                            isItalic = isItalic,
+                            links = adjLinks
+                        )
+                    }
+                    adjLinks.size == 1 && adjLinks[0].start == 0 && adjLinks[0].end == trimmed.length -> {
+                        DocumentNode.Link(
+                            readingOrder = 0,
+                            text = trimmed,
+                            url = adjLinks[0].url
+                        )
+                    }
+                    adjLinks.isEmpty() &&
+                        (trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
+                        !trimmed.contains(' ') -> {
+                        DocumentNode.Link(
+                            readingOrder = 0,
+                            text = trimmed,
+                            url = trimmed
+                        )
+                    }
+                    else -> {
+                        DocumentNode.Paragraph(
+                            readingOrder = 0,
+                            text = trimmed,
+                            spans = adjSpans,
+                            alignment = props.alignment,
+                            fontSize = fontSize,
+                            isBold = isBold,
+                            isItalic = isItalic,
+                            links = adjLinks
+                        )
                     }
                 }
             } else {
-                rows.add(parsedRowCells.map { it.cell }.toMutableList())
+                null
+            }
+
+            val pendingImages = acc.images.map { img ->
+                val resolvedAlt = img.altText?.takeIf { it.isNotBlank() }
+                    ?: trimmed.takeIf { it.isNotBlank() }
+                    ?: "Document embedded image"
+                val resolvedCaption = trimmed.takeIf { it.isNotBlank() }
+                ParsedItem.PendingImage(
+                    contentDescription = resolvedAlt,
+                    caption = resolvedCaption,
+                    mediaZipEntryName = img.rId?.let { mediaLoader.resolveMediaEntryName(it) }
+                )
+            }
+
+            if (acc.imageBeforeText) {
+                for (img in pendingImages) {
+                    items.add(img)
+                    breakState.onContentEmitted()
+                }
+                if (textNode != null) {
+                    items.add(ParsedItem.ReadyNode(textNode))
+                    breakState.onContentEmitted()
+                }
+            } else {
+                if (textNode != null) {
+                    items.add(ParsedItem.ReadyNode(textNode))
+                    breakState.onContentEmitted()
+                }
+                for (img in pendingImages) {
+                    items.add(img)
+                    breakState.onContentEmitted()
+                }
+            }
+
+            acc.reset()
+        }
+
+        parseParagraphChildren(
+            parser = parser,
+            endTagName = "p",
+            props = props,
+            acc = acc,
+            relsMap = relsMap,
+            onFlushAndPageBreak = { fromLastRendered ->
+                flushSegment()
+                emitPageBreak(fromLastRendered)
+            },
+            onPageBreakBefore = {
+                emitPageBreak(fromLastRendered = false)
+            },
+            counter = counter
+        )
+
+        flushSegment()
+        if (props.sectBreakAfter) {
+            emitPageBreak(fromLastRendered = false)
+        }
+    }
+
+    private suspend fun parseParagraphChildren(
+        parser: XmlPullParser,
+        endTagName: String,
+        props: ParagraphProps,
+        acc: ParagraphAccumulator,
+        relsMap: Map<String, RelationshipInfo>,
+        onFlushAndPageBreak: (fromLastRendered: Boolean) -> Unit,
+        onPageBreakBefore: () -> Unit,
+        counter: IntArray
+    ) {
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "pPr" -> {
+                            parseParagraphProperties(parser, props, counter)
+                            if (props.pageBreakBefore) {
+                                onPageBreakBefore()
+                                props.pageBreakBefore = false
+                            }
+                        }
+                        "r" -> {
+                            parseRunElement(
+                                parser = parser,
+                                acc = acc,
+                                onFlushAndPageBreak = onFlushAndPageBreak,
+                                counter = counter
+                            )
+                        }
+                        "hyperlink" -> {
+                            val rId = parser.relAttr("id")
+                            val anchor = parser.attr("anchor")
+                            val targetUrl = rId?.let { relsMap[it]?.target }?.takeIf { it.isNotBlank() }
+                                ?: anchor?.takeIf { it.isNotBlank() }?.let { "#$it" }
+                            val linkStart = acc.text.length
+                            parseParagraphChildren(
+                                parser = parser,
+                                endTagName = "hyperlink",
+                                props = props,
+                                acc = acc,
+                                relsMap = relsMap,
+                                onFlushAndPageBreak = onFlushAndPageBreak,
+                                onPageBreakBefore = onPageBreakBefore,
+                                counter = counter
+                            )
+                            val linkEnd = acc.text.length
+                            if (!targetUrl.isNullOrBlank() && linkEnd > linkStart) {
+                                acc.links.add(InlineLink(start = linkStart, end = linkEnd, url = targetUrl))
+                            }
+                        }
+                        "sdt", "sdtContent", "fldSimple", "ins", "smartTag", "Choice" -> {
+                            val wrapper = parser.localName()
+                            parseParagraphChildren(
+                                parser = parser,
+                                endTagName = wrapper,
+                                props = props,
+                                acc = acc,
+                                relsMap = relsMap,
+                                onFlushAndPageBreak = onFlushAndPageBreak,
+                                onPageBreakBefore = onPageBreakBefore,
+                                counter = counter
+                            )
+                        }
+                        "AlternateContent" -> {
+                            parseAlternateContentInParagraph(
+                                parser = parser,
+                                props = props,
+                                acc = acc,
+                                relsMap = relsMap,
+                                onFlushAndPageBreak = onFlushAndPageBreak,
+                                onPageBreakBefore = onPageBreakBefore,
+                                counter = counter
+                            )
+                        }
+                        "del", "Fallback", "pPrChange", "rPrChange", "bookmarkStart", "bookmarkEnd" -> {
+                            skipCurrentElement(parser, counter)
+                        }
+                        else -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == endTagName) return
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+    }
+
+    private suspend fun parseAlternateContentInParagraph(
+        parser: XmlPullParser,
+        props: ParagraphProps,
+        acc: ParagraphAccumulator,
+        relsMap: Map<String, RelationshipInfo>,
+        onFlushAndPageBreak: (fromLastRendered: Boolean) -> Unit,
+        onPageBreakBefore: () -> Unit,
+        counter: IntArray
+    ) {
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "Choice" -> {
+                            parseParagraphChildren(
+                                parser = parser,
+                                endTagName = "Choice",
+                                props = props,
+                                acc = acc,
+                                relsMap = relsMap,
+                                onFlushAndPageBreak = onFlushAndPageBreak,
+                                onPageBreakBefore = onPageBreakBefore,
+                                counter = counter
+                            )
+                        }
+                        else -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "AlternateContent") return
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+    }
+
+    private suspend fun parseParagraphProperties(
+        parser: XmlPullParser,
+        props: ParagraphProps,
+        counter: IntArray
+    ) {
+        var inNumPr = false
+        var inRPr = false
+        var inSectPr = false
+        var sectType: String? = null
+
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "pStyle" -> props.styleVal = parser.attr("val")
+                        "jc" -> props.alignment = parseAlignment(parser.attr("val"))
+                        "pageBreakBefore" -> {
+                            if (isToggleEnabled(parser.attr("val"))) {
+                                props.pageBreakBefore = true
+                            }
+                        }
+                        "numPr" -> inNumPr = true
+                        "ilvl" -> if (inNumPr) {
+                            props.ilvl = parser.attr("val")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                        }
+                        "numId" -> if (inNumPr) {
+                            props.numId = parser.attr("val")
+                        }
+                        "rPr" -> inRPr = true
+                        "sz" -> if (inRPr && props.pFontSize == null) {
+                            val halfPts = parser.attr("val")?.toIntOrNull()
+                            if (halfPts != null && halfPts > 0) {
+                                props.pFontSize = halfPts / 2f
+                            }
+                        }
+                        "b" -> if (inRPr && isToggleEnabled(parser.attr("val"))) {
+                            props.pBold = true
+                        }
+                        "i" -> if (inRPr && isToggleEnabled(parser.attr("val"))) {
+                            props.pItalic = true
+                        }
+                        "sectPr" -> {
+                            inSectPr = true
+                            sectType = null
+                        }
+                        "type" -> if (inSectPr) {
+                            sectType = parser.attr("val")
+                        }
+                        "pPrChange" -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    when (parser.localName()) {
+                        "numPr" -> inNumPr = false
+                        "rPr" -> inRPr = false
+                        "sectPr" -> {
+                            if (inSectPr && !sectType.equals("continuous", ignoreCase = true)) {
+                                props.sectBreakAfter = true
+                            }
+                            inSectPr = false
+                        }
+                        "pPr" -> return
+                    }
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+    }
+
+    private suspend fun parseRunElement(
+        parser: XmlPullParser,
+        acc: ParagraphAccumulator,
+        onFlushAndPageBreak: (fromLastRendered: Boolean) -> Unit,
+        counter: IntArray
+    ) {
+        val runStyle = RunStyle()
+        val runText = StringBuilder()
+
+        fun commitRunText() {
+            if (runText.isEmpty()) return
+            val str = runText.toString()
+            runText.setLength(0)
+
+            val start = acc.text.length
+            acc.text.append(str)
+            val end = acc.text.length
+
+            if (runStyle.bold) {
+                acc.spans.add(InlineSpan(start, end, SpanType.BOLD))
+                acc.anyRunBold = true
+            }
+            if (runStyle.italic) {
+                acc.spans.add(InlineSpan(start, end, SpanType.ITALIC))
+                acc.anyRunItalic = true
+            }
+            if (runStyle.underline) {
+                acc.spans.add(InlineSpan(start, end, SpanType.UNDERLINE))
+            }
+            if (runStyle.strike) {
+                acc.spans.add(InlineSpan(start, end, SpanType.STRIKETHROUGH))
+            }
+            if (acc.firstRunFontSize == null && runStyle.fontSize != null) {
+                acc.firstRunFontSize = runStyle.fontSize
             }
         }
 
-        return if (rows.isNotEmpty()) {
-            DocumentNode.Table(readingOrder = readingOrder, rows = rows.map { TableRow(it) })
-        } else null
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "rPr" -> parseRunProperties(parser, runStyle, counter)
+                        "t" -> collectTextContent(parser, "t", runText, counter)
+                        "tab", "cr" -> runText.append(' ')
+                        "br" -> {
+                            val brType = parser.attr("type")
+                            if (brType.equals("page", ignoreCase = true)) {
+                                commitRunText()
+                                onFlushAndPageBreak(false)
+                            } else {
+                                runText.append(' ')
+                            }
+                            skipCurrentElement(parser, counter)
+                        }
+                        "lastRenderedPageBreak" -> {
+                            commitRunText()
+                            onFlushAndPageBreak(true)
+                            skipCurrentElement(parser, counter)
+                        }
+                        "drawing", "pict" -> {
+                            val tag = parser.localName()
+                            val img = parseDrawingOrPict(parser, tag, counter)
+                            if (img != null) {
+                                // Determine reading order relative to any text already collected
+                                if (runText.isBlank() && acc.text.isBlank() && acc.images.isEmpty()) {
+                                    acc.imageBeforeText = true
+                                }
+                                acc.images.add(img)
+                            }
+                        }
+                        "AlternateContent" -> {
+                            parseAlternateContentInRun(parser, acc, runText, ::commitRunText, counter)
+                        }
+                        "delText", "instrText", "fldChar" -> skipCurrentElement(parser, counter)
+                        else -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "r") {
+                        commitRunText()
+                        return
+                    }
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+        commitRunText()
+    }
+
+    private suspend fun parseAlternateContentInRun(
+        parser: XmlPullParser,
+        acc: ParagraphAccumulator,
+        runText: StringBuilder,
+        commitRunText: () -> Unit,
+        counter: IntArray
+    ) {
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "Choice" -> {
+                            var choiceEvent = nextXmlToken(parser, counter)
+                            while (choiceEvent != XmlPullParser.END_DOCUMENT) {
+                                when (choiceEvent) {
+                                    XmlPullParser.START_TAG -> {
+                                        when (parser.localName()) {
+                                            "drawing", "pict" -> {
+                                                val tag = parser.localName()
+                                                val img = parseDrawingOrPict(parser, tag, counter)
+                                                if (img != null) {
+                                                    if (runText.isBlank() && acc.text.isBlank() && acc.images.isEmpty()) {
+                                                        acc.imageBeforeText = true
+                                                    }
+                                                    acc.images.add(img)
+                                                }
+                                            }
+                                            "t" -> collectTextContent(parser, "t", runText, counter)
+                                            else -> skipCurrentElement(parser, counter)
+                                        }
+                                    }
+                                    XmlPullParser.END_TAG -> {
+                                        if (parser.localName() == "Choice") break
+                                    }
+                                }
+                                choiceEvent = nextXmlToken(parser, counter)
+                            }
+                        }
+                        else -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "AlternateContent") {
+                        commitRunText()
+                        return
+                    }
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+    }
+
+    private suspend fun parseRunProperties(
+        parser: XmlPullParser,
+        style: RunStyle,
+        counter: IntArray
+    ) {
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "b" -> style.bold = isToggleEnabled(parser.attr("val"))
+                        "i" -> style.italic = isToggleEnabled(parser.attr("val"))
+                        "u" -> {
+                            val uVal = parser.attr("val")
+                            style.underline = !uVal.equals("none", ignoreCase = true) &&
+                                !uVal.equals("false", ignoreCase = true) &&
+                                uVal != "0"
+                        }
+                        "strike" -> style.strike = isToggleEnabled(parser.attr("val"))
+                        "sz" -> {
+                            val halfPts = parser.attr("val")?.toIntOrNull()
+                            if (halfPts != null && halfPts > 0) {
+                                style.fontSize = halfPts / 2f
+                            }
+                        }
+                        "rPrChange" -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "rPr") return
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+    }
+
+    private suspend fun parseDrawingOrPict(
+        parser: XmlPullParser,
+        endTagName: String,
+        counter: IntArray
+    ): RawImageRef? {
+        var altText: String? = null
+        var rId: String? = null
+
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "docPr" -> {
+                            if (altText.isNullOrBlank()) {
+                                altText = parser.attr("descr")?.takeIf { it.isNotBlank() }
+                                    ?: parser.attr("title")?.takeIf { it.isNotBlank() }
+                                    ?: parser.attr("name")?.takeIf { it.isNotBlank() }
+                            }
+                        }
+                        "cNvPr" -> {
+                            if (altText.isNullOrBlank()) {
+                                altText = parser.attr("descr")?.takeIf { it.isNotBlank() }
+                                    ?: parser.attr("title")?.takeIf { it.isNotBlank() }
+                                    ?: parser.attr("name")?.takeIf { it.isNotBlank() }
+                            }
+                        }
+                        "blip" -> {
+                            if (rId.isNullOrBlank()) {
+                                rId = parser.relAttr("embed")?.takeIf { it.isNotBlank() }
+                                    ?: parser.relAttr("link")?.takeIf { it.isNotBlank() }
+                            }
+                        }
+                        "imagedata" -> {
+                            if (rId.isNullOrBlank()) {
+                                rId = parser.relAttr("id")?.takeIf { it.isNotBlank() }
+                                    ?: parser.attr("id")?.takeIf { it.isNotBlank() }
+                            }
+                        }
+                        "txbxContent", "Fallback" -> {
+                            skipCurrentElement(parser, counter)
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == endTagName) {
+                        return RawImageRef(altText = altText, rId = rId)
+                    }
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+        return RawImageRef(altText = altText, rId = rId)
+    }
+
+    // -------------------------------------------------------------------------
+    // Table Parser with vMerge + gridSpan + Nested Table Isolation
+    // -------------------------------------------------------------------------
+
+    private suspend fun parseTableElement(
+        parser: XmlPullParser,
+        counter: IntArray
+    ): DocumentNode.Table? {
+        var caption: String? = null
+        val rows = mutableListOf<MutableList<MutableParsedCell>>()
+        val explicitHeaderFlags = mutableListOf<Boolean>()
+
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "tblPr" -> {
+                            caption = parseTablePropertiesCaption(parser, counter) ?: caption
+                        }
+                        "tr" -> {
+                            val parsedRow = parseTableRowElement(parser, counter)
+                            if (parsedRow.cells.isNotEmpty()) {
+                                rows.add(parsedRow.cells)
+                                explicitHeaderFlags.add(parsedRow.isExplicitHeader)
+                            }
+                        }
+                        "sdt", "sdtContent" -> {
+                            // Unwrap SDT wrappers around rows
+                            val wrapperName = parser.localName()
+                            parseTableRowsWrapper(parser, wrapperName, rows, explicitHeaderFlags, counter)
+                        }
+                        else -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "tbl") break
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+
+        if (rows.isEmpty()) return null
+
+        val anyExplicitHeader = explicitHeaderFlags.any { it }
+
+        // Compute rowSpan across grid columns for <w:vMerge w:val="restart"/> -> <w:vMerge/>
+        val activeOrigins = HashMap<Int, Pair<Int, Int>>() // gridCol -> (rowIdx, cellIdx)
+        for (rowIdx in rows.indices) {
+            val row = rows[rowIdx]
+            val incrementedThisRow = HashSet<Pair<Int, Int>>()
+            var gridCol = 0
+            for (cellIdx in row.indices) {
+                val cellData = row[cellIdx]
+                val span = cellData.colSpan.coerceAtLeast(1)
+                when (cellData.vMerge) {
+                    VMergeState.RESTART -> {
+                        for (c in gridCol until gridCol + span) {
+                            activeOrigins[c] = rowIdx to cellIdx
+                        }
+                    }
+                    VMergeState.CONTINUE -> {
+                        val origin = activeOrigins[gridCol]
+                        if (origin != null && incrementedThisRow.add(origin)) {
+                            rows[origin.first][origin.second].rowSpan += 1
+                        }
+                    }
+                    VMergeState.NONE -> {
+                        for (c in gridCol until gridCol + span) {
+                            activeOrigins.remove(c)
+                        }
+                    }
+                }
+                gridCol += span
+            }
+        }
+
+        val finalRows = rows.mapIndexed { rowIdx, cellList ->
+            val isHeaderRow = if (anyExplicitHeader) explicitHeaderFlags[rowIdx] else rowIdx == 0
+            TableRow(
+                cells = cellList.map { c ->
+                    TableCell(
+                        text = c.text,
+                        isHeader = isHeaderRow,
+                        colSpan = c.colSpan,
+                        rowSpan = c.rowSpan,
+                        alignment = c.alignment,
+                        fontSize = c.fontSize,
+                        isBold = isHeaderRow || c.isBold,
+                        isItalic = c.isItalic
+                    )
+                }
+            )
+        }
+
+        return DocumentNode.Table(
+            readingOrder = 0,
+            rows = finalRows,
+            caption = caption
+        )
+    }
+
+    private suspend fun parseTableRowsWrapper(
+        parser: XmlPullParser,
+        endTagName: String,
+        rows: MutableList<MutableList<MutableParsedCell>>,
+        explicitHeaderFlags: MutableList<Boolean>,
+        counter: IntArray
+    ) {
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "tr" -> {
+                            val parsedRow = parseTableRowElement(parser, counter)
+                            if (parsedRow.cells.isNotEmpty()) {
+                                rows.add(parsedRow.cells)
+                                explicitHeaderFlags.add(parsedRow.isExplicitHeader)
+                            }
+                        }
+                        "sdt", "sdtContent" -> {
+                            parseTableRowsWrapper(parser, parser.localName(), rows, explicitHeaderFlags, counter)
+                        }
+                        else -> skipCurrentElement(parser, counter)
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == endTagName) return
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+    }
+
+    private suspend fun parseTablePropertiesCaption(
+        parser: XmlPullParser,
+        counter: IntArray
+    ): String? {
+        var caption: String? = null
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    if (parser.localName() == "tblCaption") {
+                        caption = parser.attr("val")?.takeIf { it.isNotBlank() }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "tblPr") return caption
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+        return caption
+    }
+
+    private suspend fun parseTableRowElement(
+        parser: XmlPullParser,
+        counter: IntArray
+    ): ParsedRowResult {
+        var isExplicitHeader = false
+        val cells = mutableListOf<MutableParsedCell>()
+
+        suspend fun handleRowChildren(endTag: String) {
+            var event = nextXmlToken(parser, counter)
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        when (parser.localName()) {
+                            "trPr" -> {
+                                isExplicitHeader = parseRowPropertiesHeader(parser, counter) || isExplicitHeader
+                            }
+                            "tc" -> {
+                                cells.add(parseTableCellElement(parser, counter))
+                            }
+                            "sdt", "sdtContent" -> {
+                                handleRowChildren(parser.localName())
+                            }
+                            else -> skipCurrentElement(parser, counter)
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (parser.localName() == endTag) return
+                    }
+                }
+                event = nextXmlToken(parser, counter)
+            }
+        }
+
+        handleRowChildren("tr")
+        return ParsedRowResult(cells = cells, isExplicitHeader = isExplicitHeader)
+    }
+
+    private suspend fun parseRowPropertiesHeader(
+        parser: XmlPullParser,
+        counter: IntArray
+    ): Boolean {
+        var isHeader = false
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    if (parser.localName() == "tblHeader" && isToggleEnabled(parser.attr("val"))) {
+                        isHeader = true
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "trPr") return isHeader
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+        return isHeader
+    }
+
+    private suspend fun parseTableCellElement(
+        parser: XmlPullParser,
+        counter: IntArray
+    ): MutableParsedCell {
+        var colSpan = 1
+        var vMerge = VMergeState.NONE
+        val paragraphTexts = mutableListOf<String>()
+        var firstParaAlignment: TextAlignment? = null
+        var firstParaFontSize: Float? = null
+        var firstParaBold: Boolean? = null
+        var firstParaItalic: Boolean? = null
+
+        suspend fun handleCellChildren(endTag: String) {
+            var event = nextXmlToken(parser, counter)
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        when (parser.localName()) {
+                            "tcPr" -> {
+                                val (gs, vm) = parseCellProperties(parser, counter)
+                                colSpan = gs
+                                vMerge = vm
+                            }
+                            "p" -> {
+                                val cp = parseCellParagraph(parser, counter)
+                                if (firstParaAlignment == null) {
+                                    firstParaAlignment = cp.alignment
+                                    firstParaFontSize = cp.fontSize
+                                    firstParaBold = cp.isBold
+                                    firstParaItalic = cp.isItalic
+                                }
+                                if (cp.text.isNotBlank()) {
+                                    paragraphTexts.add(cp.text)
+                                }
+                            }
+                            "sdt", "sdtContent", "ins" -> {
+                                handleCellChildren(parser.localName())
+                            }
+                            "tbl" -> {
+                                // Strictly isolate nested tables so they never bleed into parent cell text
+                                skipCurrentElement(parser, counter)
+                            }
+                            else -> skipCurrentElement(parser, counter)
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (parser.localName() == endTag) return
+                    }
+                }
+                event = nextXmlToken(parser, counter)
+            }
+        }
+
+        handleCellChildren("tc")
+
+        return MutableParsedCell(
+            text = paragraphTexts.joinToString(" ").trim(),
+            colSpan = colSpan,
+            rowSpan = 1,
+            vMerge = vMerge,
+            alignment = firstParaAlignment ?: TextAlignment.LEFT,
+            fontSize = firstParaFontSize,
+            isBold = firstParaBold ?: false,
+            isItalic = firstParaItalic ?: false
+        )
+    }
+
+    private suspend fun parseCellProperties(
+        parser: XmlPullParser,
+        counter: IntArray
+    ): Pair<Int, VMergeState> {
+        var colSpan = 1
+        var vMerge = VMergeState.NONE
+
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.localName()) {
+                        "gridSpan" -> {
+                            colSpan = parser.attr("val")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                        }
+                        "vMerge" -> {
+                            val vmVal = parser.attr("val").orEmpty()
+                            vMerge = if (vmVal.equals("restart", ignoreCase = true)) {
+                                VMergeState.RESTART
+                            } else {
+                                VMergeState.CONTINUE
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.localName() == "tcPr") return colSpan to vMerge
+                }
+            }
+            event = nextXmlToken(parser, counter)
+        }
+        return colSpan to vMerge
+    }
+
+    private suspend fun parseCellParagraph(
+        parser: XmlPullParser,
+        counter: IntArray
+    ): CellParagraphInfo {
+        val props = ParagraphProps()
+        val text = StringBuilder()
+        var anyBold = false
+        var anyItalic = false
+        var firstRunFontSize: Float? = null
+
+        suspend fun handleChildren(endTag: String) {
+            var event = nextXmlToken(parser, counter)
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        when (parser.localName()) {
+                            "pPr" -> parseParagraphProperties(parser, props, counter)
+                            "r" -> {
+                                val style = RunStyle()
+                                var rEvent = nextXmlToken(parser, counter)
+                                while (rEvent != XmlPullParser.END_DOCUMENT) {
+                                    when (rEvent) {
+                                        XmlPullParser.START_TAG -> {
+                                            when (parser.localName()) {
+                                                "rPr" -> parseRunProperties(parser, style, counter)
+                                                "t" -> collectTextContent(parser, "t", text, counter)
+                                                "br", "cr", "tab" -> {
+                                                    text.append(' ')
+                                                    skipCurrentElement(parser, counter)
+                                                }
+                                                "delText", "instrText" -> skipCurrentElement(parser, counter)
+                                                else -> skipCurrentElement(parser, counter)
+                                            }
+                                        }
+                                        XmlPullParser.END_TAG -> {
+                                            if (parser.localName() == "r") break
+                                        }
+                                    }
+                                    rEvent = nextXmlToken(parser, counter)
+                                }
+                                if (style.bold) anyBold = true
+                                if (style.italic) anyItalic = true
+                                if (firstRunFontSize == null && style.fontSize != null) {
+                                    firstRunFontSize = style.fontSize
+                                }
+                            }
+                            "hyperlink", "sdt", "sdtContent", "fldSimple", "ins", "smartTag" -> {
+                                handleChildren(parser.localName())
+                            }
+                            else -> skipCurrentElement(parser, counter)
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (parser.localName() == endTag) return
+                    }
+                }
+                event = nextXmlToken(parser, counter)
+            }
+        }
+
+        handleChildren("p")
+        return CellParagraphInfo(
+            text = text.toString().trim(),
+            alignment = props.alignment,
+            fontSize = props.pFontSize ?: firstRunFontSize,
+            isBold = props.pBold || anyBold,
+            isItalic = props.pItalic || anyItalic
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Pagination (Explicit Breaks + <=18 Nodes/Page + <=150-Row Table Slices)
+    // -------------------------------------------------------------------------
+
+    private fun paginateItems(
+        items: List<ParsedItem>
+    ): Triple<List<List<ParsedItem>>, List<String>, List<DocumentSessionTocEntry>> {
+        if (items.isEmpty()) {
+            val emptyPage = listOf(
+                ParsedItem.ReadyNode(
+                    DocumentNode.Paragraph(
+                        readingOrder = 0,
+                        text = "No readable content found in DOCX."
+                    )
+                )
+            )
+            return Triple(
+                listOf(emptyPage),
+                listOf("Page 1"),
+                emptyList()
+            )
+        }
+
+        val pages = mutableListOf<MutableList<ParsedItem>>()
+        var currentPage = mutableListOf<ParsedItem>()
+
+        fun flushPageIfNonEmpty() {
+            if (currentPage.isNotEmpty()) {
+                pages.add(currentPage)
+                currentPage = mutableListOf()
+            }
+        }
+
+        for (item in items) {
+            when (item) {
+                is ParsedItem.ExplicitPageBreak -> {
+                    flushPageIfNonEmpty()
+                }
+                is ParsedItem.PendingImage -> {
+                    if (currentPage.size >= MAX_NODES_PER_VIRTUAL_PAGE) {
+                        flushPageIfNonEmpty()
+                    }
+                    currentPage.add(item)
+                }
+                is ParsedItem.ReadyNode -> {
+                    val node = item.node
+                    if (node is DocumentNode.Table && node.rows.size > MAX_TABLE_ROWS_PER_SLICE) {
+                        val slices = sliceOversizedTable(node)
+                        for (slice in slices) {
+                            if (currentPage.isNotEmpty()) {
+                                flushPageIfNonEmpty()
+                            }
+                            currentPage.add(ParsedItem.ReadyNode(slice))
+                            flushPageIfNonEmpty()
+                        }
+                    } else {
+                        if (currentPage.size >= MAX_NODES_PER_VIRTUAL_PAGE) {
+                            flushPageIfNonEmpty()
+                        }
+                        currentPage.add(item)
+                    }
+                }
+            }
+        }
+        flushPageIfNonEmpty()
+
+        if (pages.isEmpty()) {
+            pages.add(
+                mutableListOf(
+                    ParsedItem.ReadyNode(
+                        DocumentNode.Paragraph(
+                            readingOrder = 0,
+                            text = "No readable content found in DOCX."
+                        )
+                    )
+                )
+            )
+        }
+
+        val pageTitles = ArrayList<String>(pages.size)
+        val tocOutline = mutableListOf<DocumentSessionTocEntry>()
+        for (pageIdx in pages.indices) {
+            var pageTitle: String? = null
+            for (item in pages[pageIdx]) {
+                val heading = (item as? ParsedItem.ReadyNode)?.node as? DocumentNode.Heading
+                if (heading != null) {
+                    if (pageTitle == null) pageTitle = heading.text
+                    tocOutline.add(
+                        DocumentSessionTocEntry(
+                            title = heading.text,
+                            pageNumber = pageIdx + 1,
+                            level = heading.level
+                        )
+                    )
+                }
+            }
+            pageTitles.add(pageTitle ?: "Page ${pageIdx + 1}")
+        }
+
+        return Triple(pages, pageTitles, tocOutline)
+    }
+
+    private fun sliceOversizedTable(table: DocumentNode.Table): List<DocumentNode.Table> {
+        val allRows = table.rows
+        if (allRows.size <= MAX_TABLE_ROWS_PER_SLICE) return listOf(table)
+
+        val headerRowCount = allRows.takeWhile { row -> row.cells.any { it.isHeader } }.size
+        val repeatHeaders = headerRowCount in 1 until (MAX_TABLE_ROWS_PER_SLICE / 2)
+        val headerRows = if (repeatHeaders) allRows.subList(0, headerRowCount) else emptyList()
+        val dataStartIdx = if (repeatHeaders) headerRowCount else 0
+        val dataRowsPerSlice = (MAX_TABLE_ROWS_PER_SLICE - headerRows.size).coerceAtLeast(1)
+
+        val slices = mutableListOf<DocumentNode.Table>()
+        var cursor = dataStartIdx
+        while (cursor < allRows.size) {
+            val end = (cursor + dataRowsPerSlice).coerceAtMost(allRows.size)
+            val sliceRows = ArrayList<TableRow>(headerRows.size + (end - cursor))
+            sliceRows.addAll(headerRows)
+            sliceRows.addAll(allRows.subList(cursor, end))
+
+            // Clamp rowSpan so no cell claims to span past its slice boundary
+            val totalSliceRows = sliceRows.size
+            val clamped = sliceRows.mapIndexed { rIdx, row ->
+                val remainingRows = totalSliceRows - rIdx
+                val needsClamp = row.cells.any { it.rowSpan > remainingRows }
+                if (!needsClamp) {
+                    row
+                } else {
+                    TableRow(
+                        row.cells.map { c ->
+                            if (c.rowSpan > remainingRows) c.copy(rowSpan = remainingRows) else c
+                        }
+                    )
+                }
+            }
+
+            slices.add(
+                table.copy(
+                    rows = clamped,
+                    caption = if (slices.isEmpty()) table.caption else table.caption?.let { "$it (continued)" }
+                )
+            )
+            cursor = end
+        }
+        return slices
+    }
+
+    // -------------------------------------------------------------------------
+    // XML Pull Helpers & Security Guards
+    // -------------------------------------------------------------------------
+
+    private fun newXmlPullParser(): XmlPullParser {
+        val parser = try {
+            val factory = XmlPullParserFactory.newInstance().apply {
+                isNamespaceAware = true
+                runCatching { setFeature(FEATURE_PROCESS_DOCDECL, false) }
+            }
+            factory.newPullParser()
+        } catch (t: Throwable) {
+            // In local JVM unit tests, Android's mockable android.jar stubs XmlPullParserFactory.
+            try {
+                val kxmlClass = Class.forName("org.kxml2.io.KXmlParser")
+                kxmlClass.getDeclaredConstructor().newInstance() as XmlPullParser
+            } catch (fallbackErr: Throwable) {
+                throw ParserException("XML pull parser unavailable.", t)
+            }
+        }
+        runCatching { parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true) }
+        runCatching { parser.setFeature(FEATURE_PROCESS_DOCDECL, false) }
+        return parser
+    }
+
+    private suspend fun nextXmlToken(parser: XmlPullParser, counter: IntArray): Int {
+        if ((counter[0]++ and 255) == 0) {
+            currentCoroutineContext().ensureActive()
+        }
+        while (true) {
+            val event = try {
+                parser.nextToken()
+            } catch (e: XmlPullParserException) {
+                throw ParserException("Malformed DOCX XML.", e)
+            }
+            when (event) {
+                XmlPullParser.DOCDECL -> {
+                    throw ParserException("DOCTYPE declarations are not allowed in DOCX XML.")
+                }
+                XmlPullParser.ENTITY_REF -> {
+                    if (parser.text == null) {
+                        throw ParserException("Custom XML entity references are not allowed in DOCX XML.")
+                    }
+                    return XmlPullParser.TEXT
+                }
+                XmlPullParser.CDSECT -> return XmlPullParser.TEXT
+                XmlPullParser.COMMENT,
+                XmlPullParser.IGNORABLE_WHITESPACE,
+                XmlPullParser.PROCESSING_INSTRUCTION -> continue
+                else -> return event
+            }
+        }
+    }
+
+    private suspend fun collectTextContent(
+        parser: XmlPullParser,
+        endTagName: String,
+        out: StringBuilder,
+        counter: IntArray
+    ) {
+        var event = nextXmlToken(parser, counter)
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.TEXT -> out.append(parser.text.orEmpty())
+                XmlPullParser.START_TAG -> skipCurrentElement(parser, counter)
+                XmlPullParser.END_TAG -> if (parser.localName() == endTagName) return
+            }
+            event = nextXmlToken(parser, counter)
+        }
+    }
+
+    private suspend fun skipCurrentElement(parser: XmlPullParser, counter: IntArray) {
+        var depth = 1
+        while (depth > 0) {
+            when (nextXmlToken(parser, counter)) {
+                XmlPullParser.END_DOCUMENT -> return
+                XmlPullParser.START_TAG -> depth++
+                XmlPullParser.END_TAG -> depth--
+            }
+        }
+    }
+
+    private fun XmlPullParser.localName(): String {
+        val raw = name ?: return ""
+        val colon = raw.indexOf(':')
+        return if (colon >= 0) raw.substring(colon + 1) else raw
+    }
+
+    private fun XmlPullParser.attr(localName: String): String? {
+        for (i in 0 until attributeCount) {
+            val attrName = getAttributeName(i) ?: continue
+            val shortName = attrName.substringAfter(':')
+            if (shortName == localName) {
+                return getAttributeValue(i)
+            }
+        }
+        return null
+    }
+
+    private fun XmlPullParser.relAttr(localName: String): String? {
+        var fallback: String? = null
+        for (i in 0 until attributeCount) {
+            val attrName = getAttributeName(i) ?: continue
+            val shortName = attrName.substringAfter(':')
+            if (shortName == localName) {
+                val ns = getAttributeNamespace(i).orEmpty()
+                val prefix = getAttributePrefix(i).orEmpty()
+                if (ns.contains("relationships") || prefix == "r") {
+                    return getAttributeValue(i)
+                }
+                if (fallback == null) {
+                    fallback = getAttributeValue(i)
+                }
+            }
+        }
+        return fallback
+    }
+
+    private fun isToggleEnabled(valAttr: String?): Boolean {
+        if (valAttr.isNullOrEmpty()) return true
+        return valAttr.equals("true", ignoreCase = true) ||
+            valAttr == "1" ||
+            valAttr.equals("on", ignoreCase = true)
+    }
+
+    private fun parseAlignment(valAttr: String?): TextAlignment {
+        return when (valAttr?.lowercase()) {
+            "center" -> TextAlignment.CENTER
+            "right", "end" -> TextAlignment.RIGHT
+            "both", "distribute" -> TextAlignment.JUSTIFY
+            else -> TextAlignment.LEFT
+        }
     }
 
     private fun extractHeadingLevel(styleVal: String?): Int? {
@@ -853,5 +1819,496 @@ class DocxDocumentParser : DocumentParser {
             lower.contains("subtitle") -> 2
             else -> null
         }
+    }
+
+    private fun trimWithOffsets(
+        raw: String,
+        spans: List<InlineSpan>,
+        links: List<InlineLink>
+    ): Triple<String, List<InlineSpan>, List<InlineLink>> {
+        if (raw.isEmpty()) return Triple("", emptyList(), emptyList())
+        var lead = 0
+        while (lead < raw.length && raw[lead].isWhitespace()) lead++
+        var trail = raw.length
+        while (trail > lead && raw[trail - 1].isWhitespace()) trail--
+        val trimmed = raw.substring(lead, trail)
+        if (trimmed.isEmpty()) return Triple("", emptyList(), emptyList())
+
+        val adjSpans = spans.mapNotNull { span ->
+            val ns = (span.start - lead).coerceIn(0, trimmed.length)
+            val ne = (span.end - lead).coerceIn(0, trimmed.length)
+            if (ne > ns) span.copy(start = ns, end = ne) else null
+        }
+        val adjLinks = links.mapNotNull { link ->
+            val ns = (link.start - lead).coerceIn(0, trimmed.length)
+            val ne = (link.end - lead).coerceIn(0, trimmed.length)
+            if (ne > ns) link.copy(start = ns, end = ne) else null
+        }
+        return Triple(trimmed, adjSpans, adjLinks)
+    }
+
+    private fun assignReadingOrder(node: DocumentNode, readingOrder: Int): DocumentNode = when (node) {
+        is DocumentNode.Paragraph -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Heading -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.ListItem -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Link -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Image -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.Table -> node.copy(readingOrder = readingOrder)
+        is DocumentNode.PageBreak -> node.copy(readingOrder = readingOrder)
+    }
+
+    // -------------------------------------------------------------------------
+    // On-Demand Media Streaming & Session Management
+    // -------------------------------------------------------------------------
+
+    private inner class DocxMediaLoader(
+        private val zipFile: ZipFile,
+        private val entryLookup: Map<String, ZipEntry>,
+        private val relsMap: Map<String, RelationshipInfo>,
+        private val mediaCacheDir: File?,
+        private val cumulativeBytes: AtomicLong
+    ) {
+        private val sessionToken = UUID.randomUUID().toString().replace("-", "").take(10)
+        private val cacheLock = Any()
+        private val cachedUris = HashMap<String, String>()
+        private val cachedInMemoryBytes = HashMap<String, ByteArray?>()
+        private var inMemoryBytesUsed = 0L
+
+        fun resolveMediaEntryName(rId: String): String? {
+            val rel = relsMap[rId] ?: return null
+            if (rel.targetMode.equals("External", ignoreCase = true)) return null
+            val rawTarget = rel.target.replace('\\', '/').trim()
+            if (rawTarget.startsWith("http://", ignoreCase = true) ||
+                rawTarget.startsWith("https://", ignoreCase = true)
+            ) {
+                return null
+            }
+
+            val stripped = rawTarget
+                .removePrefix("/")
+                .removePrefix("../")
+                .removePrefix("./")
+
+            val candidates = listOf(
+                if (stripped.startsWith("word/", ignoreCase = true)) stripped else "word/$stripped",
+                stripped,
+                "word/media/${stripped.substringAfterLast('/')}"
+            )
+            for (candidate in candidates) {
+                val entry = entryLookup[candidate.lowercase()]
+                if (entry != null) return entry.name
+            }
+
+            val fileName = stripped.substringAfterLast('/').lowercase()
+            return entryLookup.entries.firstOrNull { (k, _) ->
+                (k.contains("/media/") || k.startsWith("media/")) && k.substringAfterLast('/') == fileName
+            }?.value?.name
+        }
+
+        suspend fun materialize(pending: ParsedItem.PendingImage, readingOrder: Int): DocumentNode.Image {
+            val entryName = pending.mediaZipEntryName
+                ?: return DocumentNode.Image(
+                    readingOrder = readingOrder,
+                    contentDescription = pending.contentDescription,
+                    caption = pending.caption
+                )
+
+            val entry = entryLookup[entryName.replace('\\', '/').trimStart('/').lowercase()]
+                ?: return DocumentNode.Image(
+                    readingOrder = readingOrder,
+                    contentDescription = pending.contentDescription,
+                    caption = pending.caption
+                )
+
+            if (mediaCacheDir != null) {
+                val existingUri = synchronized(cacheLock) { cachedUris[entry.name] }
+                if (existingUri != null) {
+                    return DocumentNode.Image(
+                        readingOrder = readingOrder,
+                        contentDescription = pending.contentDescription,
+                        caption = pending.caption,
+                        imageUri = existingUri,
+                        imageBytes = null
+                    )
+                }
+
+                if (!mediaCacheDir.exists()) {
+                    mediaCacheDir.mkdirs()
+                }
+                val safeFileName = entry.name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val destFile = File(mediaCacheDir, "docx_${sessionToken}_${cachedUris.size}_$safeFileName")
+
+                try {
+                    streamEntryToFile(entry, destFile)
+                } catch (t: Throwable) {
+                    destFile.delete()
+                    throw t
+                }
+
+                val uriString = destFile.toURI().toString()
+                synchronized(cacheLock) {
+                    cachedUris[entry.name] = uriString
+                }
+                return DocumentNode.Image(
+                    readingOrder = readingOrder,
+                    contentDescription = pending.contentDescription,
+                    caption = pending.caption,
+                    imageUri = uriString,
+                    imageBytes = null
+                )
+            } else {
+                val cachedBytes = synchronized(cacheLock) {
+                    if (cachedInMemoryBytes.containsKey(entry.name)) {
+                        return@synchronized cachedInMemoryBytes[entry.name] to true
+                    }
+                    null to false
+                }
+                if (cachedBytes.second) {
+                    return DocumentNode.Image(
+                        readingOrder = readingOrder,
+                        contentDescription = pending.contentDescription,
+                        caption = pending.caption,
+                        imageUri = null,
+                        imageBytes = cachedBytes.first
+                    )
+                }
+
+                val bytes = readBoundedMediaBytes(entry)
+                return DocumentNode.Image(
+                    readingOrder = readingOrder,
+                    contentDescription = pending.contentDescription,
+                    caption = pending.caption,
+                    imageUri = null,
+                    imageBytes = bytes
+                )
+            }
+        }
+
+        private suspend fun streamEntryToFile(entry: ZipEntry, destFile: File) {
+            val buffer = ByteArray(IO_BUFFER_SIZE)
+            synchronized(cacheLock) {
+                openBoundedEntryStream(zipFile, entry, MAX_MEDIA_ENTRY_BYTES, cumulativeBytes).use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+        }
+
+        private suspend fun readBoundedMediaBytes(entry: ZipEntry): ByteArray? {
+            val buffer = ByteArray(IO_BUFFER_SIZE)
+            val result = synchronized(cacheLock) {
+                val remainingRamBudget = MAX_IN_MEMORY_MEDIA_BYTES - inMemoryBytesUsed
+                val baos = if (remainingRamBudget > 0) ByteArrayOutputStream() else null
+                var overRamBudget = baos == null
+                var totalRead = 0L
+
+                openBoundedEntryStream(zipFile, entry, MAX_MEDIA_ENTRY_BYTES, cumulativeBytes).use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        totalRead += read
+                        if (!overRamBudget && baos != null) {
+                            if (inMemoryBytesUsed + totalRead <= MAX_IN_MEMORY_MEDIA_BYTES) {
+                                baos.write(buffer, 0, read)
+                            } else {
+                                overRamBudget = true
+                            }
+                        }
+                    }
+                }
+
+                val finalBytes = if (!overRamBudget && baos != null) {
+                    inMemoryBytesUsed += totalRead
+                    baos.toByteArray()
+                } else {
+                    null
+                }
+                cachedInMemoryBytes[entry.name] = finalBytes
+                finalBytes
+            }
+            currentCoroutineContext().ensureActive()
+            return result
+        }
+    }
+
+    private inner class DocxDocumentSession(
+        override val engineName: String,
+        private val zipFile: ZipFile,
+        private val pages: List<List<ParsedItem>>,
+        override val pageTitles: List<String>,
+        override val tocOutline: List<DocumentSessionTocEntry>,
+        private val mediaLoader: DocxMediaLoader
+    ) : DocumentSession {
+
+        override val totalPages: Int = pages.size.coerceAtLeast(1)
+
+        @Volatile
+        private var closed: Boolean = false
+        private val sessionLock = Any()
+
+        override suspend fun loadPage(pageIndex: Int): List<DocumentNode> = withContext(Dispatchers.IO) {
+            if (closed) {
+                throw IllegalStateException("DocumentSession is closed.")
+            }
+            if (pageIndex !in 0 until totalPages) {
+                throw IndexOutOfBoundsException("pageIndex=$pageIndex out of bounds for totalPages=$totalPages")
+            }
+            currentCoroutineContext().ensureActive()
+
+            val rawItems = pages[pageIndex]
+            val result = ArrayList<DocumentNode>(rawItems.size + 1)
+            var readingOrder = 0
+            result.add(
+                DocumentNode.PageBreak(
+                    readingOrder = readingOrder++,
+                    pageNumber = pageIndex + 1,
+                    totalPages = totalPages
+                )
+            )
+            for (item in rawItems) {
+                currentCoroutineContext().ensureActive()
+                when (item) {
+                    is ParsedItem.ReadyNode -> result.add(assignReadingOrder(item.node, readingOrder++))
+                    is ParsedItem.PendingImage -> result.add(mediaLoader.materialize(item, readingOrder++))
+                    is ParsedItem.ExplicitPageBreak -> Unit
+                }
+            }
+            result
+        }
+
+        override fun close() {
+            synchronized(sessionLock) {
+                if (closed) return
+                closed = true
+                runCatching { zipFile.close() }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Internal Data Structures
+    // -------------------------------------------------------------------------
+
+    private class BoundedZipEntryInputStream(
+        delegate: InputStream,
+        private val entryName: String,
+        private val maxEntryBytes: Long,
+        private val cumulativeCounter: AtomicLong,
+        private val maxCumulativeBytes: Long
+    ) : FilterInputStream(delegate) {
+        private var entryBytesRead: Long = 0L
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b >= 0) {
+                recordBytes(1L)
+            }
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = super.read(b, off, len)
+            if (count > 0) {
+                recordBytes(count.toLong())
+            }
+            return count
+        }
+
+        private fun recordBytes(count: Long) {
+            entryBytesRead += count
+            if (entryBytesRead > maxEntryBytes) {
+                throw ParserException("DOCX entry '$entryName' exceeds maximum allowed uncompressed size.")
+            }
+            if (cumulativeCounter.addAndGet(count) > maxCumulativeBytes) {
+                throw ParserException("DOCX archive exceeds maximum cumulative uncompressed size.")
+            }
+        }
+    }
+
+    private data class RelationshipInfo(
+        val id: String,
+        val target: String,
+        val type: String,
+        val targetMode: String
+    )
+
+    private data class LevelSpec(
+        val numFmt: String?,
+        val start: Int = 1
+    )
+
+    private class NumberingDefinitions(
+        private val abstractNums: Map<String, Map<Int, LevelSpec>>,
+        private val numToAbstract: Map<String, String>,
+        private val numOverrides: Map<String, Map<Int, LevelSpec>>
+    ) {
+        fun isOrdered(numId: String, level: Int): Boolean? {
+            val fmt = resolveSpec(numId, level)?.numFmt?.lowercase() ?: return null
+            return when (fmt) {
+                in ORDERED_NUM_FORMATS -> true
+                "bullet", "none" -> false
+                else -> null
+            }
+        }
+
+        fun startValue(numId: String, level: Int): Int {
+            return resolveSpec(numId, level)?.start ?: 1
+        }
+
+        private fun resolveSpec(numId: String, level: Int): LevelSpec? {
+            val override = numOverrides[numId]?.get(level)
+            val abstractId = numToAbstract[numId]
+            val abstractSpec = abstractId?.let { abstractNums[it]?.get(level) }
+            if (override == null) return abstractSpec
+            return LevelSpec(
+                numFmt = override.numFmt ?: abstractSpec?.numFmt,
+                start = override.start
+            )
+        }
+
+        companion object {
+            val EMPTY = NumberingDefinitions(emptyMap(), emptyMap(), emptyMap())
+        }
+    }
+
+    private class PageBreakEmitState {
+        var justEmittedExplicitBreakWithoutContent: Boolean = false
+
+        fun onBreakEmitted(isExplicitNonRendered: Boolean) {
+            justEmittedExplicitBreakWithoutContent = isExplicitNonRendered
+        }
+
+        fun onContentEmitted() {
+            justEmittedExplicitBreakWithoutContent = false
+        }
+    }
+
+    private data class ParagraphProps(
+        var styleVal: String? = null,
+        var alignment: TextAlignment = TextAlignment.LEFT,
+        var pFontSize: Float? = null,
+        var pBold: Boolean = false,
+        var pItalic: Boolean = false,
+        var numId: String? = null,
+        var ilvl: Int = 0,
+        var pageBreakBefore: Boolean = false,
+        var sectBreakAfter: Boolean = false
+    )
+
+    private data class RunStyle(
+        var bold: Boolean = false,
+        var italic: Boolean = false,
+        var underline: Boolean = false,
+        var strike: Boolean = false,
+        var fontSize: Float? = null
+    )
+
+    private data class RawImageRef(
+        val altText: String?,
+        val rId: String?
+    )
+
+    private class ParagraphAccumulator {
+        val text = StringBuilder()
+        val spans = mutableListOf<InlineSpan>()
+        val links = mutableListOf<InlineLink>()
+        val images = mutableListOf<RawImageRef>()
+        var imageBeforeText: Boolean = false
+        var anyRunBold: Boolean = false
+        var anyRunItalic: Boolean = false
+        var firstRunFontSize: Float? = null
+
+        fun reset() {
+            text.setLength(0)
+            spans.clear()
+            links.clear()
+            images.clear()
+            imageBeforeText = false
+            anyRunBold = false
+            anyRunItalic = false
+            firstRunFontSize = null
+        }
+    }
+
+    private enum class VMergeState {
+        NONE,
+        RESTART,
+        CONTINUE
+    }
+
+    private data class MutableParsedCell(
+        val text: String,
+        val colSpan: Int,
+        var rowSpan: Int,
+        val vMerge: VMergeState,
+        val alignment: TextAlignment,
+        val fontSize: Float?,
+        val isBold: Boolean,
+        val isItalic: Boolean
+    )
+
+    private data class ParsedRowResult(
+        val cells: MutableList<MutableParsedCell>,
+        val isExplicitHeader: Boolean
+    )
+
+    private data class CellParagraphInfo(
+        val text: String,
+        val alignment: TextAlignment,
+        val fontSize: Float?,
+        val isBold: Boolean,
+        val isItalic: Boolean
+    )
+
+    private sealed interface ParsedItem {
+        data class ExplicitPageBreak(val pageNumber: Int) : ParsedItem
+        data class ReadyNode(val node: DocumentNode) : ParsedItem
+        data class PendingImage(
+            val contentDescription: String,
+            val caption: String?,
+            val mediaZipEntryName: String?
+        ) : ParsedItem
+    }
+
+    private data class ParsedDocxArchive(
+        val zipFile: ZipFile,
+        val mediaLoader: DocxMediaLoader,
+        val flatItems: List<ParsedItem>,
+        val totalExplicitPages: Int,
+        val virtualPages: List<List<ParsedItem>>,
+        val pageTitles: List<String>,
+        val tocOutline: List<DocumentSessionTocEntry>
+    )
+
+    private companion object {
+        const val IO_BUFFER_SIZE = 8_192
+        const val FEATURE_PROCESS_DOCDECL = "http://xmlpull.org/v1/doc/features.html#process-docdecl"
+
+        const val MAX_XML_ENTRY_BYTES = 32L * 1024 * 1024
+        const val MAX_MEDIA_ENTRY_BYTES = 10L * 1024 * 1024
+        const val MAX_CUMULATIVE_UNCOMPRESSED_BYTES = 100L * 1024 * 1024
+        const val MAX_IN_MEMORY_MEDIA_BYTES = 24L * 1024 * 1024
+        const val MAX_COMPRESSED_STREAM_BYTES = 128L * 1024 * 1024
+
+        const val MAX_NODES_PER_VIRTUAL_PAGE = 18
+        const val MAX_TABLE_ROWS_PER_SLICE = 150
+
+        val ORDERED_NUM_FORMATS = setOf(
+            "decimal",
+            "decimalzero",
+            "lowerletter",
+            "upperletter",
+            "lowerroman",
+            "upperroman",
+            "ordinal",
+            "cardinaltext",
+            "ordinaltext"
+        )
     }
 }

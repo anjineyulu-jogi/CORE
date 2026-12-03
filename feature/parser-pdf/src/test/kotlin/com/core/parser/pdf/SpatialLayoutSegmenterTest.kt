@@ -825,6 +825,136 @@ class SpatialLayoutSegmenterTest {
         val paragraph = nodes[1] as DocumentNode.Paragraph
         assertTrue("Paragraph text must not be empty", paragraph.text.contains("fiscal allocations"))
     }
+
+    @Test
+    fun testNegativeNumbersAndRangesDoNotLoseSignOrBecomeBullets() {
+        val lines = listOf(
+            createLine("-12.5%", x = 50f, y = 100f, width = 60f, height = 12f, fontSize = 11f),
+            createLine("-42", x = 50f, y = 140f, width = 30f, height = 12f, fontSize = 11f),
+            createLine("-3.1B", x = 50f, y = 180f, width = 45f, height = 12f, fontSize = 11f),
+            createLine("-5 to +5", x = 50f, y = 220f, width = 70f, height = 12f, fontSize = 11f),
+            createLine("- 5 to +5", x = 50f, y = 260f, width = 75f, height = 12f, fontSize = 11f),
+            createLine("- Actual bullet item", x = 50f, y = 300f, width = 180f, height = 12f, fontSize = 11f)
+        )
+
+        val nodes = segmenter.segmentPage(PageSpatialData(0, 600f, 800f, lines), startingReadingOrder = 0)
+        assertEquals(6, nodes.size)
+
+        assertTrue(nodes[0] is DocumentNode.Paragraph)
+        assertEquals("-12.5%", (nodes[0] as DocumentNode.Paragraph).text)
+
+        assertTrue(nodes[1] is DocumentNode.Paragraph)
+        assertEquals("-42", (nodes[1] as DocumentNode.Paragraph).text)
+
+        assertTrue(nodes[2] is DocumentNode.Paragraph)
+        assertEquals("-3.1B", (nodes[2] as DocumentNode.Paragraph).text)
+
+        assertTrue(nodes[3] is DocumentNode.Paragraph)
+        assertEquals("-5 to +5", (nodes[3] as DocumentNode.Paragraph).text)
+
+        assertTrue(nodes[4] is DocumentNode.Paragraph)
+        assertEquals("- 5 to +5", (nodes[4] as DocumentNode.Paragraph).text)
+
+        assertTrue(nodes[5] is DocumentNode.ListItem)
+        assertEquals("Actual bullet item", (nodes[5] as DocumentNode.ListItem).text)
+    }
+
+    @Test
+    fun testPlainNumberedBodyLinesNotPromotedToHeadings() {
+        val lines = listOf(
+            createLine("1. Executive Summary", x = 50f, y = 60f, width = 220f, height = 16f, fontSize = 14f, isBold = true),
+            createLine("Please send correspondence to our office:", x = 50f, y = 100f, width = 320f, height = 12f, fontSize = 11f),
+            createLine("100 Main Street", x = 50f, y = 130f, width = 120f, height = 12f, fontSize = 11f),
+            createLine("2025 Revenue", x = 50f, y = 160f, width = 110f, height = 12f, fontSize = 11f),
+            createLine("2.1 Benchmarks", x = 50f, y = 195f, width = 160f, height = 12f, fontSize = 11f, isBold = true)
+        )
+
+        val nodes = segmenter.segmentPage(PageSpatialData(0, 600f, 800f, lines), startingReadingOrder = 0)
+
+        val headings = nodes.filterIsInstance<DocumentNode.Heading>().map { it.text }
+        assertEquals(listOf("1. Executive Summary", "2.1 Benchmarks"), headings)
+
+        val paragraphs = nodes.filterIsInstance<DocumentNode.Paragraph>().map { it.text }
+        assertTrue(paragraphs.any { it.contains("100 Main Street") })
+        assertTrue(paragraphs.any { it.contains("2025 Revenue") })
+    }
+
+    @Test
+    fun testTwoColumnPreservesShortEndingLinesAndGutterStraddlingCells() {
+        val pageWidth = 600f
+        val lines = listOf(
+            createLine("Research Paper Title", x = 50f, y = 50f, width = 500f, height = 22f, fontSize = 18f, isBold = true),
+            // Row 1: strong 2-col prose
+            createLine("Left column opening sentence of the study.", x = 50f, y = 130f, width = 220f, height = 12f, fontSize = 10f),
+            createLine("Right column opening sentence of the study.", x = 330f, y = 130f, width = 220f, height = 12f, fontSize = 10f),
+            // Row 2: short paragraph-ending line on left (<25 chars) + long right
+            createLine("End.", x = 50f, y = 150f, width = 25f, height = 12f, fontSize = 10f),
+            createLine("Right column continues without interruption.", x = 330f, y = 150f, width = 220f, height = 12f, fontSize = 10f),
+            // Row 3: slightly gutter-straddling left cell (x=50..315, center=182.5 <= gutter ~300) + right cell
+            createLine("Left line slightly crosses the midpoint.", x = 50f, y = 175f, width = 265f, height = 12f, fontSize = 10f),
+            createLine("Right column third line stays on right.", x = 330f, y = 175f, width = 220f, height = 12f, fontSize = 10f),
+            // Row 4: short line on both sides
+            createLine("Done.", x = 50f, y = 200f, width = 30f, height = 12f, fontSize = 10f),
+            createLine("Final.", x = 330f, y = 200f, width = 35f, height = 12f, fontSize = 10f)
+        )
+
+        val nodes = segmenter.segmentPage(PageSpatialData(0, pageWidth, 800f, lines), startingReadingOrder = 0)
+
+        // Must NOT produce any bogus Table
+        assertTrue(nodes.none { it is DocumentNode.Table })
+        assertTrue(nodes[0] is DocumentNode.Heading)
+
+        val paragraphs = nodes.filterIsInstance<DocumentNode.Paragraph>()
+        val combinedText = paragraphs.joinToString("\n") { it.text }
+        assertTrue(combinedText.contains("End."))
+        assertTrue(combinedText.contains("Left line slightly crosses the midpoint."))
+        assertTrue(combinedText.contains("Done."))
+        assertTrue(combinedText.contains("Final."))
+
+        // Verify ALL left column text precedes ALL right column text
+        val lastLeftIdx = combinedText.indexOf("Done.")
+        val firstRightIdx = combinedText.indexOf("Right column opening")
+        assertTrue(
+            "All left column lines must be read before right column starts ($lastLeftIdx < $firstRightIdx)",
+            lastLeftIdx in 0 until firstRightIdx
+        )
+    }
+
+    @Test
+    fun testBuildTableExpandsNumColsInsteadOfDroppingTrailingCells() {
+        val header = createTabularLine(
+            words = listOf(
+                Pair("Col A", 50f),
+                Pair("Col B", 200f),
+                Pair("Col C", 350f)
+            ),
+            y = 100f,
+            isBold = true
+        )
+        // Row 1 omits Col A and shifts cells monotonically: x=200 -> col 1, x=350 -> col 2, x=490 -> col 3 (>= initial numCols 3!)
+        val row1 = createTabularLine(
+            words = listOf(
+                Pair("Val B", 200f),
+                Pair("Val C", 350f),
+                Pair("Trailing D", 490f)
+            ),
+            y = 125f
+        )
+
+        val nodes = segmenter.segmentPage(
+            PageSpatialData(0, 600f, 800f, listOf(header, row1)),
+            startingReadingOrder = 0
+        )
+
+        assertEquals(1, nodes.size)
+        val table = nodes[0] as DocumentNode.Table
+        assertEquals(2, table.rows.size)
+        assertEquals(4, table.rows[0].cells.size)
+        assertEquals(4, table.rows[1].cells.size)
+        assertEquals("Val B", table.rows[1].cells[1].text)
+        assertEquals("Val C", table.rows[1].cells[2].text)
+        assertEquals("Trailing D", table.rows[1].cells[3].text)
+    }
 }
 
 

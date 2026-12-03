@@ -27,7 +27,8 @@ data class TextWord(
     val height: Float,
     val fontSize: Float,
     val isBold: Boolean = false,
-    val isItalic: Boolean = false
+    val isItalic: Boolean = false,
+    val linkUrl: String? = null
 ) {
     val right: Float get() = x + width
     val bottom: Float get() = y + height
@@ -57,10 +58,19 @@ data class VectorLine(
     val isVertical: Boolean
 )
 
+data class PageLinkAnnotation(
+    val url: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
 data class PageSpatialData(
     val pageIndex: Int,
     val pageWidth: Float,
     val pageHeight: Float,
     val lines: List<TextLine>,
-    val vectorLines: List<VectorLine> = emptyList()
+    val vectorLines: List<VectorLine> = emptyList(),
+    val linkAnnotations: List<PageLinkAnnotation> = emptyList()
 )

@@ -2,6 +2,7 @@ package com.core.viewer
 
 import com.core.model.DocumentMeta
 import com.core.model.DocumentNode
+import com.core.parser.api.DocumentSessionTocEntry
 
 /**
  * State representation for the document viewer screen.
@@ -24,7 +25,10 @@ sealed interface DocumentUiState {
      */
     data class Success(
         val meta: DocumentMeta,
-        val nodes: List<DocumentNode>
+        val nodes: List<DocumentNode>,
+        val totalPages: Int = (nodes.filterIsInstance<DocumentNode.PageBreak>().maxOfOrNull { it.totalPages.coerceAtLeast(it.pageNumber) } ?: 1),
+        val loadedPages: Set<Int> = emptySet(),
+        val sessionTocOutline: List<DocumentSessionTocEntry> = emptyList()
     ) : DocumentUiState
 
     /**

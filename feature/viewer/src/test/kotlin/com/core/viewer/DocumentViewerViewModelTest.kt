@@ -1,13 +1,18 @@
 package com.core.viewer
 
+import androidx.lifecycle.ViewModelStore
 import com.core.model.DocumentMeta
 import com.core.model.DocumentNode
 import com.core.model.TableCell
 import com.core.model.TableRow
 import com.core.parser.api.DocumentParser
 import com.core.parser.api.DocumentParserRegistry
+import com.core.parser.api.DocumentSession
+import com.core.parser.api.DocumentSessionTocEntry
+import com.core.parser.api.PagedDocumentParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -15,9 +20,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.InputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -43,6 +52,9 @@ class DocumentViewerViewModelTest {
             )
         )
     }
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private lateinit var viewModel: DocumentViewerViewModel
 
@@ -331,5 +343,194 @@ class DocumentViewerViewModelTest {
         viewModel.playTts()
         assertTrue(spoken.any { it.contains("document Y") })
         assertTrue(spoken.none { it.contains("document X") })
+    }
+
+    private class FakePagedSession(
+        override val totalPages: Int,
+        override val pageTitles: List<String> = emptyList(),
+        override val tocOutline: List<DocumentSessionTocEntry> = emptyList(),
+        private val loadDelayMs: Long = 0L,
+        private val label: String = "Real content"
+    ) : DocumentSession {
+        override val engineName: String = "FAKE_PAGED"
+        val loadedPageIndices = mutableListOf<Int>()
+        var closed: Boolean = false
+            private set
+
+        override suspend fun loadPage(pageIndex: Int): List<DocumentNode> {
+            if (loadDelayMs > 0) delay(loadDelayMs)
+            check(!closed) { "Session was closed before loadPage($pageIndex)" }
+            loadedPageIndices.add(pageIndex)
+            val pageNumber = pageIndex + 1
+            return listOf(
+                DocumentNode.PageBreak(0, pageNumber = pageNumber, totalPages = totalPages),
+                DocumentNode.Paragraph(1, "$label page $pageNumber")
+            )
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private fun createPagedRegistry(
+        expectedMimeType: String,
+        sessionFactory: (File) -> DocumentSession
+    ): DocumentParserRegistry {
+        val parser = object : PagedDocumentParser {
+            override val engineName: String = "FAKE_PAGED"
+            override val supportedMimeTypes: Set<String> = setOf(expectedMimeType)
+            override fun canParse(mimeType: String): Boolean = mimeType == expectedMimeType
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> = emptyList()
+            override suspend fun openSession(file: File, mediaCacheDir: File?): DocumentSession =
+                sessionFactory(file)
+        }
+        return DocumentParserRegistry(listOf(parser), testDispatcher)
+    }
+
+    @Test
+    fun `loadDocumentFromFile loads only initial pages upfront on 200-page document`() = runTest(testDispatcher) {
+        val session = FakePagedSession(
+            totalPages = 200,
+            tocOutline = listOf(DocumentSessionTocEntry("Chapter 50", pageNumber = 50, level = 1))
+        )
+        val registry = createPagedRegistry("test/paged-pdf") { session }
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+        val file = tempFolder.newFile("massive.dat")
+
+        vm.loadDocumentFromFile(DocumentMeta("Massive.pdf", "test/paged-pdf"), file)
+
+        val state = vm.uiState.value as DocumentUiState.Success
+        assertEquals(200, state.totalPages)
+        assertEquals(setOf(1, 2), state.loadedPages)
+        assertEquals(listOf(0, 1), session.loadedPageIndices)
+        assertTrue(vm.isPageLoaded(1))
+        assertTrue(vm.isPageLoaded(2))
+        assertFalse(vm.isPageLoaded(50))
+        assertEquals(1, state.sessionTocOutline.size)
+        assertEquals("Chapter 50", state.sessionTocOutline[0].title)
+        assertTrue(state.nodes.any { it is DocumentNode.Paragraph && it.text == "Loading page 50..." })
+        assertTrue(state.nodes.any { it is DocumentNode.PageBreak && it.pageNumber == 50 && it.totalPages == 200 })
+    }
+
+    @Test
+    fun `ensurePageLoaded lazily loads requested page and prefetches next page`() = runTest(testDispatcher) {
+        val session = FakePagedSession(totalPages = 200)
+        val registry = createPagedRegistry("test/paged-pdf") { session }
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+        val file = tempFolder.newFile("book.dat")
+
+        vm.loadDocumentFromFile(DocumentMeta("Book.pdf", "test/paged-pdf"), file)
+        assertEquals(listOf(0, 1), session.loadedPageIndices)
+
+        vm.ensurePageLoaded(50)
+
+        assertTrue(vm.isPageLoaded(50))
+        assertTrue(vm.isPageLoaded(51))
+        assertFalse(vm.isPageLoaded(49))
+        assertEquals(listOf(0, 1, 49, 50), session.loadedPageIndices)
+
+        val state = vm.uiState.value as DocumentUiState.Success
+        assertEquals(setOf(1, 2, 50, 51), state.loadedPages)
+        assertTrue(state.nodes.any { it is DocumentNode.Paragraph && it.text == "Real content page 50" })
+        assertFalse(state.nodes.any { it is DocumentNode.Paragraph && it.text == "Loading page 50..." })
+
+        // Repeated call for already-loaded page should not re-query session
+        vm.ensurePageLoaded(50)
+        assertEquals(listOf(0, 1, 49, 50), session.loadedPageIndices)
+    }
+
+    @Test
+    fun `loadDocumentFromFile emits sheet headings for unloaded spreadsheet tabs`() = runTest(testDispatcher) {
+        val session = FakePagedSession(
+            totalPages = 4,
+            pageTitles = listOf("Summary", "Sales", "Expenses", "Notes")
+        )
+        val sheetMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        val registry = createPagedRegistry(sheetMime) { session }
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+        val file = tempFolder.newFile("workbook.xlsx")
+
+        vm.loadDocumentFromFile(DocumentMeta("Workbook.xlsx", sheetMime), file)
+
+        val state = vm.uiState.value as DocumentUiState.Success
+        assertEquals(setOf(1, 2), state.loadedPages)
+        assertTrue(state.nodes.any { it is DocumentNode.Heading && it.text == "Sheet: Expenses" })
+        assertTrue(state.nodes.any { it is DocumentNode.Heading && it.text == "Sheet: Notes" })
+    }
+
+    @Test
+    fun `reset and ViewModelStore clear close active DocumentSession`() = runTest(testDispatcher) {
+        val session1 = FakePagedSession(totalPages = 10)
+        val session2 = FakePagedSession(totalPages = 10)
+        var callCount = 0
+        val registry = createPagedRegistry("test/paged-pdf") {
+            callCount++
+            if (callCount == 1) session1 else session2
+        }
+
+        val vm1 = DocumentViewerViewModel(registry, testDispatcher)
+        val file = tempFolder.newFile("doc.dat")
+        vm1.loadDocumentFromFile(DocumentMeta("Doc1.pdf", "test/paged-pdf"), file)
+        assertFalse(session1.closed)
+
+        vm1.reset()
+        assertTrue(session1.closed)
+        assertTrue(vm1.uiState.value is DocumentUiState.Idle)
+
+        val vm2 = DocumentViewerViewModel(registry, testDispatcher)
+        vm2.loadDocumentFromFile(DocumentMeta("Doc2.pdf", "test/paged-pdf"), file)
+        assertFalse(session2.closed)
+
+        val store = ViewModelStore()
+        store.put("viewer", vm2)
+        store.clear()
+        assertTrue(session2.closed)
+    }
+
+    @Test
+    fun `rapid consecutive loadDocumentFromFile cancels and closes prior session without leaks`() = runTest(testDispatcher) {
+        val slowSession = FakePagedSession(totalPages = 50, loadDelayMs = 1000, label = "Slow")
+        val fastSession = FakePagedSession(totalPages = 10, loadDelayMs = 0, label = "Fast")
+        val slowParser = object : PagedDocumentParser {
+            override val engineName: String = "SLOW_PAGED"
+            override val supportedMimeTypes: Set<String> = setOf("test/slow-paged")
+            override fun canParse(mimeType: String): Boolean = mimeType == "test/slow-paged"
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> = emptyList()
+            override suspend fun openSession(file: File, mediaCacheDir: File?): DocumentSession = slowSession
+        }
+        val fastParser = object : PagedDocumentParser {
+            override val engineName: String = "FAST_PAGED"
+            override val supportedMimeTypes: Set<String> = setOf("test/fast-paged")
+            override fun canParse(mimeType: String): Boolean = mimeType == "test/fast-paged"
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> = emptyList()
+            override suspend fun openSession(file: File, mediaCacheDir: File?): DocumentSession = fastSession
+        }
+
+        val registry = DocumentParserRegistry(listOf(slowParser, fastParser), testDispatcher)
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+        val slowFile = tempFolder.newFile("slow.dat")
+        val fastFile = tempFolder.newFile("fast.dat")
+
+        vm.loadDocumentFromFile(DocumentMeta("Slow.pdf", "test/slow-paged"), slowFile)
+        vm.loadDocumentFromFile(DocumentMeta("Fast.pdf", "test/fast-paged"), fastFile)
+
+        assertTrue("Prior session must be closed when superseded", slowSession.closed)
+        assertFalse("Active session must remain open", fastSession.closed)
+        val finalState = vm.uiState.value as DocumentUiState.Success
+        assertEquals("Fast.pdf", finalState.meta.name)
+        assertTrue(finalState.nodes.any { it is DocumentNode.Paragraph && it.text == "Fast page 1" })
+    }
+
+    @Test
+    fun `loadDocumentFromFile falls back to parseFile for non-paged parsers`() = runTest(testDispatcher) {
+        val file = tempFolder.newFile("plain.dat")
+        file.writeText("dummy")
+
+        viewModel.loadDocumentFromFile(DocumentMeta("Plain.docx", "test/mime"), file)
+
+        val state = viewModel.uiState.value as DocumentUiState.Success
+        assertEquals("Plain.docx", state.meta.name)
+        assertTrue(state.nodes.any { it is DocumentNode.Heading && it.text == "Introduction to CORE" })
     }
 }
