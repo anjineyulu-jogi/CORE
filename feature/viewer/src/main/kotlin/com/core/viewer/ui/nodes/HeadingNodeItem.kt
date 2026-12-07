@@ -13,14 +13,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.runtime.remember
 import com.core.model.DocumentNode
 import com.core.model.TextAlignment
 import com.core.viewer.ui.util.buildStyledDocumentText
@@ -45,11 +48,7 @@ fun HeadingNodeItem(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    if (enableHaptics && node.level == 1) {
-        LaunchedEffect(node.readingOrder) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-    }
+    var wasFocused by remember(node.readingOrder) { mutableStateOf(false) }
 
     val (baseSize, fontWeight, topPadding, bottomPadding) = when (node.level) {
         1 -> Quadruple(24.sp, FontWeight.Bold, 18.dp, 8.dp)
@@ -110,6 +109,16 @@ fun HeadingNodeItem(
         color = MaterialTheme.colorScheme.onSurface,
         modifier = modifier
             .fillMaxWidth()
+            .onFocusChanged { focusState ->
+                if (focusState.isFocused && !wasFocused) {
+                    wasFocused = true
+                    if (enableHaptics && node.level == 1) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                } else if (!focusState.isFocused) {
+                    wasFocused = false
+                }
+            }
             .readingCursorHighlight(isActiveCursor = isActiveCursor, onFocused = onFocused)
             .padding(horizontal = 16.dp)
             .padding(top = topPadding * fontScale, bottom = bottomPadding * fontScale)

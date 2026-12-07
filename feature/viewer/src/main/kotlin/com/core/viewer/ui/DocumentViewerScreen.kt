@@ -92,6 +92,7 @@ import com.core.viewer.ui.nodes.readingCursorHighlight
 import com.core.viewer.ui.search.SearchTopBar
 import com.core.viewer.ui.toc.TableOfContentsDrawer
 import com.core.viewer.ui.toc.TocItem
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -104,10 +105,14 @@ import com.core.viewer.ui.navigation.FastScrollScrubber
 import com.core.viewer.ui.navigation.GoToPageDialog
 import com.core.viewer.ui.nodes.PageBreakItem
 import com.core.viewer.ui.nodes.ReaderListEntry
+import com.core.viewer.ui.nodes.TableDisplayMode
 import com.core.viewer.ui.nodes.TableInteractiveViewer
 import com.core.viewer.ui.nodes.TableReaderBanner
-import com.core.viewer.ui.nodes.TableReaderCell
+import com.core.viewer.ui.nodes.TableReaderColumnCard
+import com.core.viewer.ui.nodes.TableReaderGridRow
+import com.core.viewer.ui.nodes.TableReaderLinearRowCard
 import com.core.viewer.ui.nodes.lazyIndexForNode
+import com.core.viewer.ui.nodes.nextMode
 import com.core.viewer.ui.nodes.nodeIndexAtLazy
 import com.core.viewer.ui.nodes.readerListEntries
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -233,7 +238,12 @@ fun DocumentViewerScreen(
     }
 
     val nodes = (uiState as? DocumentUiState.Success)?.nodes ?: emptyList()
-    val readerEntries = remember(nodes) { readerListEntries(nodes) }
+    var tableDisplayModes by remember(activeGeneration) {
+        mutableStateOf<Map<Int, TableDisplayMode>>(emptyMap())
+    }
+    val readerEntries = remember(nodes, tableDisplayModes) {
+        readerListEntries(nodes, tableDisplayModes)
+    }
     val isSpreadsheet = (uiState as? DocumentUiState.Success)?.meta?.isSpreadsheet == true
 
     // Auto-scroll reading canvas whenever the active spoken item is not comfortably inside the safe viewport
@@ -305,7 +315,7 @@ fun DocumentViewerScreen(
         val latestSuccess = viewModel.uiState.value as? DocumentUiState.Success ?: return fallbackNodeIndex
         val latestNodes = latestSuccess.nodes
         if (latestNodes.isEmpty()) return 0
-        val latestEntries = readerListEntries(latestNodes)
+        val latestEntries = readerListEntries(latestNodes, tableDisplayModes)
         val latestPageStarts = buildPageStartIndices(latestNodes)
         val latestSortedPages = latestPageStarts.entries.sortedBy { it.value }
         val resolvedIdx = when {
@@ -1031,6 +1041,10 @@ fun DocumentViewerScreen(
                                         },
                                         reserveScrubberPadding = showScrubber,
                                         userScrollConnection = userScrollConnection,
+                                        onToggleTableDisplayMode = { tableNodeIndex ->
+                                            val currentMode = tableDisplayModes[tableNodeIndex] ?: TableDisplayMode.GRID
+                                            tableDisplayModes = tableDisplayModes + (tableNodeIndex to currentMode.nextMode())
+                                        },
                                         onReadFromHere = { idx ->
                                             isFollowingSpeech = true
                                             manualScrollVersion = 0L
@@ -1159,6 +1173,7 @@ private fun DocumentNodesList(
     onNodeFocused: (Int) -> Unit = {},
     reserveScrubberPadding: Boolean = false,
     userScrollConnection: NestedScrollConnection? = null,
+    onToggleTableDisplayMode: (Int) -> Unit = {},
     onReadFromHere: (Int) -> Unit = {},
     onCopySection: (String) -> Unit = {},
     onShareSection: (String) -> Unit = {},
@@ -1166,6 +1181,7 @@ private fun DocumentNodesList(
 ) {
     if (nodes.isEmpty()) return
     var inspecting by remember { mutableStateOf<Triple<DocumentNode.Table, Int, Int>?>(null) }
+    val tableScrollStates = remember(nodes) { HashMap<Int, ScrollState>() }
     // A one-line page cannot move to the top unless there is a screen of space after it.
     // Without that space, Go to Page 100 stops on an earlier page that still fills the screen.
     val density = LocalDensity.current
@@ -1191,11 +1207,12 @@ private fun DocumentNodesList(
     ) {
         itemsIndexed(
             items = readerEntries,
-            key = { index, entry ->
+            key = { _, entry ->
                 when (entry) {
                     is ReaderListEntry.Block -> "${entry.node.javaClass.simpleName}_${entry.node.readingOrder}_${entry.nodeIndex}"
                     is ReaderListEntry.TableBanner -> "table_banner_${entry.nodeIndex}"
-                    is ReaderListEntry.TableCellEntry -> "table_cell_${entry.nodeIndex}_${entry.rowIndex}_${entry.columnIndex}_$index"
+                    is ReaderListEntry.TableRowEntry -> "table_row_${entry.nodeIndex}_${entry.rowIndex}"
+                    is ReaderListEntry.TableColumnEntry -> "table_col_${entry.nodeIndex}_${entry.columnIndex}"
                 }
             }
         ) { _, entry ->
@@ -1203,21 +1220,54 @@ private fun DocumentNodesList(
                 is ReaderListEntry.TableBanner -> {
                     TableReaderBanner(
                         table = entry.table,
-                        onInspect = { inspecting = Triple(entry.table, 0, 0) }
+                        rowCount = entry.rowCount,
+                        columnCount = entry.columnCount,
+                        displayMode = entry.displayMode,
+                        onCycleDisplayMode = { onToggleTableDisplayMode(entry.nodeIndex) },
+                        onInspect = { inspecting = Triple(entry.table, 0, 0) },
+                        isActiveCursor = activeCursorNodeIndex == entry.nodeIndex,
+                        onFocused = { onNodeFocused(entry.nodeIndex) }
                     )
                 }
-                is ReaderListEntry.TableCellEntry -> {
-                    TableReaderCell(
-                        cell = entry.cell,
-                        rowIndex = entry.rowIndex,
-                        colIndex = entry.columnIndex,
-                        totalCols = entry.columnCount,
-                        headerDescription = entry.header,
-                        fontScale = fontScale,
-                        searchQuery = searchQuery,
-                        onInspect = { row, column ->
-                            inspecting = Triple(entry.table, row, column)
+                is ReaderListEntry.TableRowEntry -> {
+                    when (entry.displayMode) {
+                        TableDisplayMode.GRID -> {
+                            val sharedScrollState = tableScrollStates.getOrPut(entry.nodeIndex) { ScrollState(0) }
+                            TableReaderGridRow(
+                                entry = entry,
+                                sharedScrollState = sharedScrollState,
+                                fontScale = fontScale,
+                                searchQuery = searchQuery,
+                                onInspectCell = { row, column ->
+                                    inspecting = Triple(entry.table, row, column)
+                                },
+                                onFocused = { onNodeFocused(entry.nodeIndex) }
+                            )
                         }
+                        TableDisplayMode.ROW_WISE -> {
+                            TableReaderLinearRowCard(
+                                entry = entry,
+                                fontScale = fontScale,
+                                onInspectRow = { row ->
+                                    inspecting = Triple(entry.table, row, 0)
+                                },
+                                onFocused = { onNodeFocused(entry.nodeIndex) }
+                            )
+                        }
+                        TableDisplayMode.COLUMN_WISE -> Unit
+                    }
+                }
+                is ReaderListEntry.TableColumnEntry -> {
+                    TableReaderColumnCard(
+                        header = entry.header,
+                        valuesSummary = entry.valuesSummary,
+                        columnIndex = entry.columnIndex,
+                        columnCount = entry.columnCount,
+                        fontScale = fontScale,
+                        onInspectColumn = { col ->
+                            inspecting = Triple(entry.table, 0, col)
+                        },
+                        onFocused = { onNodeFocused(entry.nodeIndex) }
                     )
                 }
                 is ReaderListEntry.Block -> {
