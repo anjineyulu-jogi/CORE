@@ -32,6 +32,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -113,13 +115,47 @@ fun FastScrollScrubber(
             }
         }
 
-        // Draggable vertical track and thumb on right edge
+        // Draggable vertical track and thumb on right edge (>= 48dp touch hit target)
         BoxWithConstraints(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(28.dp)
+                .width(48.dp)
                 .padding(vertical = 48.dp)
+                .pointerInput(totalItems) {
+                    val thumbHeightPx = 44.dp.toPx()
+                    val travelRangePx = (size.height.toFloat() - thumbHeightPx).coerceAtLeast(1f)
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            val frac = ((offset.y - (thumbHeightPx / 2f)) / travelRangePx).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            onScrollToFraction(frac)
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val frac = ((change.position.y - (thumbHeightPx / 2f)) / travelRangePx).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            onScrollToFraction(frac)
+                        }
+                    )
+                }
+                .clearAndSetSemantics {
+                    contentDescription = "Fast scroll slider, Page $currentPage of $totalPages"
+                    stateDescription = "Page $currentPage of $totalPages"
+                    setProgress { targetFraction ->
+                        val clamped = targetFraction.coerceIn(0f, 1f)
+                        dragFraction = clamped
+                        onScrollToFraction(clamped)
+                        true
+                    }
+                }
         ) {
             val trackHeightPx = constraints.maxHeight.toFloat()
             val thumbHeightDp = 44.dp
@@ -129,7 +165,8 @@ fun FastScrollScrubber(
             // Scrubber Track Line
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
                     .width(3.dp)
                     .fillMaxHeight()
                     .background(
@@ -144,40 +181,15 @@ fun FastScrollScrubber(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(x = 0, y = thumbOffset) }
-                    .align(Alignment.TopCenter)
-                    .size(width = 24.dp, height = thumbHeightDp)
-                    .shadow(4.dp, RoundedCornerShape(12.dp))
-                    .clip(RoundedCornerShape(12.dp))
+                    .align(Alignment.TopEnd)
+                    .padding(end = 2.dp)
+                    .size(width = 20.dp, height = thumbHeightDp)
+                    .shadow(4.dp, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (isDragging) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
                     )
-                    .pointerInput(totalItems) {
-                        detectVerticalDragGestures(
-                            onDragStart = { offset ->
-                                isDragging = true
-                                val frac = (offset.y / travelRangePx).coerceIn(0f, 1f)
-                                dragFraction = frac
-                                onScrollToFraction(frac)
-                            },
-                            onDragEnd = {
-                                isDragging = false
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                            },
-                            onVerticalDrag = { change, _ ->
-                                change.consume()
-                                val newY = (thumbOffset + change.position.y - (thumbHeightPx / 2f)).coerceIn(0f, travelRangePx)
-                                val frac = (newY / travelRangePx).coerceIn(0f, 1f)
-                                dragFraction = frac
-                                onScrollToFraction(frac)
-                            }
-                        )
-                    }
-                    .clearAndSetSemantics {
-                        contentDescription = "Fast scroll slider, Page $currentPage of $totalPages"
-                    }
             )
         }
     }

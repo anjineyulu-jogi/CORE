@@ -49,8 +49,10 @@ class TtsModelManager(
     private val activeDownloadJobs = mutableMapOf<String, Job>()
 
     init {
-        // Initialize state for all catalog models
-        refreshAllStates()
+        // Scan filesDir off the Main Thread to prevent disk I/O stalls on Activity creation/rotation.
+        scope.launch(Dispatchers.IO) {
+            refreshAllStates()
+        }
     }
 
     fun refreshAllStates() {

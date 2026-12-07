@@ -40,6 +40,8 @@ fun HeadingNodeItem(
     onReadFromHere: (() -> Unit)? = null,
     onCopyText: (() -> Unit)? = null,
     onShareText: (() -> Unit)? = null,
+    isActiveCursor: Boolean = false,
+    onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -108,6 +110,7 @@ fun HeadingNodeItem(
         color = MaterialTheme.colorScheme.onSurface,
         modifier = modifier
             .fillMaxWidth()
+            .readingCursorHighlight(isActiveCursor = isActiveCursor, onFocused = onFocused)
             .padding(horizontal = 16.dp)
             .padding(top = topPadding * fontScale, bottom = bottomPadding * fontScale)
             .clearAndSetSemantics {

@@ -533,4 +533,130 @@ class DocumentViewerViewModelTest {
         assertEquals("Plain.docx", state.meta.name)
         assertTrue(state.nodes.any { it is DocumentNode.Heading && it.text == "Introduction to CORE" })
     }
+
+    @Test
+    fun `documentGeneration increments monotonically across loads and stays stable across lazy page loads`() = runTest(testDispatcher) {
+        val session = FakePagedSession(totalPages = 10)
+        val registry = createPagedRegistry("test/paged-pdf") { session }
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+        val file = tempFolder.newFile("paged.dat")
+
+        vm.loadDocument(DocumentMeta("First.doc", "test/paged-pdf", documentId = "id-1")) {
+            "dummy".byteInputStream()
+        }
+        val gen1 = (vm.uiState.value as DocumentUiState.Success).documentGeneration
+        assertTrue(gen1 > 0L)
+
+        vm.openPreparedDocument(
+            DocumentMeta("Second.ocr", "application/x-core-ocr", documentId = "id-2"),
+            listOf(DocumentNode.Paragraph(0, "Scan text"))
+        )
+        val gen2 = (vm.uiState.value as DocumentUiState.Success).documentGeneration
+        assertTrue(gen2 > gen1)
+
+        vm.loadDocumentFromFile(DocumentMeta("Third.pdf", "test/paged-pdf", documentId = "id-3"), file)
+        val gen3 = (vm.uiState.value as DocumentUiState.Success).documentGeneration
+        assertTrue(gen3 > gen2)
+
+        vm.ensurePageLoaded(5)
+        val gen3AfterLazyLoad = (vm.uiState.value as DocumentUiState.Success).documentGeneration
+        assertEquals(gen3, gen3AfterLazyLoad)
+    }
+
+    @Test
+    fun `readingCursor updates with clamping and resets on rapid file switches`() = runTest(testDispatcher) {
+        viewModel.loadDocument(DocumentMeta("DocA.doc", "test/mime", documentId = "doc-a")) {
+            "dummy".byteInputStream()
+        }
+        assertEquals(ReadingCursorState(0, 1, CursorSource.INITIAL), viewModel.readingCursor.value)
+
+        viewModel.updateReadingCursor(nodeIndex = 3, pageNumber = 1, source = CursorSource.TALKBACK_FOCUS)
+        assertEquals(ReadingCursorState(3, 1, CursorSource.TALKBACK_FOCUS), viewModel.readingCursor.value)
+
+        // Out-of-bounds node index is clamped cleanly
+        viewModel.updateReadingCursor(nodeIndex = 999, pageNumber = 99, source = CursorSource.JUMP)
+        val stateA = viewModel.uiState.value as DocumentUiState.Success
+        assertEquals(stateA.nodes.lastIndex, viewModel.readingCursor.value.nodeIndex)
+        assertEquals(stateA.totalPages, viewModel.readingCursor.value.pageNumber)
+        assertEquals(CursorSource.JUMP, viewModel.readingCursor.value.source)
+
+        // Rapid switch to a new document must reset readingCursor back to (0, 1, INITIAL)
+        viewModel.loadDocument(DocumentMeta("DocB.doc", "test/mime", documentId = "doc-b")) {
+            "dummy".byteInputStream()
+        }
+        assertEquals(ReadingCursorState(0, 1, CursorSource.INITIAL), viewModel.readingCursor.value)
+    }
+
+    @Test
+    fun `ensurePageBreaks preserves max totalPages across explicit PageBreak nodes`() = runTest(testDispatcher) {
+        val parser = object : DocumentParser {
+            override val engineName: String = "PARTIAL_BREAKS"
+            override val supportedMimeTypes: Set<String> = setOf("test/partial")
+            override fun canParse(mimeType: String): Boolean = mimeType == "test/partial"
+            override suspend fun parse(inputStream: InputStream): List<DocumentNode> = listOf(
+                DocumentNode.PageBreak(0, pageNumber = 1, totalPages = 4),
+                DocumentNode.Paragraph(1, "Body on page 1")
+            )
+        }
+        val registry = DocumentParserRegistry(listOf(parser), testDispatcher)
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+
+        vm.loadDocument(DocumentMeta("Partial.pdf", "test/partial")) { "dummy".byteInputStream() }
+        val state = vm.uiState.value as DocumentUiState.Success
+        assertEquals(4, state.totalPages)
+        val firstBreak = state.nodes.first() as DocumentNode.PageBreak
+        assertEquals(4, firstBreak.totalPages)
+    }
+
+    @Test
+    fun `awaitPageLoaded and page-relative bookmark anchors prevent index drift when earlier pages load`() = runTest(testDispatcher) {
+        val multiNodeSession = object : DocumentSession {
+            override val engineName: String = "MULTI_NODE"
+            override val totalPages: Int = 40
+            override suspend fun loadPage(pageIndex: Int): List<DocumentNode> {
+                val pageNumber = pageIndex + 1
+                return listOf(
+                    DocumentNode.PageBreak(0, pageNumber = pageNumber, totalPages = totalPages),
+                    DocumentNode.Heading(1, "Section P$pageNumber", level = 1),
+                    DocumentNode.Paragraph(2, "First body on page $pageNumber"),
+                    DocumentNode.Paragraph(3, "Target anchor on page $pageNumber"),
+                    DocumentNode.Paragraph(4, "Tail on page $pageNumber")
+                )
+            }
+            override fun close() {}
+        }
+        val registry = createPagedRegistry("test/multi-paged") { multiNodeSession }
+        val vm = DocumentViewerViewModel(registry, testDispatcher)
+        val file = tempFolder.newFile("manual.txt")
+
+        vm.loadDocumentFromFile(DocumentMeta("manual.txt", "test/multi-paged", documentId = "doc-manual"), file)
+        vm.awaitPageLoaded(21)
+
+        val stateBeforeShift = vm.uiState.value as DocumentUiState.Success
+        assertTrue(21 in stateBeforeShift.loadedPages)
+        val anchorIdxBefore = stateBeforeShift.nodes.indexOfFirst {
+            it is DocumentNode.Paragraph && it.text == "Target anchor on page 21"
+        }
+        assertTrue(anchorIdxBefore > 0)
+
+        vm.addBookmark(anchorIdxBefore, "Target anchor on page 21")
+        val savedBookmark = vm.bookmarks.value.last()
+        assertEquals(21, savedBookmark.pageNumber)
+        assertEquals(3, savedBookmark.pageNodeOffset)
+
+        // Now load earlier pages (10, 15) which expands placeholders before Page 21 and shifts global indices
+        vm.awaitPageLoaded(10)
+        vm.awaitPageLoaded(15)
+        val stateAfterShift = vm.uiState.value as DocumentUiState.Success
+        val resolvedIdxAfter = vm.resolveNodeIndexForAnchor(
+            nodes = stateAfterShift.nodes,
+            pageNumber = savedBookmark.pageNumber,
+            pageNodeOffset = savedBookmark.pageNodeOffset,
+            fallbackNodeIndex = savedBookmark.nodeIndex,
+            snippet = savedBookmark.snippet
+        )
+        val resolvedNode = stateAfterShift.nodes[resolvedIdxAfter] as DocumentNode.Paragraph
+        assertTrue(resolvedIdxAfter > anchorIdxBefore)
+        assertEquals("Target anchor on page 21", resolvedNode.text)
+    }
 }

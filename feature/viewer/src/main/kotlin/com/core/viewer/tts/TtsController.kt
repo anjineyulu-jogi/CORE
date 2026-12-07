@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import com.core.model.DocumentNode
 import com.core.model.TableSpeech
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 data class TtsVoiceInfo(
@@ -103,6 +105,8 @@ class AndroidTtsController(
     private var isDocumentPlaying: Boolean = false
     private var isSeeking: Boolean = false
     private var currentUtteranceId: String? = null
+    @Volatile
+    private var cachedVoicesByName: Map<String, Voice> = emptyMap()
 
     init {
         try {
@@ -227,15 +231,32 @@ class AndroidTtsController(
                 }
             })
 
-            val defaultLocale = tts.defaultVoice?.locale ?: tts.voice?.locale ?: tts.language ?: Locale.getDefault()
-            val defaultVoiceName = tts.defaultVoice?.name ?: tts.voice?.name ?: ""
+            val defaultVoiceObj = try { tts.defaultVoice ?: tts.voice } catch (_: Exception) { null }
+            val defaultLocale = try { defaultVoiceObj?.locale ?: tts.language ?: Locale.getDefault() } catch (_: Exception) { Locale.getDefault() }
+            val defaultVoiceName = defaultVoiceObj?.name ?: ""
+            val currentRate = _state.value.rate
+            val currentPitch = _state.value.pitch
 
-            // Query all available voices from the system TTS engine
-            val systemVoices = try {
-                tts.voices?.map { voice ->
-                    val loc = voice.locale ?: Locale.getDefault()
+            isInitialized = true
+            tts.setSpeechRate(currentRate)
+            tts.setPitch(currentPitch)
+
+            // Map and sort potentially hundreds of system voices off the Main Thread so Activity
+            // recreation / rotation never blocks FocusEvent or input dispatching.
+            scope.launch(Dispatchers.Default) {
+                val rawVoices = try {
+                    tts.voices?.toList().orEmpty()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to load voices from engine", e)
+                    emptyList()
+                }
+                val displayLocale = Locale.getDefault()
+                val byName = HashMap<String, Voice>(rawVoices.size)
+                val systemVoices = rawVoices.map { voice ->
+                    byName[voice.name] = voice
+                    val loc = voice.locale ?: displayLocale
                     val langTag = loc.toLanguageTag()
-                    val langDisplay = loc.getDisplayName(Locale.getDefault()).ifBlank { loc.displayLanguage }
+                    val langDisplay = loc.getDisplayName(displayLocale).ifBlank { loc.displayLanguage }
                     val country = loc.displayCountry.ifBlank { loc.country.ifBlank { "Standard" } }
                     val variant = voice.name.substringAfterLast("-", voice.name)
                     val isDef = voice.name == defaultVoiceName || (defaultVoiceName.isBlank() && loc.language.equals(defaultLocale.language, ignoreCase = true) && loc.country.equals(defaultLocale.country, ignoreCase = true))
@@ -247,48 +268,52 @@ class AndroidTtsController(
                         languageDisplayName = langDisplay,
                         isDefault = isDef
                     )
-                }?.sortedWith(
+                }.sortedWith(
                     compareByDescending<TtsVoiceInfo> { it.isDefault }
                         .thenByDescending { it.languageCode.equals(defaultLocale.language, ignoreCase = true) }
                         .thenBy { it.languageDisplayName }
                         .thenBy { it.displayName }
-                ) ?: emptyList()
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to load voices from engine", e)
-                emptyList()
-            }
-
-            val finalVoices = if (systemVoices.isNotEmpty()) {
-                systemVoices
-            } else {
-                listOf(
-                    TtsVoiceInfo(
-                        name = "",
-                        locale = defaultLocale.toLanguageTag(),
-                        displayName = "Default System Voice",
-                        languageCode = defaultLocale.language,
-                        languageDisplayName = defaultLocale.getDisplayName(Locale.getDefault()),
-                        isDefault = true
-                    )
                 )
-            }
 
-            val initialVoice = if (_state.value.selectedVoiceName.isNotBlank() && finalVoices.any { it.name == _state.value.selectedVoiceName }) {
-                _state.value.selectedVoiceName
-            } else {
-                defaultVoiceName.ifBlank { finalVoices.firstOrNull()?.name ?: "" }
-            }
+                val finalVoices = if (systemVoices.isNotEmpty()) {
+                    systemVoices
+                } else {
+                    listOf(
+                        TtsVoiceInfo(
+                            name = "",
+                            locale = defaultLocale.toLanguageTag(),
+                            displayName = "Default System Voice",
+                            languageCode = defaultLocale.language,
+                            languageDisplayName = defaultLocale.getDisplayName(displayLocale),
+                            isDefault = true
+                        )
+                    )
+                }
 
-            isInitialized = true
-            tts.setSpeechRate(_state.value.rate)
-            tts.setPitch(_state.value.pitch)
-            tts.speak(" ", TextToSpeech.QUEUE_FLUSH, Bundle(), "warmup")
-            _state.value = _state.value.copy(
-                isAvailable = true,
-                availableVoices = finalVoices,
-                selectedVoiceName = initialVoice
-            )
-            Log.i(TAG, "TextToSpeech engine initialized successfully with ${finalVoices.size} voices (default: $initialVoice).")
+                withContext(Dispatchers.Main) {
+                    if (!isInitialized || textToSpeech !== tts) return@withContext
+                    cachedVoicesByName = byName
+                    val initialVoice = if (_state.value.selectedVoiceName.isNotBlank() && finalVoices.any { it.name == _state.value.selectedVoiceName }) {
+                        _state.value.selectedVoiceName
+                    } else {
+                        defaultVoiceName.ifBlank { finalVoices.firstOrNull()?.name ?: "" }
+                    }
+                    if (initialVoice.isNotBlank()) {
+                        byName[initialVoice]?.let { v ->
+                            try {
+                                tts.voice = v
+                                tts.language = v.locale
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    _state.value = _state.value.copy(
+                        isAvailable = true,
+                        availableVoices = finalVoices,
+                        selectedVoiceName = initialVoice
+                    )
+                    Log.i(TAG, "TextToSpeech engine initialized successfully with ${finalVoices.size} voices (default: $initialVoice).")
+                }
+            }
         } else {
             Log.e(TAG, "TextToSpeech initialization failed with status: $status")
             _state.value = _state.value.copy(
@@ -476,7 +501,7 @@ class AndroidTtsController(
         _state.value = _state.value.copy(selectedVoiceName = voiceName)
         if (isInitialized && voiceName.isNotBlank()) {
             try {
-                val voice = textToSpeech?.voices?.firstOrNull { it.name == voiceName }
+                val voice = cachedVoicesByName[voiceName] ?: textToSpeech?.voices?.firstOrNull { it.name == voiceName }
                 if (voice != null) {
                     textToSpeech?.voice = voice
                     textToSpeech?.language = voice.locale

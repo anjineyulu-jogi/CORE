@@ -32,6 +32,8 @@ fun ParagraphNodeItem(
     onReadFromHere: (() -> Unit)? = null,
     onCopyText: (() -> Unit)? = null,
     onShareText: (() -> Unit)? = null,
+    isActiveCursor: Boolean = false,
+    onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val rawFontSize = node.fontSize ?: 15f
@@ -86,6 +88,7 @@ fun ParagraphNodeItem(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
             .fillMaxWidth()
+            .readingCursorHighlight(isActiveCursor = isActiveCursor, onFocused = onFocused)
             .padding(horizontal = 16.dp, vertical = (6f * fontScale).dp)
             .semantics {
                 if (a11yActions.isNotEmpty()) {

@@ -38,6 +38,8 @@ import com.core.model.DocumentNode
 fun ImageNodeItem(
     node: DocumentNode.Image,
     fontScale: Float = 1.0f,
+    isActiveCursor: Boolean = false,
+    onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val altText = node.contentDescription.ifBlank { "Embedded document image" }
@@ -46,6 +48,7 @@ fun ImageNodeItem(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .readingCursorHighlight(isActiveCursor = isActiveCursor, onFocused = onFocused)
             .padding(horizontal = 16.dp, vertical = (10f * fontScale).dp)
             .clearAndSetSemantics {
                 contentDescription = talkBackAnnouncement

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -52,9 +53,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,12 +83,15 @@ import com.core.app.ui.bookmarks.BookmarksScreen
 import com.core.app.ui.ocr.OcrScreen
 import com.core.app.ui.home.HomeScreen
 import com.core.app.ui.library.LibraryScreen
+import com.core.model.DocumentMeta
+import com.core.viewer.BookmarkItem
 import com.core.viewer.DocumentUiState
 import com.core.app.ui.settings.SettingsScreen
 import com.core.app.ui.settings.SettingsSubgroup
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.tts.TtsModelManager
 import com.core.viewer.ui.DocumentViewerScreen
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 /**
@@ -112,7 +118,7 @@ fun AppNavigationShell(
     preferencesRepository: UserPreferencesRepository,
     bookmarkRepository: BookmarkRepository,
     onSelectDocumentClick: () -> Unit,
-    onOpenLibraryRecord: (DocumentRecord) -> Unit,
+    onOpenLibraryRecord: (DocumentRecord, Int?) -> Unit,
     onLoadDemoDocxClick: () -> Unit = {},
     onLoadDemoPdfClick: () -> Unit = {},
     onGrantStoragePermissionClick: () -> Unit = {},
@@ -130,13 +136,47 @@ fun AppNavigationShell(
     val context = LocalContext.current
     val appVersion = remember(context) { installedVersionName(context) }
 
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
-    var showSettings by remember { mutableStateOf(false) }
-    var activeSettingsSubgroup by remember { mutableStateOf<SettingsSubgroup?>(null) }
-    var showAboutDialog by remember { mutableStateOf(false) }
-    var showBugReportDialog by remember { mutableStateOf(false) }
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var activeSettingsSubgroup by rememberSaveable { mutableStateOf<SettingsSubgroup?>(null) }
+    var showAboutDialog by rememberSaveable { mutableStateOf(false) }
+    var showBugReportDialog by rememberSaveable { mutableStateOf(false) }
 
-    var targetScrollNodeIndex by remember { mutableStateOf<Int?>(null) }
+    var targetScrollNodeIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var targetScrollPage by rememberSaveable { mutableStateOf<Int?>(null) }
+    var targetScrollPageOffset by rememberSaveable { mutableStateOf(-1) }
+    var targetScrollSnippet by rememberSaveable { mutableStateOf<String?>(null) }
+    var targetScrollToken by rememberSaveable { mutableLongStateOf(0L) }
+    var lastAutoSwitchedGeneration by rememberSaveable { mutableLongStateOf(0L) }
+
+    fun requestScrollTo(
+        nodeIndex: Int,
+        pageNumber: Int? = null,
+        pageOffset: Int = -1,
+        snippet: String? = null
+    ) {
+        targetScrollNodeIndex = nodeIndex
+        targetScrollPage = pageNumber
+        targetScrollPageOffset = pageOffset
+        targetScrollSnippet = snippet
+        targetScrollToken++
+    }
+
+    fun clearScrollRequest() {
+        targetScrollNodeIndex = null
+        targetScrollPage = null
+        targetScrollPageOffset = -1
+        targetScrollSnippet = null
+    }
+
+    val activeDocumentGeneration = when (val state = uiState) {
+        is DocumentUiState.Success -> state.documentGeneration
+        is DocumentUiState.Loading -> state.documentGeneration
+        else -> 0L
+    }
+    val readerListState = rememberSaveable(activeDocumentGeneration, saver = LazyListState.Saver) {
+        LazyListState()
+    }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -172,12 +212,21 @@ fun AppNavigationShell(
         }
     }
 
-    // Automatically switch to Reader when a document starts loading, is loaded, or errors
+    // Automatically switch to Reader whenever a new document generation starts loading or opens,
+    // clearing Settings / off-Reader tabs without re-triggering on rotation or Error.
     LaunchedEffect(uiState) {
-        if (uiState is DocumentUiState.Loading || uiState is DocumentUiState.Success || uiState is DocumentUiState.Error) {
-            if (currentTab == AppTab.HOME || currentTab == AppTab.LIBRARY) {
-                currentTab = AppTab.READER
-            }
+        val stateGeneration = when (val state = uiState) {
+            is DocumentUiState.Loading -> state.documentGeneration
+            is DocumentUiState.Success -> state.documentGeneration
+            else -> 0L
+        }
+        if (shouldAutoSwitchToReader(uiState, lastAutoSwitchedGeneration)) {
+            lastAutoSwitchedGeneration = stateGeneration
+            showSettings = false
+            activeSettingsSubgroup = null
+            currentTab = AppTab.READER
+        } else if (stateGeneration > lastAutoSwitchedGeneration) {
+            lastAutoSwitchedGeneration = stateGeneration
         }
     }
 
@@ -460,10 +509,18 @@ fun AppNavigationShell(
                                 uiState = uiState,
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onResumeReadingClick = {
-                                    val currentDocName = (uiState as? DocumentUiState.Success)?.meta?.name
-                                    val record = libraryRecords.find { it.displayName == currentDocName }
-                                    if (record != null && record.lastReadNodeIndex > 0) {
-                                        targetScrollNodeIndex = record.lastReadNodeIndex
+                                    val activeMeta = (uiState as? DocumentUiState.Success)?.meta
+                                    val record = findActiveRecord(libraryRecords, activeMeta)
+                                    if (readerListState.firstVisibleItemIndex == 0 &&
+                                        readerListState.firstVisibleItemScrollOffset == 0 &&
+                                        record != null &&
+                                        (record.lastReadNodeIndex > 0 || record.lastReadPage > 1)
+                                    ) {
+                                        requestScrollTo(
+                                            nodeIndex = record.lastReadNodeIndex,
+                                            pageNumber = record.lastReadPage,
+                                            pageOffset = record.lastReadPageOffset
+                                        )
                                     }
                                     currentTab = AppTab.READER
                                 },
@@ -477,8 +534,16 @@ fun AppNavigationShell(
                             LibraryScreen(
                                 records = libraryRecords,
                                 onOpenRecord = { record ->
-                                    onOpenLibraryRecord(record)
-                                    targetScrollNodeIndex = record.lastReadNodeIndex
+                                    onOpenLibraryRecord(record, null)
+                                    if (record.lastReadNodeIndex > 0 || record.lastReadPage > 1) {
+                                        requestScrollTo(
+                                            nodeIndex = record.lastReadNodeIndex,
+                                            pageNumber = record.lastReadPage,
+                                            pageOffset = record.lastReadPageOffset
+                                        )
+                                    } else {
+                                        clearScrollRequest()
+                                    }
                                     currentTab = AppTab.READER
                                 },
                                 onDeleteRecord = { id ->
@@ -489,20 +554,35 @@ fun AppNavigationShell(
                         }
 
                         AppTab.READER -> {
-                            val currentDocName = (uiState as? DocumentUiState.Success)?.meta?.name
-                            val activeRecord = libraryRecords.find { it.displayName == currentDocName }
+                            val activeSuccess = uiState as? DocumentUiState.Success
+                            val activeMeta = activeSuccess?.meta
+                            val activeRecord = findActiveRecord(libraryRecords, activeMeta)
                             DocumentViewerScreen(
                                 viewModel = viewModel,
+                                listState = readerListState,
                                 seekStep = userPrefs.ttsSeekStep,
                                 onSelectDocumentClick = onSelectDocumentClick,
                                 onNavigateUp = { currentTab = AppTab.HOME },
                                 scrollToIndex = targetScrollNodeIndex,
-                                onScrollToHandled = { targetScrollNodeIndex = null },
+                                scrollTargetPage = targetScrollPage,
+                                scrollTargetPageOffset = targetScrollPageOffset,
+                                scrollTargetSnippet = targetScrollSnippet,
+                                scrollRequestToken = targetScrollToken,
+                                onScrollToHandled = { clearScrollRequest() },
                                 initialNodeIndex = activeRecord?.lastReadNodeIndex,
+                                initialPageNumber = activeRecord?.lastReadPage,
+                                initialPageOffset = activeRecord?.lastReadPageOffset ?: -1,
                                 onReadingPositionChanged = { nodeIndex, page ->
-                                    activeRecord?.let { rec ->
-                                        coroutineScope.launch {
-                                            historyRepository.updateReadingPosition(rec.id, nodeIndex, page)
+                                    val targetId = activeRecord?.id ?: activeMeta?.documentId ?: activeMeta?.name
+                                    if (!targetId.isNullOrBlank()) {
+                                        val latestNodes = (viewModel.uiState.value as? DocumentUiState.Success)?.nodes
+                                        val pageOffset = if (latestNodes != null) {
+                                            viewModel.pageAnchorForNode(latestNodes, nodeIndex).second
+                                        } else {
+                                            -1
+                                        }
+                                        coroutineScope.launch(NonCancellable) {
+                                            historyRepository.updateReadingPosition(targetId, nodeIndex, page, pageOffset)
                                         }
                                     }
                                 },
@@ -517,14 +597,22 @@ fun AppNavigationShell(
                                     }
                                 },
                                 onSaveBookmark = { nodeIndex, snippet ->
-                                    val docName = (uiState as? DocumentUiState.Success)?.meta?.name ?: "Document"
-                                    val docId = activeRecord?.id ?: (uiState as? DocumentUiState.Success)?.meta?.name ?: "doc"
+                                    val docName = activeMeta?.name ?: "Document"
+                                    val docId = activeRecord?.id ?: activeMeta?.documentId ?: docName
+                                    val latestNodes = (viewModel.uiState.value as? DocumentUiState.Success)?.nodes
+                                    val (pageNum, pageOffset) = if (latestNodes != null) {
+                                        viewModel.pageAnchorForNode(latestNodes, nodeIndex)
+                                    } else {
+                                        1 to -1
+                                    }
                                     coroutineScope.launch {
                                         bookmarkRepository.addBookmark(
                                             documentId = docId,
                                             documentName = docName,
                                             nodeIndex = nodeIndex,
-                                            snippet = snippet
+                                            snippet = snippet,
+                                            pageNumber = pageNum,
+                                            pageNodeOffset = pageOffset
                                         )
                                     }
                                 },
@@ -544,9 +632,33 @@ fun AppNavigationShell(
                         AppTab.BOOKMARKS -> {
                             BookmarksScreen(
                                 bookmarks = bookmarks,
-                                onBookmarkClick = { targetNodeIndex ->
-                                    targetScrollNodeIndex = targetNodeIndex
-                                    currentTab = AppTab.READER
+                                onBookmarkClick = { bookmark ->
+                                    val activeMeta = (uiState as? DocumentUiState.Success)?.meta
+                                    if (isBookmarkForOpenDocument(bookmark, activeMeta)) {
+                                        requestScrollTo(
+                                            nodeIndex = bookmark.nodeIndex,
+                                            pageNumber = bookmark.pageNumber,
+                                            pageOffset = bookmark.pageNodeOffset,
+                                            snippet = bookmark.snippet
+                                        )
+                                        currentTab = AppTab.READER
+                                    } else {
+                                        val targetRecord = resolveBookmarkTargetRecord(bookmark, libraryRecords)
+                                        if (targetRecord != null) {
+                                            requestScrollTo(
+                                                nodeIndex = bookmark.nodeIndex,
+                                                pageNumber = bookmark.pageNumber,
+                                                pageOffset = bookmark.pageNodeOffset,
+                                                snippet = bookmark.snippet
+                                            )
+                                            onOpenLibraryRecord(targetRecord, bookmark.pageNumber.coerceAtLeast(1))
+                                            currentTab = AppTab.READER
+                                        } else {
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar("Could not find '${bookmark.documentName}' in your library.")
+                                            }
+                                        }
+                                    }
                                 },
                                 onDeleteBookmark = { bookmarkId ->
                                     coroutineScope.launch {
@@ -664,4 +776,50 @@ private fun installedVersionName(context: android.content.Context): String? {
     } catch (_: Exception) {
         null
     }
+}
+
+internal fun findActiveRecord(
+    records: List<DocumentRecord>,
+    meta: DocumentMeta?
+): DocumentRecord? {
+    if (meta == null) return null
+    val docId = meta.documentId
+    if (!docId.isNullOrBlank()) {
+        records.firstOrNull { it.id == docId }?.let { return it }
+    }
+    return records.firstOrNull { it.displayName == meta.name }
+}
+
+internal fun shouldAutoSwitchToReader(
+    uiState: DocumentUiState,
+    lastAutoSwitchedGeneration: Long
+): Boolean {
+    val stateGeneration = when (uiState) {
+        is DocumentUiState.Loading -> uiState.documentGeneration
+        is DocumentUiState.Success -> uiState.documentGeneration
+        else -> 0L
+    }
+    return stateGeneration > 0L && stateGeneration != lastAutoSwitchedGeneration
+}
+
+internal fun isBookmarkForOpenDocument(
+    bookmark: BookmarkItem,
+    activeMeta: DocumentMeta?
+): Boolean {
+    if (activeMeta == null) return false
+    val activeDocId = activeMeta.documentId
+    if (!activeDocId.isNullOrBlank() && bookmark.documentId.isNotBlank()) {
+        return bookmark.documentId == activeDocId
+    }
+    return activeMeta.name.equals(bookmark.documentName, ignoreCase = true)
+}
+
+internal fun resolveBookmarkTargetRecord(
+    bookmark: BookmarkItem,
+    records: List<DocumentRecord>
+): DocumentRecord? {
+    if (bookmark.documentId.isNotBlank()) {
+        records.firstOrNull { it.id == bookmark.documentId }?.let { return it }
+    }
+    return records.firstOrNull { it.displayName.equals(bookmark.documentName, ignoreCase = true) }
 }

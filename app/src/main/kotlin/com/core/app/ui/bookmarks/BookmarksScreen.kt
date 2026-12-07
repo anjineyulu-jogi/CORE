@@ -44,7 +44,7 @@ import com.core.viewer.BookmarkItem
 @Composable
 fun BookmarksScreen(
     bookmarks: List<BookmarkItem>,
-    onBookmarkClick: (Int) -> Unit,
+    onBookmarkClick: (BookmarkItem) -> Unit,
     onDeleteBookmark: (String) -> Unit,
     onOpenReaderClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -103,7 +103,7 @@ fun BookmarksScreen(
             ) { item ->
                 BookmarkCard(
                     bookmark = item,
-                    onJumpClick = { onBookmarkClick(item.nodeIndex) },
+                    onJumpClick = { onBookmarkClick(item) },
                     onDeleteClick = { onDeleteBookmark(item.id) },
                     modifier = Modifier.padding(bottom = 12.dp)
                 )

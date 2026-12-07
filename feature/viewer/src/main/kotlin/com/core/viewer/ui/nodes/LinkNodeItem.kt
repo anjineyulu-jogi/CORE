@@ -33,6 +33,8 @@ fun LinkNodeItem(
     node: DocumentNode.Link,
     fontScale: Float = 1.0f,
     searchQuery: String = "",
+    isActiveCursor: Boolean = false,
+    onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uriHandler = LocalUriHandler.current
@@ -45,7 +47,13 @@ fun LinkNodeItem(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
+            .readingCursorHighlight(
+                isActiveCursor = isActiveCursor,
+                onFocused = onFocused,
+                enableTapGesture = false
+            )
             .clickable {
+                onFocused?.invoke()
                 try {
                     uriHandler.openUri(node.url)
                 } catch (_: Exception) {}

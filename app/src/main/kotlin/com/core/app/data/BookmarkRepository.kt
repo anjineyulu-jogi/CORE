@@ -46,7 +46,9 @@ class BookmarkRepository(private val storageDir: File) {
                         documentName = obj.optString("documentName", "Document"),
                         nodeIndex = obj.getInt("nodeIndex"),
                         snippet = obj.optString("snippet", ""),
-                        timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                        pageNumber = obj.optInt("pageNumber", 1),
+                        pageNodeOffset = obj.optInt("pageNodeOffset", -1)
                     )
                 )
             }
@@ -60,13 +62,18 @@ class BookmarkRepository(private val storageDir: File) {
         documentId: String,
         documentName: String,
         nodeIndex: Int,
-        snippet: String
+        snippet: String,
+        pageNumber: Int = 1,
+        pageNodeOffset: Int = -1
     ): BookmarkItem = withContext(Dispatchers.IO) {
         val current = _bookmarks.value.toMutableList()
-        // Deduplicate: If an exact bookmark already exists for the same document and nodeIndex, update it
+        // Deduplicate: If an exact bookmark already exists for the same document and position, update it
         val existingIndex = current.indexOfFirst {
             (it.documentId == documentId || it.documentName.equals(documentName, ignoreCase = true)) &&
-                it.nodeIndex == nodeIndex
+                (
+                    (pageNodeOffset >= 0 && it.pageNodeOffset >= 0 && it.pageNumber == pageNumber && it.pageNodeOffset == pageNodeOffset) ||
+                        it.nodeIndex == nodeIndex
+                    )
         }
 
         val item = BookmarkItem(
@@ -75,7 +82,9 @@ class BookmarkRepository(private val storageDir: File) {
             documentName = documentName,
             nodeIndex = nodeIndex,
             snippet = snippet,
-            timestamp = System.currentTimeMillis()
+            timestamp = System.currentTimeMillis(),
+            pageNumber = pageNumber.coerceAtLeast(1),
+            pageNodeOffset = pageNodeOffset
         )
 
         if (existingIndex != -1) {
@@ -112,6 +121,8 @@ class BookmarkRepository(private val storageDir: File) {
                     put("nodeIndex", item.nodeIndex)
                     put("snippet", item.snippet)
                     put("timestamp", item.timestamp)
+                    put("pageNumber", item.pageNumber)
+                    put("pageNodeOffset", item.pageNodeOffset)
                 }
                 array.put(obj)
             }

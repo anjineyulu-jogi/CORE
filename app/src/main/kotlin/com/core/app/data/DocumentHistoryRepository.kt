@@ -23,7 +23,8 @@ data class DocumentRecord(
     val assetName: String? = null,
     val localFilePath: String? = null,
     val lastReadNodeIndex: Int = 0,
-    val lastReadPage: Int = 1
+    val lastReadPage: Int = 1,
+    val lastReadPageOffset: Int = -1
 )
 
 /**
@@ -67,7 +68,8 @@ class DocumentHistoryRepository(private val storageDir: File) {
                         assetName = obj.optString("assetName").takeIf { !it.isNullOrBlank() },
                         localFilePath = obj.optString("localFilePath").takeIf { !it.isNullOrBlank() },
                         lastReadNodeIndex = obj.optInt("lastReadNodeIndex", 0),
-                        lastReadPage = obj.optInt("lastReadPage", 1)
+                        lastReadPage = obj.optInt("lastReadPage", 1),
+                        lastReadPageOffset = obj.optInt("lastReadPageOffset", -1)
                     )
                 )
             }
@@ -115,6 +117,7 @@ class DocumentHistoryRepository(private val storageDir: File) {
 
         val preservedNodeIndex = if (existingIndex != -1) current[existingIndex].lastReadNodeIndex else 0
         val preservedPage = if (existingIndex != -1) current[existingIndex].lastReadPage else 1
+        val preservedPageOffset = if (existingIndex != -1) current[existingIndex].lastReadPageOffset else -1
 
         val updatedRecord = DocumentRecord(
             id = id,
@@ -126,7 +129,8 @@ class DocumentHistoryRepository(private val storageDir: File) {
             assetName = assetName,
             localFilePath = resolvedLocalPath,
             lastReadNodeIndex = preservedNodeIndex,
-            lastReadPage = preservedPage
+            lastReadPage = preservedPage,
+            lastReadPageOffset = preservedPageOffset
         )
 
         if (existingIndex != -1) {
@@ -137,17 +141,23 @@ class DocumentHistoryRepository(private val storageDir: File) {
         saveRecords(current)
     }
 
-    suspend fun updateReadingPosition(id: String, nodeIndex: Int, page: Int) = withContext(Dispatchers.IO) {
+    suspend fun updateReadingPosition(
+        id: String,
+        nodeIndex: Int,
+        page: Int,
+        pageOffset: Int = -1
+    ) = withContext(Dispatchers.IO) {
         val current = _records.value.toMutableList()
         val index = current.indexOfFirst {
             it.id == id || it.displayName.equals(id, ignoreCase = true) || it.localFilePath == id
         }
         if (index != -1) {
             val old = current[index]
-            if (old.lastReadNodeIndex != nodeIndex || old.lastReadPage != page) {
+            if (old.lastReadNodeIndex != nodeIndex || old.lastReadPage != page || old.lastReadPageOffset != pageOffset) {
                 current[index] = old.copy(
                     lastReadNodeIndex = nodeIndex,
-                    lastReadPage = page
+                    lastReadPage = page,
+                    lastReadPageOffset = pageOffset
                 )
                 saveRecords(current)
             }
@@ -187,6 +197,7 @@ class DocumentHistoryRepository(private val storageDir: File) {
                     rec.localFilePath?.let { put("localFilePath", it) }
                     put("lastReadNodeIndex", rec.lastReadNodeIndex)
                     put("lastReadPage", rec.lastReadPage)
+                    put("lastReadPageOffset", rec.lastReadPageOffset)
                 }
                 array.put(obj)
             }

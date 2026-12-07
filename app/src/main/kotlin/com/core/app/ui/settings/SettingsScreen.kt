@@ -503,464 +503,41 @@ private fun SpeechSettingsContent(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            // 1. TTS Engine Selector
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Voice", fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Choose the phone's built-in voice, or Piper or Kokoro. Piper and Kokoro stay on this phone.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SpeechEngineChip(
-                    label = "System TTS",
-                    selected = ttsEngine == TtsEngineType.SYSTEM,
-                    onClick = { onTtsEngineChange(TtsEngineType.SYSTEM) }
-                )
-                SpeechEngineChip(
-                    label = "Kokoro Neural",
-                    selected = ttsEngine == TtsEngineType.NEURAL_KOKORO,
-                    onClick = { onTtsEngineChange(TtsEngineType.NEURAL_KOKORO) }
-                )
-                SpeechEngineChip(
-                    label = "Piper Neural",
-                    selected = ttsEngine == TtsEngineType.NEURAL_PIPER,
-                    onClick = { onTtsEngineChange(TtsEngineType.NEURAL_PIPER) }
-                )
-            }
-
-            // Neural Model Download Card
-            if (ttsEngine != TtsEngineType.SYSTEM && modelManager != null) {
-                val activeSpec: TtsModelSpec = remember(ttsEngine) {
-                    when (ttsEngine) {
-                        TtsEngineType.NEURAL_PIPER -> TtsModelCatalog.PIPER_LESSAC
-                        else -> TtsModelCatalog.KOKORO_MULTI
-                    }
-                }
-                val downloadStates by modelManager.downloadStates.collectAsState()
-                val downloadState = downloadStates[activeSpec.id] ?: if (modelManager.isModelDownloaded(activeSpec)) {
-                    ModelDownloadState.Downloaded
-                } else {
-                    ModelDownloadState.NotDownloaded
-                }
-                val isDownloaded = downloadState is ModelDownloadState.Downloaded || modelManager.isModelDownloaded(activeSpec)
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeSpec.displayName,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = "Size: ${activeSpec.estimatedSizeText}",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (isDownloaded) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Installed",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Installed",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        when (downloadState) {
-                            is ModelDownloadState.Downloading -> {
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Downloading voice pack...", fontSize = 12.sp)
-                                        Text("${downloadState.progressPercent}%", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    LinearProgressIndicator(
-                                        progress = { downloadState.progressPercent / 100f },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    OutlinedButton(
-                                        onClick = { modelManager.cancelDownload(activeSpec.id) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Cancel Download")
-                                    }
-                                }
-                            }
-                            is ModelDownloadState.Extracting -> {
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Preparing the voice…", fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                            is ModelDownloadState.Error -> {
-                                Column {
-                                    Text(
-                                        text = "Download error: ${downloadState.message}",
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontSize = 11.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Button(
-                                        onClick = { modelManager.downloadModel(activeSpec) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Retry Download")
-                                    }
-                                }
-                            }
-                            else -> {
-                                if (isDownloaded) {
-                                    OutlinedButton(
-                                        onClick = { modelManager.deleteModel(activeSpec) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Delete Voice Pack to Free Storage")
-                                    }
-                                } else {
-                                    Button(
-                                        onClick = { modelManager.downloadModel(activeSpec) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Download Voice Pack (${activeSpec.estimatedSizeText})")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Piper and Kokoro stay on this phone. Document text and audio are not sent over the network. TalkBack users can keep the phone's built-in voice.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Speech Rate
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Speech Rate", fontWeight = FontWeight.SemiBold)
-                }
-                Text("${"%.2f".format(ttsSpeed)}x", fontWeight = FontWeight.Bold)
-            }
-            Slider(
-                value = ttsSpeed,
-                onValueChange = onTtsSpeedChange,
-                valueRange = 0.75f..2.0f,
-                steps = 5,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Speech Pitch
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Speech Pitch", fontWeight = FontWeight.SemiBold)
-                }
-                Text("${"%.2f".format(ttsPitch)}x", fontWeight = FontWeight.Bold)
-            }
-            Slider(
-                value = ttsPitch,
-                onValueChange = onTtsPitchChange,
-                valueRange = 0.8f..1.5f,
-                steps = 7,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (ttsEngine != TtsEngineType.SYSTEM) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Pitch changes the phone's built-in voice. Piper and Kokoro keep their own pitch.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Sets how fast and how high the voice speaks while you read. The choice is saved.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SpeechEngineSelectorSection(
+                ttsEngine = ttsEngine,
+                onTtsEngineChange = onTtsEngineChange,
+                modelManager = modelManager
             )
 
             Spacer(modifier = Modifier.height(16.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Dynamic Language and Voice Pickers
+            SpeechRatePitchSliders(
+                ttsEngine = ttsEngine,
+                ttsSpeed = ttsSpeed,
+                onTtsSpeedChange = onTtsSpeedChange,
+                ttsPitch = ttsPitch,
+                onTtsPitchChange = onTtsPitchChange
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(modifier = Modifier.height(16.dp))
+
             if (ttsEngine == TtsEngineType.SYSTEM) {
-                val defaultVoice = availableVoices.find { it.isDefault } ?: availableVoices.firstOrNull()
-                val defaultLangName = defaultVoice?.languageDisplayName?.ifBlank { "System Default" } ?: "System Default"
-
-                val distinctLanguages = remember(availableVoices, defaultLangName) {
-                    val all = availableVoices
-                        .map { 
-                            val display = it.languageDisplayName.ifBlank { "System Default" }
-                            val code = it.languageCode
-                            display to code
-                        }
-                        .distinctBy { it.first }
-
-                    val (defaultLangs, otherLangs) = all.partition { it.first == defaultLangName }
-                    defaultLangs + otherLangs.sortedBy { it.first }
-                }
-
-                val selectedVoice = availableVoices.find { it.name == selectedVoiceName }
-                    ?: availableVoices.find { it.isDefault }
-                    ?: availableVoices.firstOrNull()
-
-                val currentLanguage = selectedVoice?.languageDisplayName?.ifBlank {
-                    distinctLanguages.firstOrNull()?.first ?: "System Default"
-                } ?: (distinctLanguages.firstOrNull()?.first ?: "System Default")
-
-                val voicesInCurrentLanguage = remember(availableVoices, currentLanguage) {
-                    val filtered = availableVoices.filter { 
-                        it.languageDisplayName == currentLanguage || 
-                        (currentLanguage == "System Default" && it.isDefault)
-                    }
-                    if (filtered.isNotEmpty()) {
-                        filtered.sortedWith(compareByDescending<TtsVoiceInfo> { it.isDefault }.thenBy { it.displayName })
-                    } else availableVoices
-                }
-
-                var langMenuExpanded by remember { mutableStateOf(false) }
-                var voiceMenuExpanded by remember { mutableStateOf(false) }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("System Language & Voice Selection", fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Languages and voices loaded from your device's default Text-To-Speech engine. Defaults to your active system voice.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                SpeechSystemVoicePickers(
+                    selectedVoiceName = selectedVoiceName,
+                    availableVoices = availableVoices,
+                    onVoiceChange = onVoiceChange
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Combo Box 1: Language Selection
-                ExposedDropdownMenuBox(
-                    expanded = langMenuExpanded,
-                    onExpandedChange = { langMenuExpanded = it },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = currentLanguage,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("TTS Language") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = langMenuExpanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = langMenuExpanded,
-                        onDismissRequest = { langMenuExpanded = false }
-                    ) {
-                        if (distinctLanguages.isEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("System Default Language") },
-                                onClick = { langMenuExpanded = false }
-                            )
-                        } else {
-                            distinctLanguages.forEach { (langName, _) ->
-                                DropdownMenuItem(
-                                    text = { Text(langName, fontWeight = if (langName == currentLanguage) FontWeight.Bold else FontWeight.Normal) },
-                                    onClick = {
-                                        langMenuExpanded = false
-                                        val firstVoice = availableVoices.firstOrNull { it.languageDisplayName == langName && it.isDefault }
-                                            ?: availableVoices.firstOrNull { it.languageDisplayName == langName }
-                                        if (firstVoice != null) {
-                                            onVoiceChange(firstVoice.name)
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Combo Box 2: Voice Selection
-                ExposedDropdownMenuBox(
-                    expanded = voiceMenuExpanded,
-                    onExpandedChange = { voiceMenuExpanded = it },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = selectedVoice?.displayName ?: if (voicesInCurrentLanguage.isEmpty()) "Default System Voice" else "Select Voice",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("TTS Voice") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = voiceMenuExpanded,
-                        onDismissRequest = { voiceMenuExpanded = false }
-                    ) {
-                        if (voicesInCurrentLanguage.isEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("Default System Voice") },
-                                onClick = {
-                                    onVoiceChange("")
-                                    voiceMenuExpanded = false
-                                }
-                            )
-                        } else {
-                            voicesInCurrentLanguage.forEach { voice ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(
-                                                voice.displayName,
-                                                fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        onVoiceChange(voice.name)
-                                        voiceMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
             } else {
-                // Neural Voice Selection (Piper or Kokoro)
-                var neuralVoiceMenuExpanded by remember { mutableStateOf(false) }
-                val neuralVoices = remember(ttsEngine, availableVoices) {
-                    if (availableVoices.isNotEmpty()) availableVoices else {
-                        TtsModelCatalog.getModelsForEngine(ttsEngine).map {
-                            TtsVoiceInfo(name = it.id, locale = "en-US", displayName = it.displayName)
-                        }
-                    }
-                }
-                val selectedNeuralVoice = neuralVoices.find { it.name == selectedVoiceName } ?: neuralVoices.firstOrNull()
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Neural Voice Selection", fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-
-                ExposedDropdownMenuBox(
-                    expanded = neuralVoiceMenuExpanded,
-                    onExpandedChange = { neuralVoiceMenuExpanded = it },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = selectedNeuralVoice?.displayName ?: "Select a voice",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Voice") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = neuralVoiceMenuExpanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = neuralVoiceMenuExpanded,
-                        onDismissRequest = { neuralVoiceMenuExpanded = false }
-                    ) {
-                        neuralVoices.forEach { voice ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        voice.displayName,
-                                        fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                onClick = {
-                                    onVoiceChange(voice.name)
-                                    neuralVoiceMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
+                SpeechNeuralVoicePicker(
+                    ttsEngine = ttsEngine,
+                    selectedVoiceName = selectedVoiceName,
+                    availableVoices = availableVoices,
+                    onVoiceChange = onVoiceChange
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -977,69 +554,567 @@ private fun SpeechSettingsContent(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Structure Announcement Toggles
+            SpeechStructureSection(
+                ttsAnnounceHeadings = ttsAnnounceHeadings,
+                onTtsAnnounceHeadingsChange = onTtsAnnounceHeadingsChange,
+                ttsAnnouncePageBreaks = ttsAnnouncePageBreaks,
+                onTtsAnnouncePageBreaksChange = onTtsAnnouncePageBreaksChange,
+                tableLinearizationMode = tableLinearizationMode,
+                onTableLinearizationModeChange = onTableLinearizationModeChange
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpeechEngineSelectorSection(
+    ttsEngine: String,
+    onTtsEngineChange: (String) -> Unit,
+    modelManager: TtsModelManager?
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("Voice", fontWeight = FontWeight.SemiBold)
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "Choose the phone's built-in voice, or Piper or Kokoro. Piper and Kokoro stay on this phone.",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SpeechEngineChip(
+            label = "System TTS",
+            selected = ttsEngine == TtsEngineType.SYSTEM,
+            onClick = { onTtsEngineChange(TtsEngineType.SYSTEM) }
+        )
+        SpeechEngineChip(
+            label = "Kokoro Neural",
+            selected = ttsEngine == TtsEngineType.NEURAL_KOKORO,
+            onClick = { onTtsEngineChange(TtsEngineType.NEURAL_KOKORO) }
+        )
+        SpeechEngineChip(
+            label = "Piper Neural",
+            selected = ttsEngine == TtsEngineType.NEURAL_PIPER,
+            onClick = { onTtsEngineChange(TtsEngineType.NEURAL_PIPER) }
+        )
+    }
+
+    if (ttsEngine != TtsEngineType.SYSTEM && modelManager != null) {
+        SpeechNeuralModelCard(ttsEngine = ttsEngine, modelManager = modelManager)
+    }
+}
+
+@Composable
+private fun SpeechNeuralModelCard(
+    ttsEngine: String,
+    modelManager: TtsModelManager
+) {
+    val activeSpec: TtsModelSpec = remember(ttsEngine) {
+        when (ttsEngine) {
+            TtsEngineType.NEURAL_PIPER -> TtsModelCatalog.PIPER_LESSAC
+            else -> TtsModelCatalog.KOKORO_MULTI
+        }
+    }
+    val downloadStates by modelManager.downloadStates.collectAsState()
+    val downloadState = downloadStates[activeSpec.id] ?: ModelDownloadState.NotDownloaded
+    val isDownloaded = downloadState is ModelDownloadState.Downloaded
+
+    Spacer(modifier = Modifier.height(12.dp))
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Announce Headings during Speech", fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "Speaks 'Heading Level X' before reading document headers",
-                        fontSize = 12.sp,
+                        text = activeSpec.displayName,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Size: ${activeSpec.estimatedSizeText}",
+                        fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = ttsAnnounceHeadings,
-                    onCheckedChange = onTtsAnnounceHeadingsChange
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Announce Page Breaks during Speech", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Speaks 'Page X of Y' when crossing page boundaries",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = ttsAnnouncePageBreaks,
-                    onCheckedChange = onTtsAnnouncePageBreaksChange
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text("Table Speech Reading Mode", fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = "Choose how tables are read aloud: one row at a time, or one column at a time.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    listOf("ROW_WISE" to "Row-wise", "COLUMN_WISE" to "Column-wise", "OFF" to "Off").forEach { (mode, label) ->
-                        FilterChip(
-                            selected = tableLinearizationMode == mode,
-                            onClick = { onTableLinearizationModeChange(mode) },
-                            label = { Text(label) }
+                if (isDownloaded) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Installed",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Installed",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            when (downloadState) {
+                is ModelDownloadState.Downloading -> {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Downloading voice pack...", fontSize = 12.sp)
+                            Text("${downloadState.progressPercent}%", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { downloadState.progressPercent / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { modelManager.cancelDownload(activeSpec.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cancel Download")
+                        }
+                    }
+                }
+                is ModelDownloadState.Extracting -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Preparing the voice…", fontSize = 12.sp)
+                    }
+                }
+                is ModelDownloadState.Error -> {
+                    Column {
+                        Text(
+                            text = "Download error: ${downloadState.message}",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(
+                            onClick = { modelManager.downloadModel(activeSpec) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retry Download")
+                        }
+                    }
+                }
+                else -> {
+                    if (isDownloaded) {
+                        OutlinedButton(
+                            onClick = { modelManager.deleteModel(activeSpec) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Delete Voice Pack to Free Storage")
+                        }
+                    } else {
+                        Button(
+                            onClick = { modelManager.downloadModel(activeSpec) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download Voice Pack (${activeSpec.estimatedSizeText})")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+        text = "Piper and Kokoro stay on this phone. Document text and audio are not sent over the network. TalkBack users can keep the phone's built-in voice.",
+        fontSize = 11.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun SpeechRatePitchSliders(
+    ttsEngine: String,
+    ttsSpeed: Float,
+    onTtsSpeedChange: (Float) -> Unit,
+    ttsPitch: Float,
+    onTtsPitchChange: (Float) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Speech Rate", fontWeight = FontWeight.SemiBold)
+        }
+        Text("${"%.2f".format(ttsSpeed)}x", fontWeight = FontWeight.Bold)
+    }
+    Slider(
+        value = ttsSpeed,
+        onValueChange = onTtsSpeedChange,
+        valueRange = 0.75f..2.0f,
+        steps = 5,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Speech Pitch", fontWeight = FontWeight.SemiBold)
+        }
+        Text("${"%.2f".format(ttsPitch)}x", fontWeight = FontWeight.Bold)
+    }
+    Slider(
+        value = ttsPitch,
+        onValueChange = onTtsPitchChange,
+        valueRange = 0.8f..1.5f,
+        steps = 7,
+        modifier = Modifier.fillMaxWidth()
+    )
+    if (ttsEngine != TtsEngineType.SYSTEM) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Pitch changes the phone's built-in voice. Piper and Kokoro keep their own pitch.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.outline
+        )
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = "Sets how fast and how high the voice speaks while you read. The choice is saved.",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeechSystemVoicePickers(
+    selectedVoiceName: String,
+    availableVoices: List<TtsVoiceInfo>,
+    onVoiceChange: (String) -> Unit
+) {
+    val defaultVoice = availableVoices.find { it.isDefault } ?: availableVoices.firstOrNull()
+    val defaultLangName = defaultVoice?.languageDisplayName?.ifBlank { "System Default" } ?: "System Default"
+
+    val distinctLanguages = remember(availableVoices, defaultLangName) {
+        val all = availableVoices
+            .map {
+                val display = it.languageDisplayName.ifBlank { "System Default" }
+                val code = it.languageCode
+                display to code
+            }
+            .distinctBy { it.first }
+
+        val (defaultLangs, otherLangs) = all.partition { it.first == defaultLangName }
+        defaultLangs + otherLangs.sortedBy { it.first }
+    }
+
+    val selectedVoice = availableVoices.find { it.name == selectedVoiceName }
+        ?: availableVoices.find { it.isDefault }
+        ?: availableVoices.firstOrNull()
+
+    val currentLanguage = selectedVoice?.languageDisplayName?.ifBlank {
+        distinctLanguages.firstOrNull()?.first ?: "System Default"
+    } ?: (distinctLanguages.firstOrNull()?.first ?: "System Default")
+
+    val voicesInCurrentLanguage = remember(availableVoices, currentLanguage) {
+        val filtered = availableVoices.filter {
+            it.languageDisplayName == currentLanguage ||
+                (currentLanguage == "System Default" && it.isDefault)
+        }
+        if (filtered.isNotEmpty()) {
+            filtered.sortedWith(compareByDescending<TtsVoiceInfo> { it.isDefault }.thenBy { it.displayName })
+        } else {
+            availableVoices
+        }
+    }
+
+    var langMenuExpanded by remember { mutableStateOf(false) }
+    var voiceMenuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("System Language & Voice Selection", fontWeight = FontWeight.SemiBold)
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "Languages and voices loaded from your device's default Text-To-Speech engine. Defaults to your active system voice.",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+
+    ExposedDropdownMenuBox(
+        expanded = langMenuExpanded,
+        onExpandedChange = { langMenuExpanded = it },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = currentLanguage,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("TTS Language") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = langMenuExpanded) },
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = langMenuExpanded,
+            onDismissRequest = { langMenuExpanded = false }
+        ) {
+            if (distinctLanguages.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("System Default Language") },
+                    onClick = { langMenuExpanded = false }
+                )
+            } else {
+                distinctLanguages.forEach { (langName, _) ->
+                    DropdownMenuItem(
+                        text = { Text(langName, fontWeight = if (langName == currentLanguage) FontWeight.Bold else FontWeight.Normal) },
+                        onClick = {
+                            langMenuExpanded = false
+                            val firstVoice = availableVoices.firstOrNull { it.languageDisplayName == langName && it.isDefault }
+                                ?: availableVoices.firstOrNull { it.languageDisplayName == langName }
+                            if (firstVoice != null) {
+                                onVoiceChange(firstVoice.name)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    ExposedDropdownMenuBox(
+        expanded = voiceMenuExpanded,
+        onExpandedChange = { voiceMenuExpanded = it },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedVoice?.displayName ?: if (voicesInCurrentLanguage.isEmpty()) "Default System Voice" else "Select Voice",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("TTS Voice") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = voiceMenuExpanded,
+            onDismissRequest = { voiceMenuExpanded = false }
+        ) {
+            if (voicesInCurrentLanguage.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("Default System Voice") },
+                    onClick = {
+                        onVoiceChange("")
+                        voiceMenuExpanded = false
+                    }
+                )
+            } else {
+                voicesInCurrentLanguage.forEach { voice ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    voice.displayName,
+                                    fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        },
+                        onClick = {
+                            onVoiceChange(voice.name)
+                            voiceMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeechNeuralVoicePicker(
+    ttsEngine: String,
+    selectedVoiceName: String,
+    availableVoices: List<TtsVoiceInfo>,
+    onVoiceChange: (String) -> Unit
+) {
+    var neuralVoiceMenuExpanded by remember { mutableStateOf(false) }
+    val neuralVoices = remember(ttsEngine, availableVoices) {
+        if (availableVoices.isNotEmpty()) availableVoices else {
+            TtsModelCatalog.getModelsForEngine(ttsEngine).map {
+                TtsVoiceInfo(name = it.id, locale = "en-US", displayName = it.displayName)
+            }
+        }
+    }
+    val selectedNeuralVoice = neuralVoices.find { it.name == selectedVoiceName } ?: neuralVoices.firstOrNull()
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(Icons.Default.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("Neural Voice Selection", fontWeight = FontWeight.SemiBold)
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+
+    ExposedDropdownMenuBox(
+        expanded = neuralVoiceMenuExpanded,
+        onExpandedChange = { neuralVoiceMenuExpanded = it },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedNeuralVoice?.displayName ?: "Select a voice",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Voice") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = neuralVoiceMenuExpanded) },
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = neuralVoiceMenuExpanded,
+            onDismissRequest = { neuralVoiceMenuExpanded = false }
+        ) {
+            neuralVoices.forEach { voice ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            voice.displayName,
+                            fontWeight = if (voice.name == selectedVoiceName) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    onClick = {
+                        onVoiceChange(voice.name)
+                        neuralVoiceMenuExpanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeechStructureSection(
+    ttsAnnounceHeadings: Boolean,
+    onTtsAnnounceHeadingsChange: (Boolean) -> Unit,
+    ttsAnnouncePageBreaks: Boolean,
+    onTtsAnnouncePageBreaksChange: (Boolean) -> Unit,
+    tableLinearizationMode: String,
+    onTableLinearizationModeChange: (String) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Announce Headings during Speech", fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Speaks 'Heading Level X' before reading document headers",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = ttsAnnounceHeadings,
+            onCheckedChange = onTtsAnnounceHeadingsChange
+        )
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Announce Page Breaks during Speech", fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Speaks 'Page X of Y' when crossing page boundaries",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = ttsAnnouncePageBreaks,
+            onCheckedChange = onTtsAnnouncePageBreaksChange
+        )
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text("Table Speech Reading Mode", fontWeight = FontWeight.SemiBold)
+        Text(
+            text = "Choose how tables are read aloud: one row at a time, or one column at a time.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            listOf("ROW_WISE" to "Row-wise", "COLUMN_WISE" to "Column-wise", "OFF" to "Off").forEach { (mode, label) ->
+                FilterChip(
+                    selected = tableLinearizationMode == mode,
+                    onClick = { onTableLinearizationModeChange(mode) },
+                    label = { Text(label) }
+                )
             }
         }
     }

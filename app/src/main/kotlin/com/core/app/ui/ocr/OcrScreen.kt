@@ -58,7 +58,8 @@ fun OcrScreen(
                         DocumentMeta(
                             name = safeName,
                             mimeType = "application/x-core-ocr",
-                            sizeBytes = 0L
+                            sizeBytes = 0L,
+                            documentId = uri.toString()
                         ),
                         nodes
                     )

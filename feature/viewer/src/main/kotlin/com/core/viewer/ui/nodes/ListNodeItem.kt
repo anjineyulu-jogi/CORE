@@ -32,6 +32,8 @@ fun ListNodeItem(
     node: DocumentNode.ListItem,
     fontScale: Float = 1.0f,
     searchQuery: String = "",
+    isActiveCursor: Boolean = false,
+    onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val rawFontSize = node.fontSize ?: 15f
@@ -71,6 +73,7 @@ fun ListNodeItem(
         verticalAlignment = Alignment.Top,
         modifier = modifier
             .fillMaxWidth()
+            .readingCursorHighlight(isActiveCursor = isActiveCursor, onFocused = onFocused)
             .padding(start = indentDp, end = 16.dp, top = (4f * fontScale).dp, bottom = (4f * fontScale).dp)
             .clearAndSetSemantics {
                 contentDescription = accessibilityDesc

@@ -96,6 +96,15 @@ class MainActivity : ComponentActivity() {
 
     private var lastAttemptedUri: Uri? = null
     private var pendingPermissionAction: (() -> Unit)? = null
+    private var intentHandledInOnCreate: Boolean = false
+    private var lastHandledIntentKey: String? = null
+    private var activeIntentLoadToken: Long = 0L
+
+    private companion object {
+        private const val KEY_INTENT_HANDLED = "core_intent_handled"
+        private const val KEY_LAST_HANDLED_INTENT = "core_last_handled_intent"
+        private var lastResumeUpdateCheckElapsedMs: Long = 0L
+    }
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -140,7 +149,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         viewModel.attachTtsController(ttsController)
-        inAppUpdateManager.checkForUpdates()
+        if (savedInstanceState == null) {
+            inAppUpdateManager.checkForUpdates()
+        }
 
         lifecycleScope.launch {
             preferencesRepository.preferences.collect { prefs ->
@@ -158,8 +169,19 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Handle document if opened via external intent (e.g. file manager, share, or asset extra)
-        handleIncomingIntent(intent)
+        intentHandledInOnCreate = savedInstanceState?.getBoolean(KEY_INTENT_HANDLED, false) == true
+        lastHandledIntentKey = savedInstanceState?.getString(KEY_LAST_HANDLED_INTENT)
+
+        // Handle document only on fresh launch (never re-trigger on rotation recreation)
+        if (IntentDispatchGuard.shouldHandleOnCreate(
+                hasSavedInstanceState = savedInstanceState != null,
+                alreadyHandledInSession = intentHandledInOnCreate
+            )
+        ) {
+            if (handleIncomingIntent(intent)) {
+                intentHandledInOnCreate = true
+            }
+        }
 
         setContent {
             CORETheme {
@@ -198,14 +220,15 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     },
-                    onOpenLibraryRecord = { record ->
+                    onOpenLibraryRecord = { record, initialPageOverride ->
+                        val targetInitialPage = (initialPageOverride ?: record.lastReadPage).coerceAtLeast(1)
                         viewModel.setLoading(record.displayName)
                         if (record.isAsset) {
                             val assetName = record.assetName ?: record.displayName
                             loadDocumentFromAsset(
                                 assetName = assetName,
                                 mimeType = record.mimeType,
-                                initialPage = record.lastReadPage
+                                initialPage = targetInitialPage
                             )
                         } else {
                             val localFile = resolveLocalFile(record)
@@ -215,7 +238,7 @@ class MainActivity : ComponentActivity() {
                                     displayName = record.displayName,
                                     fallbackMimeType = record.mimeType,
                                     originalId = record.id,
-                                    initialPage = record.lastReadPage
+                                    initialPage = targetInitialPage
                                 )
                             } else {
                                 try {
@@ -223,7 +246,7 @@ class MainActivity : ComponentActivity() {
                                     loadDocumentFromUri(
                                         uri = uri,
                                         originalId = record.id,
-                                        initialPage = record.lastReadPage
+                                        initialPage = targetInitialPage
                                     )
                                 } catch (e: SecurityException) {
                                     viewModel.setError("File permission expired for '${record.displayName}'. Please tap 'Open Document' to re-select it.", e)
@@ -247,30 +270,49 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_INTENT_HANDLED, intentHandledInOnCreate)
+        outState.putString(KEY_LAST_HANDLED_INTENT, lastHandledIntentKey)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        if (handleIncomingIntent(intent)) {
+            intentHandledInOnCreate = true
+        }
     }
 
-    private fun handleIncomingIntent(intent: Intent?) {
-        if (intent == null) return
+    private fun handleIncomingIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
         val ocrPath = intent.getStringExtra("ocr_file")
+        val assetName = intent.getStringExtra("asset") ?: intent.getStringExtra("EXTRA_LOAD_ASSET")
+        val uri = extractUriFromIntent(intent)
+        val intentKey = IntentDispatchGuard.intentKey(
+            ocrPath = ocrPath,
+            assetName = assetName,
+            uriString = uri?.toString()
+        )
         if (!ocrPath.isNullOrBlank()) {
             val file = java.io.File(ocrPath)
             if (file.exists() && isInsideAppStorage(file)) {
+                lastHandledIntentKey = intentKey
                 loadOcrPicture(file)
-                return
+                return true
             }
         }
-        val assetName = intent.getStringExtra("asset") ?: intent.getStringExtra("EXTRA_LOAD_ASSET")
         if (!assetName.isNullOrBlank()) {
+            lastHandledIntentKey = intentKey
             loadDocumentFromAsset(assetName, "")
-            return
+            return true
         }
-        extractUriFromIntent(intent)?.let { uri ->
+        if (uri != null) {
+            lastHandledIntentKey = intentKey
             loadDocumentFromUri(uri)
+            return true
         }
+        return false
     }
 
     private fun extractUriFromIntent(intent: Intent?): Uri? {
@@ -364,7 +406,8 @@ class MainActivity : ComponentActivity() {
                     DocumentMeta(
                         name = file.nameWithoutExtension.ifBlank { "Scan" },
                         mimeType = "application/x-core-ocr",
-                        sizeBytes = file.length()
+                        sizeBytes = file.length(),
+                        documentId = file.absolutePath
                     ),
                     nodes
                 )
@@ -396,12 +439,14 @@ class MainActivity : ComponentActivity() {
         originalId: String? = null,
         initialPage: Int = 1
     ) {
+        val loadToken = ++activeIntentLoadToken
         val docId = originalId ?: file.absolutePath
         viewModel.setLoading(displayName)
         lifecycleScope.launch {
             val resolvedMimeType = withContext(Dispatchers.IO) {
                 sniffMimeType(file, displayName, fallbackMimeType)
             }
+            if (loadToken != activeIntentLoadToken) return@launch
             val meta = DocumentMeta(
                 name = displayName,
                 mimeType = resolvedMimeType,
@@ -416,6 +461,7 @@ class MainActivity : ComponentActivity() {
                 isAsset = false,
                 localFilePath = file.absolutePath
             )
+            if (loadToken != activeIntentLoadToken) return@launch
             viewModel.loadDocumentFromFile(
                 meta = meta,
                 file = file,
@@ -430,6 +476,7 @@ class MainActivity : ComponentActivity() {
         mimeType: String,
         initialPage: Int = 1
     ) {
+        val loadToken = ++activeIntentLoadToken
         val initialMime = resolveMimeType(assetName, mimeType)
         viewModel.setLoading(assetName)
         lifecycleScope.launch {
@@ -439,18 +486,22 @@ class MainActivity : ComponentActivity() {
                     assets.open(assetName).close()
                 }
             } catch (e: Exception) {
-                viewModel.setError("Sample document '$assetName' is not found in app resources.", e)
+                if (loadToken == activeIntentLoadToken) {
+                    viewModel.setError("Sample document '$assetName' is not found in app resources.", e)
+                }
                 return@launch
             }
 
             val cachedFile = withContext(Dispatchers.IO) {
                 runCatching { copyAssetToCacheFile(assetName) }.getOrNull()
             }
+            if (loadToken != activeIntentLoadToken) return@launch
 
             if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0L) {
                 val finalMime = withContext(Dispatchers.IO) {
                     sniffMimeType(cachedFile, assetName, initialMime)
                 }
+                if (loadToken != activeIntentLoadToken) return@launch
                 val meta = DocumentMeta(
                     name = assetName,
                     mimeType = finalMime,
@@ -465,6 +516,7 @@ class MainActivity : ComponentActivity() {
                     isAsset = true,
                     assetName = assetName
                 )
+                if (loadToken != activeIntentLoadToken) return@launch
                 viewModel.loadDocumentFromFile(
                     meta = meta,
                     file = cachedFile,
@@ -485,6 +537,7 @@ class MainActivity : ComponentActivity() {
                     isAsset = true,
                     assetName = assetName
                 )
+                if (loadToken != activeIntentLoadToken) return@launch
                 viewModel.loadDocument(meta) {
                     assets.open(assetName)
                 }
@@ -522,6 +575,7 @@ class MainActivity : ComponentActivity() {
         originalId: String? = null,
         initialPage: Int = 1
     ) {
+        val loadToken = ++activeIntentLoadToken
         lastAttemptedUri = uri
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -538,9 +592,11 @@ class MainActivity : ComponentActivity() {
                 val localFile = withContext(Dispatchers.IO) {
                     copyUriToInternalStorage(uri, displayName)
                 }
+                if (loadToken != activeIntentLoadToken) return@launch
                 val finalMime = withContext(Dispatchers.IO) {
                     sniffMimeType(localFile, displayName, initialMime)
                 }
+                if (loadToken != activeIntentLoadToken) return@launch
                 val docId = originalId ?: uri.toString()
                 val finalMeta = DocumentMeta(
                     name = displayName,
@@ -556,6 +612,7 @@ class MainActivity : ComponentActivity() {
                     isAsset = false,
                     localFilePath = localFile.absolutePath
                 )
+                if (loadToken != activeIntentLoadToken) return@launch
                 viewModel.loadDocumentFromFile(
                     meta = finalMeta,
                     file = localFile,
@@ -563,11 +620,13 @@ class MainActivity : ComponentActivity() {
                     mediaCacheDir = File(cacheDir, "doc_media")
                 )
             } catch (e: Exception) {
+                if (loadToken != activeIntentLoadToken) return@launch
                 // If local sandbox copying fails, attempt direct streaming as fallback
                 try {
                     val canOpen = withContext(Dispatchers.IO) {
                         openInputStreamForUri(uri)?.use { true } ?: false
                     }
+                    if (loadToken != activeIntentLoadToken) return@launch
                     if (canOpen) {
                         val fallbackMeta = DocumentMeta(
                             name = displayName,
@@ -587,7 +646,9 @@ class MainActivity : ComponentActivity() {
                         viewModel.setError(message, e)
                     }
                 } catch (err: Exception) {
-                    viewModel.setError("Could not load $displayName: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                    if (loadToken == activeIntentLoadToken) {
+                        viewModel.setError("Could not load $displayName: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                    }
                 }
             }
         }
@@ -768,7 +829,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        inAppUpdateManager.onResume(this)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastResumeUpdateCheckElapsedMs > 30_000L) {
+            lastResumeUpdateCheckElapsedMs = now
+            inAppUpdateManager.onResume(this)
+        }
     }
 
     override fun onDestroy() {
@@ -777,4 +842,26 @@ class MainActivity : ComponentActivity() {
         ttsController.release()
         inAppUpdateManager.onDestroy()
     }
+}
+
+/**
+ * Pure decision guard preventing external VIEW/SEND intents from being re-dispatched
+ * when [MainActivity] is recreated on configuration changes (e.g. screen rotation).
+ */
+internal object IntentDispatchGuard {
+    fun intentKey(
+        ocrPath: String?,
+        assetName: String?,
+        uriString: String?
+    ): String? = when {
+        !ocrPath.isNullOrBlank() -> "ocr:$ocrPath"
+        !assetName.isNullOrBlank() -> "asset:$assetName"
+        !uriString.isNullOrBlank() -> "uri:$uriString"
+        else -> null
+    }
+
+    fun shouldHandleOnCreate(
+        hasSavedInstanceState: Boolean,
+        alreadyHandledInSession: Boolean
+    ): Boolean = !hasSavedInstanceState && !alreadyHandledInSession
 }
