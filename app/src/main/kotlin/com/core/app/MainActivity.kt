@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
@@ -20,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import com.core.app.data.BookmarkRepository
 import com.core.app.data.DocumentHistoryRepository
 import com.core.app.data.DocumentRecord
+import com.core.app.data.LibraryCacheManager
 import com.core.app.data.UserPreferencesRepository
 import com.core.app.ocr.ScanTextReader
 import com.core.app.ui.navigation.AppNavigationShell
@@ -33,6 +35,7 @@ import com.core.parser.text.TxtDocumentParser
 import com.core.parser.text.HtmlDocumentParser
 import com.core.parser.spreadsheet.SpreadsheetDocumentParser
 import com.core.app.update.InAppUpdateManager
+import com.core.viewer.DocumentUiState
 import com.core.viewer.DocumentViewerViewModel
 import com.core.viewer.tts.AndroidTtsController
 import com.core.viewer.tts.CompositeTtsController
@@ -45,6 +48,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Main Activity orchestrating the CORE engine.
@@ -64,12 +68,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private val historyRepository by lazy {
-        DocumentHistoryRepository(applicationContext)
-    }
-
     private val bookmarkRepository by lazy {
         BookmarkRepository(applicationContext)
+    }
+
+    private val historyRepository by lazy {
+        DocumentHistoryRepository(applicationContext, bookmarkRepository)
     }
 
     private val preferencesRepository by lazy {
@@ -94,11 +98,29 @@ class MainActivity : ComponentActivity() {
         DocumentViewerViewModel.Factory(parserRegistry)
     }
 
+    private data class PendingHistoryRecord(
+        val id: String,
+        val displayName: String,
+        val mimeType: String,
+        val sizeBytes: Long,
+        val isAsset: Boolean,
+        val assetName: String? = null,
+        val localFilePath: String? = null,
+        val newlyCreatedCacheFile: Boolean = false
+    )
+
+    private data class CachedCopyResult(
+        val file: File,
+        val newlyCreated: Boolean
+    )
+
     private var lastAttemptedUri: Uri? = null
     private var pendingPermissionAction: (() -> Unit)? = null
     private var intentHandledInOnCreate: Boolean = false
     private var lastHandledIntentKey: String? = null
     private var activeIntentLoadToken: Long = 0L
+    private val pendingHistoryRecords = ConcurrentHashMap<String, PendingHistoryRecord>()
+    private var lastRecordedGeneration: Long = -1L
 
     private companion object {
         private const val KEY_INTENT_HANDLED = "core_intent_handled"
@@ -154,6 +176,52 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            historyRepository.ensureLoaded()
+        }
+        lifecycleScope.launch {
+            bookmarkRepository.ensureLoaded()
+        }
+        lifecycleScope.launch {
+            viewModel.uiState.collect { state ->
+                when (state) {
+                    is DocumentUiState.Success -> {
+                        val docKey = state.meta.documentId ?: state.meta.name
+                        val pending = pendingHistoryRecords.remove(docKey)
+                        if (pending != null && state.documentGeneration != lastRecordedGeneration) {
+                            lastRecordedGeneration = state.documentGeneration
+                            historyRepository.recordDocument(
+                                id = pending.id,
+                                displayName = pending.displayName,
+                                mimeType = pending.mimeType,
+                                sizeBytes = pending.sizeBytes,
+                                isAsset = pending.isAsset,
+                                assetName = pending.assetName,
+                                localFilePath = pending.localFilePath
+                            )
+                        }
+                    }
+                    is DocumentUiState.Error -> {
+                        val failed = pendingHistoryRecords.values.toList()
+                        pendingHistoryRecords.clear()
+                        failed.forEach { pending ->
+                            if (pending.newlyCreatedCacheFile && !pending.localFilePath.isNullOrBlank()) {
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    val stillReferenced = historyRepository.records.value.any {
+                                        it.localFilePath == pending.localFilePath
+                                    }
+                                    if (!stillReferenced) {
+                                        runCatching { File(pending.localFilePath).delete() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        lifecycleScope.launch {
             preferencesRepository.preferences.collect { prefs ->
                 ttsController.setEngine(prefs.ttsEngine)
                 ttsController.setRate(prefs.ttsRate)
@@ -188,13 +256,7 @@ class MainActivity : ComponentActivity() {
                 val documentPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri: Uri? ->
-                    uri?.let {
-                        try {
-                            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            contentResolver.takePersistableUriPermission(it, takeFlags)
-                        } catch (_: SecurityException) {}
-                        loadDocumentFromUri(it)
-                    }
+                    uri?.let { loadDocumentFromUri(it) }
                 }
 
                 AppNavigationShell(
@@ -207,54 +269,21 @@ class MainActivity : ComponentActivity() {
                     onSelectDocumentClick = {
                         documentPickerLauncher.launch(
                             arrayOf(
+                                "text/comma-separated-values",
+                                "text/csv",
+                                "application/csv",
+                                "text/tab-separated-values",
+                                "application/vnd.ms-excel",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                "application/msword",
                                 "application/pdf",
                                 "text/plain",
-                                "text/html",
-                                "text/csv",
-                                "text/tab-separated-values",
-                                "application/csv",
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                "application/vnd.ms-excel"
+                                "text/html"
                             )
                         )
                     },
                     onOpenLibraryRecord = { record, initialPageOverride ->
-                        val targetInitialPage = (initialPageOverride ?: record.lastReadPage).coerceAtLeast(1)
-                        viewModel.setLoading(record.displayName)
-                        if (record.isAsset) {
-                            val assetName = record.assetName ?: record.displayName
-                            loadDocumentFromAsset(
-                                assetName = assetName,
-                                mimeType = record.mimeType,
-                                initialPage = targetInitialPage
-                            )
-                        } else {
-                            val localFile = resolveLocalFile(record)
-                            if (localFile != null && localFile.exists()) {
-                                loadDocumentFromFile(
-                                    file = localFile,
-                                    displayName = record.displayName,
-                                    fallbackMimeType = record.mimeType,
-                                    originalId = record.id,
-                                    initialPage = targetInitialPage
-                                )
-                            } else {
-                                try {
-                                    val uri = Uri.parse(record.id)
-                                    loadDocumentFromUri(
-                                        uri = uri,
-                                        originalId = record.id,
-                                        initialPage = targetInitialPage
-                                    )
-                                } catch (e: SecurityException) {
-                                    viewModel.setError("File permission expired for '${record.displayName}'. Please tap 'Open Document' to re-select it.", e)
-                                } catch (e: Exception) {
-                                    viewModel.setError("Could not open ${record.displayName}: ${e.localizedMessage}", e)
-                                }
-                            }
-                        }
+                        openLibraryRecord(record, initialPageOverride)
                     },
                     onLoadDemoDocxClick = {
                         loadDocumentFromAsset("sample_college_paper.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
@@ -376,11 +405,16 @@ class MainActivity : ComponentActivity() {
             if (stream != null) return stream
         } catch (_: Exception) {}
 
-        // 3. Fallback: try openFileDescriptor (works for some content providers where openInputStream fails)
+        // 3. Fallback: try openFileDescriptor wrapped in AutoCloseInputStream so PFD never leaks
         try {
             val pfd = contentResolver.openFileDescriptor(uri, "r")
             if (pfd != null) {
-                return FileInputStream(pfd.fileDescriptor)
+                return try {
+                    ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                } catch (e: Exception) {
+                    runCatching { pfd.close() }
+                    throw e
+                }
             }
         } catch (_: Exception) {}
 
@@ -394,6 +428,39 @@ class MainActivity : ComponentActivity() {
         }
 
         return null
+    }
+
+    private inline fun <T> withUriInputStream(uri: Uri, block: (InputStream) -> T): T {
+        if (uri.scheme == "file" || uri.scheme == null) {
+            val path = uri.path
+            if (!path.isNullOrBlank()) {
+                val f = File(path)
+                if (f.exists() && isInsideAppStorage(f)) {
+                    FileInputStream(f).use { return block(it) }
+                }
+            }
+        }
+
+        try {
+            contentResolver.openInputStream(uri)?.use { return block(it) }
+        } catch (_: Exception) {}
+
+        try {
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                FileInputStream(pfd.fileDescriptor).use { fis ->
+                    return block(fis)
+                }
+            }
+        } catch (_: Exception) {}
+
+        uri.path?.let { p ->
+            val f = File(p)
+            if (f.exists() && isInsideAppStorage(f)) {
+                FileInputStream(f).use { return block(it) }
+            }
+        }
+
+        throw IOException("Cannot open input stream for $uri")
     }
 
     private fun loadOcrPicture(file: File) {
@@ -432,36 +499,110 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun registerPendingHistoryRecord(record: PendingHistoryRecord) {
+        pendingHistoryRecords.clear()
+        pendingHistoryRecords[record.id] = record
+    }
+
+    private fun currentActivePinnedCachePaths(): Set<String> {
+        val activeMeta = (viewModel.uiState.value as? DocumentUiState.Success)?.meta ?: return emptySet()
+        val activeId = activeMeta.documentId
+        val matched = historyRepository.records.value.firstOrNull { rec ->
+            (!activeId.isNullOrBlank() && rec.id == activeId) || rec.displayName == activeMeta.name
+        }
+        val path = matched?.localFilePath ?: return emptySet()
+        return setOfNotNull(runCatching { File(path).canonicalPath }.getOrNull())
+    }
+
+    private fun openLibraryRecord(record: DocumentRecord, initialPageOverride: Int?) {
+        val targetInitialPage = (initialPageOverride ?: record.lastReadPage).coerceAtLeast(1)
+        val loadToken = ++activeIntentLoadToken
+        viewModel.setLoading(record.displayName)
+        if (record.isAsset) {
+            val assetName = record.assetName ?: record.displayName
+            loadDocumentFromAsset(
+                assetName = assetName,
+                mimeType = record.mimeType,
+                initialPage = targetInitialPage,
+                existingLoadToken = loadToken
+            )
+            return
+        }
+
+        lifecycleScope.launch {
+            val localFile = withContext(Dispatchers.IO) {
+                resolveLocalFile(record)
+            }
+            if (loadToken != activeIntentLoadToken) return@launch
+            if (localFile != null && localFile.exists()) {
+                withContext(Dispatchers.IO) {
+                    LibraryCacheManager.touchForLru(localFile)
+                }
+                if (loadToken != activeIntentLoadToken) return@launch
+                loadDocumentFromFile(
+                    file = localFile,
+                    displayName = record.displayName,
+                    fallbackMimeType = record.mimeType,
+                    originalId = record.id,
+                    initialPage = targetInitialPage,
+                    existingLoadToken = loadToken
+                )
+            } else {
+                try {
+                    val uri = Uri.parse(record.id)
+                    loadDocumentFromUri(
+                        uri = uri,
+                        originalId = record.id,
+                        initialPage = targetInitialPage,
+                        existingLoadToken = loadToken
+                    )
+                } catch (e: SecurityException) {
+                    viewModel.setError("File permission expired for '${record.displayName}'. Please tap 'Open Document' to re-select it.", e)
+                } catch (e: Exception) {
+                    viewModel.setError("Could not open ${record.displayName}: ${e.localizedMessage}", e)
+                }
+            }
+        }
+    }
+
     private fun loadDocumentFromFile(
         file: File,
         displayName: String,
         fallbackMimeType: String,
         originalId: String? = null,
-        initialPage: Int = 1
+        initialPage: Int = 1,
+        existingLoadToken: Long? = null
     ) {
-        val loadToken = ++activeIntentLoadToken
+        val loadToken = existingLoadToken ?: ++activeIntentLoadToken
         val docId = originalId ?: file.absolutePath
-        viewModel.setLoading(displayName)
+        if (existingLoadToken == null) {
+            viewModel.setLoading(displayName)
+        }
         lifecycleScope.launch {
-            val resolvedMimeType = withContext(Dispatchers.IO) {
-                sniffMimeType(file, displayName, fallbackMimeType)
+            val (resolvedMimeType, fileSize) = withContext(Dispatchers.IO) {
+                val mime = sniffMimeType(file, displayName, fallbackMimeType)
+                val size = file.length()
+                LibraryCacheManager.touchForLru(file)
+                mime to size
             }
             if (loadToken != activeIntentLoadToken) return@launch
             val meta = DocumentMeta(
                 name = displayName,
                 mimeType = resolvedMimeType,
-                sizeBytes = file.length(),
+                sizeBytes = fileSize,
                 documentId = docId
             )
-            historyRepository.recordDocument(
-                id = docId,
-                displayName = displayName,
-                mimeType = resolvedMimeType,
-                sizeBytes = file.length(),
-                isAsset = false,
-                localFilePath = file.absolutePath
+            registerPendingHistoryRecord(
+                PendingHistoryRecord(
+                    id = docId,
+                    displayName = displayName,
+                    mimeType = resolvedMimeType,
+                    sizeBytes = fileSize,
+                    isAsset = false,
+                    localFilePath = file.absolutePath,
+                    newlyCreatedCacheFile = false
+                )
             )
-            if (loadToken != activeIntentLoadToken) return@launch
             viewModel.loadDocumentFromFile(
                 meta = meta,
                 file = file,
@@ -474,11 +615,14 @@ class MainActivity : ComponentActivity() {
     private fun loadDocumentFromAsset(
         assetName: String,
         mimeType: String,
-        initialPage: Int = 1
+        initialPage: Int = 1,
+        existingLoadToken: Long? = null
     ) {
-        val loadToken = ++activeIntentLoadToken
+        val loadToken = existingLoadToken ?: ++activeIntentLoadToken
         val initialMime = resolveMimeType(assetName, mimeType)
-        viewModel.setLoading(assetName)
+        if (existingLoadToken == null) {
+            viewModel.setLoading(assetName)
+        }
         lifecycleScope.launch {
             try {
                 // Verify asset exists before caching
@@ -498,25 +642,26 @@ class MainActivity : ComponentActivity() {
             if (loadToken != activeIntentLoadToken) return@launch
 
             if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0L) {
-                val finalMime = withContext(Dispatchers.IO) {
-                    sniffMimeType(cachedFile, assetName, initialMime)
+                val (finalMime, cachedSize) = withContext(Dispatchers.IO) {
+                    sniffMimeType(cachedFile, assetName, initialMime) to cachedFile.length()
                 }
                 if (loadToken != activeIntentLoadToken) return@launch
                 val meta = DocumentMeta(
                     name = assetName,
                     mimeType = finalMime,
-                    sizeBytes = cachedFile.length(),
+                    sizeBytes = cachedSize,
                     documentId = "asset://$assetName"
                 )
-                historyRepository.recordDocument(
-                    id = "asset://$assetName",
-                    displayName = assetName,
-                    mimeType = finalMime,
-                    sizeBytes = cachedFile.length(),
-                    isAsset = true,
-                    assetName = assetName
+                registerPendingHistoryRecord(
+                    PendingHistoryRecord(
+                        id = "asset://$assetName",
+                        displayName = assetName,
+                        mimeType = finalMime,
+                        sizeBytes = cachedSize,
+                        isAsset = true,
+                        assetName = assetName
+                    )
                 )
-                if (loadToken != activeIntentLoadToken) return@launch
                 viewModel.loadDocumentFromFile(
                     meta = meta,
                     file = cachedFile,
@@ -529,15 +674,16 @@ class MainActivity : ComponentActivity() {
                     mimeType = initialMime,
                     documentId = "asset://$assetName"
                 )
-                historyRepository.recordDocument(
-                    id = "asset://$assetName",
-                    displayName = assetName,
-                    mimeType = initialMime,
-                    sizeBytes = 0L,
-                    isAsset = true,
-                    assetName = assetName
+                registerPendingHistoryRecord(
+                    PendingHistoryRecord(
+                        id = "asset://$assetName",
+                        displayName = assetName,
+                        mimeType = initialMime,
+                        sizeBytes = 0L,
+                        isAsset = true,
+                        assetName = assetName
+                    )
                 )
-                if (loadToken != activeIntentLoadToken) return@launch
                 viewModel.loadDocument(meta) {
                     assets.open(assetName)
                 }
@@ -573,46 +719,67 @@ class MainActivity : ComponentActivity() {
     private fun loadDocumentFromUri(
         uri: Uri,
         originalId: String? = null,
-        initialPage: Int = 1
+        initialPage: Int = 1,
+        existingLoadToken: Long? = null
     ) {
-        val loadToken = ++activeIntentLoadToken
+        val loadToken = existingLoadToken ?: ++activeIntentLoadToken
         lastAttemptedUri = uri
-        try {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: Exception) {}
-
-        val (displayName, sizeBytes) = queryFileDetails(uri)
-        val rawMime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
-        val initialMime = resolveMimeType(displayName, rawMime.orEmpty())
-
-        viewModel.setLoading(displayName)
+        val fallbackName = uri.lastPathSegment
+            ?.substringAfterLast('/')
+            ?.takeIf { it.isNotBlank() }
+            ?: "Document"
+        if (existingLoadToken == null) {
+            viewModel.setLoading(fallbackName)
+        }
 
         lifecycleScope.launch {
+            val (displayName, reportedSizeBytes, rawMime) = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Exception) {}
+                val (name, size) = queryFileDetails(uri)
+                val mime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
+                Triple(name, size, mime)
+            }
+            if (loadToken != activeIntentLoadToken) return@launch
+
+            val initialMime = resolveMimeType(displayName, rawMime.orEmpty())
+            val docId = originalId ?: uri.toString()
+            val pinnedPaths = currentActivePinnedCachePaths()
+
             try {
-                val localFile = withContext(Dispatchers.IO) {
-                    copyUriToInternalStorage(uri, displayName)
+                val copyResult = withContext(Dispatchers.IO) {
+                    copyUriToInternalStorage(
+                        uri = uri,
+                        uriOrSource = docId,
+                        displayName = displayName,
+                        reportedSizeBytes = reportedSizeBytes,
+                        pinnedCanonicalPaths = pinnedPaths
+                    )
                 }
                 if (loadToken != activeIntentLoadToken) return@launch
-                val finalMime = withContext(Dispatchers.IO) {
-                    sniffMimeType(localFile, displayName, initialMime)
+                val localFile = copyResult.file
+                val (finalMime, actualSize) = withContext(Dispatchers.IO) {
+                    sniffMimeType(localFile, displayName, initialMime) to localFile.length()
                 }
                 if (loadToken != activeIntentLoadToken) return@launch
-                val docId = originalId ?: uri.toString()
                 val finalMeta = DocumentMeta(
                     name = displayName,
                     mimeType = finalMime,
-                    sizeBytes = localFile.length(),
+                    sizeBytes = actualSize,
                     documentId = docId
                 )
-                historyRepository.recordDocument(
-                    id = docId,
-                    displayName = displayName,
-                    mimeType = finalMime,
-                    sizeBytes = localFile.length(),
-                    isAsset = false,
-                    localFilePath = localFile.absolutePath
+                registerPendingHistoryRecord(
+                    PendingHistoryRecord(
+                        id = docId,
+                        displayName = displayName,
+                        mimeType = finalMime,
+                        sizeBytes = actualSize,
+                        isAsset = false,
+                        localFilePath = localFile.absolutePath,
+                        newlyCreatedCacheFile = copyResult.newlyCreated
+                    )
                 )
-                if (loadToken != activeIntentLoadToken) return@launch
                 viewModel.loadDocumentFromFile(
                     meta = finalMeta,
                     file = localFile,
@@ -631,8 +798,19 @@ class MainActivity : ComponentActivity() {
                         val fallbackMeta = DocumentMeta(
                             name = displayName,
                             mimeType = initialMime,
-                            sizeBytes = sizeBytes,
-                            documentId = originalId ?: uri.toString()
+                            sizeBytes = reportedSizeBytes,
+                            documentId = docId
+                        )
+                        registerPendingHistoryRecord(
+                            PendingHistoryRecord(
+                                id = docId,
+                                displayName = displayName,
+                                mimeType = initialMime,
+                                sizeBytes = reportedSizeBytes,
+                                isAsset = false,
+                                localFilePath = null,
+                                newlyCreatedCacheFile = false
+                            )
                         )
                         viewModel.loadDocument(fallbackMeta) {
                             openInputStreamForUri(uri)
@@ -655,7 +833,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun getSandboxFileFor(displayName: String): File {
-        val dir = File(filesDir, "library_docs").apply { mkdirs() }
+        val dir = File(filesDir, LibraryCacheManager.LIBRARY_DOCS_DIR_NAME).apply { mkdirs() }
         val ext = if (displayName.contains(".")) ".${displayName.substringAfterLast('.')}" else ""
         val safeBase = displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(30)
         val hash = Integer.toHexString(displayName.hashCode())
@@ -663,53 +841,111 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun resolveLocalFile(record: DocumentRecord): File? {
-        // 1. Direct local file path
+        // 1. Direct local file path (must be inside app storage)
         record.localFilePath?.let { path ->
             val file = File(path)
-            if (file.exists() && file.length() > 0) return file
+            if (file.exists() && file.length() > 0 && isInsideAppStorage(file)) return file
         }
 
-        // 2. Deterministic sandbox path based on displayName
-        val sandbox = getSandboxFileFor(record.displayName)
-        if (sandbox.exists() && sandbox.length() > 0) return sandbox
-
-        // 3. Direct file or file:// URI check
+        // 2. Direct file or file:// URI check (only inside app storage)
         if (record.id.startsWith("file://")) {
             val file = File(Uri.parse(record.id).path ?: "")
-            if (file.exists() && file.length() > 0) return file
-        } else if (File(record.id).exists() && File(record.id).length() > 0) {
-            return File(record.id)
+            if (file.exists() && file.length() > 0 && isInsideAppStorage(file)) return file
+        } else {
+            val file = File(record.id)
+            if (file.exists() && file.length() > 0 && isInsideAppStorage(file)) return file
         }
 
-        // 4. Scan library_docs directory for existing files matching safeBase
-        val dir = File(filesDir, "library_docs")
-        if (dir.exists() && dir.isDirectory) {
-            val safeBase = record.displayName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(30)
-            val matches = dir.listFiles()?.filter { it.isFile && it.length() > 0 }
-            val matched = matches?.firstOrNull { it.name.contains(safeBase) }
-            if (matched != null) return matched
+        // 3. Legacy fallback when no explicit localFilePath was recorded
+        if (record.localFilePath == null) {
+            val deterministic = if (record.sizeBytes > 0) {
+                File(
+                    File(filesDir, LibraryCacheManager.LIBRARY_DOCS_DIR_NAME),
+                    LibraryCacheManager.deterministicFileName(record.id, record.sizeBytes, record.displayName)
+                )
+            } else {
+                null
+            }
+            if (deterministic != null && deterministic.exists() && deterministic.length() > 0) {
+                return deterministic
+            }
+            val legacySandbox = getSandboxFileFor(record.displayName)
+            if (legacySandbox.exists() && legacySandbox.length() > 0) return legacySandbox
         }
         return null
     }
 
-    private fun copyUriToInternalStorage(uri: Uri, displayName: String): File {
-        val targetFile = getSandboxFileFor(displayName)
+    private fun copyUriToInternalStorage(
+        uri: Uri,
+        uriOrSource: String,
+        displayName: String,
+        reportedSizeBytes: Long,
+        pinnedCanonicalPaths: Set<String>
+    ): CachedCopyResult {
+        val cacheDir = File(filesDir, LibraryCacheManager.LIBRARY_DOCS_DIR_NAME).apply { mkdirs() }
 
-        val stream = openInputStreamForUri(uri)
-            ?: throw IOException("Cannot open input stream for $uri")
-
-        stream.use { input ->
-            targetFile.outputStream().use { output ->
-                input.copyTo(output)
+        if (reportedSizeBytes > 0L) {
+            val deterministicName = LibraryCacheManager.deterministicFileName(
+                uriOrSource = uriOrSource,
+                sizeBytes = reportedSizeBytes,
+                displayName = displayName
+            )
+            val existingTarget = File(cacheDir, deterministicName)
+            if (existingTarget.exists() && existingTarget.length() == reportedSizeBytes) {
+                LibraryCacheManager.touchForLru(existingTarget)
+                LibraryCacheManager.enforceLruQuota(
+                    cacheDir = cacheDir,
+                    pinnedCanonicalPaths = pinnedCanonicalPaths,
+                    protectedFile = existingTarget
+                )
+                return CachedCopyResult(file = existingTarget, newlyCreated = false)
             }
         }
 
-        if (!targetFile.exists() || targetFile.length() == 0L) {
-            targetFile.delete()
-            throw IOException("Copied document is empty for $displayName")
-        }
+        val tmpFile = File(cacheDir, "tmp_${System.nanoTime()}.tmp")
+        try {
+            withUriInputStream(uri) { input ->
+                tmpFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            val actualSize = tmpFile.length()
+            if (!tmpFile.exists() || actualSize == 0L) {
+                tmpFile.delete()
+                throw IOException("Copied document is empty for $displayName")
+            }
 
-        return targetFile
+            val deterministicName = LibraryCacheManager.deterministicFileName(
+                uriOrSource = uriOrSource,
+                sizeBytes = actualSize,
+                displayName = displayName
+            )
+            val targetFile = File(cacheDir, deterministicName)
+            val newlyCreated = if (targetFile.exists() && targetFile.length() == actualSize) {
+                tmpFile.delete()
+                false
+            } else {
+                if (targetFile.exists()) {
+                    targetFile.delete()
+                }
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                true
+            }
+
+            LibraryCacheManager.touchForLru(targetFile)
+            LibraryCacheManager.enforceLruQuota(
+                cacheDir = cacheDir,
+                pinnedCanonicalPaths = pinnedCanonicalPaths,
+                protectedFile = targetFile
+            )
+            return CachedCopyResult(file = targetFile, newlyCreated = newlyCreated)
+        } catch (e: Exception) {
+            tmpFile.delete()
+            throw e
+        }
     }
 
     private fun sniffMimeType(file: File, name: String, fallback: String): String {

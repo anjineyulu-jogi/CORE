@@ -12,12 +12,12 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.core.model.DocumentNode
 import com.core.model.TextAlignment
-import com.core.viewer.ui.util.buildStyledDocumentText
 
 /**
  * Renders a document paragraph with dynamic font scaling, styled spans, and in-document search highlight.
@@ -49,13 +49,15 @@ fun ParagraphNodeItem(
         TextAlignment.LEFT -> TextAlign.Start
     }
 
-    val annotatedText = buildStyledDocumentText(
+    val uriHandler = LocalUriHandler.current
+    val annotatedText = buildDocumentTextWithInlineLinks(
         text = node.text,
         spans = node.spans,
+        links = node.links,
         query = searchQuery
     )
 
-    val a11yActions = remember(onReadFromHere, onCopyText, onShareText) {
+    val a11yActions = remember(onReadFromHere, onCopyText, onShareText, annotatedText, uriHandler) {
         buildList {
             if (onReadFromHere != null) {
                 add(CustomAccessibilityAction("Read from here") {
@@ -75,6 +77,7 @@ fun ParagraphNodeItem(
                     true
                 })
             }
+            addAll(buildInlineLinkCustomActions(annotatedText, uriHandler))
         }
     }
 

@@ -32,7 +32,8 @@ object OcrLayout {
     data class Page(
         val pageNumber: Int,
         val blocks: List<Block>,
-        val imageJpeg: ByteArray? = null
+        val imageJpeg: ByteArray? = null,
+        val imageUri: String? = null
     )
 
     fun build(pages: List<Page>): List<DocumentNode> {
@@ -46,11 +47,14 @@ object OcrLayout {
                 pageNumber = page.pageNumber,
                 totalPages = total
             )
-            if (page.imageJpeg != null && page.imageJpeg.isNotEmpty()) {
+            val hasUri = !page.imageUri.isNullOrBlank()
+            val hasBytes = page.imageJpeg != null && page.imageJpeg.isNotEmpty()
+            if (hasUri || hasBytes) {
                 nodes += DocumentNode.Image(
                     readingOrder = order++,
                     contentDescription = "Scanned page ${page.pageNumber}",
-                    imageBytes = page.imageJpeg
+                    imageUri = page.imageUri?.takeIf { it.isNotBlank() },
+                    imageBytes = if (hasUri) null else page.imageJpeg
                 )
             }
             val rows = rowsFrom(page)
@@ -168,18 +172,61 @@ object OcrLayout {
         val firstCells = splitCells(rows[start])
         if (firstCells.size < 2) return null
         val tolerance = (rows[start].height * 3).coerceAtLeast(24)
+        val expectedAnchors = firstCells.map { it.left }.toMutableList()
         var end = start + 1
         while (end < rows.size && !isProseRow(rows[end])) {
-            val cells = splitCells(rows[end])
-            if (cells.size != firstCells.size) break
-            val columnsMoved = cells.zip(firstCells).any { (cell, expected) ->
-                kotlin.math.abs(cell.left - expected.left) > tolerance
-            }
-            if (columnsMoved) break
+            val row = rows[end]
+            val cells = splitCells(row)
+            if (!rowMatchesTableColumns(row, cells, expectedAnchors, tolerance)) break
             end++
         }
         if (end - start < 2) return null
         return sharedColumns(rows.subList(start, end), tolerance)
+    }
+
+    private fun rowMatchesTableColumns(
+        row: Line,
+        cells: List<Cell>,
+        expectedAnchors: MutableList<Int>,
+        tolerance: Int
+    ): Boolean {
+        if (cells.isEmpty()) return false
+        if (cells.size == 1) {
+            val cellLeft = cells[0].left
+            val matchedCol = expectedAnchors.indexOfFirst { kotlin.math.abs(cellLeft - it) <= tolerance }
+            if (matchedCol == -1) return false
+            val nextColAnchor = expectedAnchors.getOrNull(matchedCol + 1)
+            val rowRight = row.words.lastOrNull()?.right ?: cellLeft
+            // Reject full-width prose sentences that start at col 0 and cross into col 1.
+            return nextColAnchor == null || rowRight < nextColAnchor - (tolerance / 2)
+        }
+        var anchorCursor = 0
+        var matchedCount = 0
+        val unmatchedLefts = mutableListOf<Int>()
+        for (cell in cells) {
+            var matchedIndex = -1
+            for (i in anchorCursor until expectedAnchors.size) {
+                if (kotlin.math.abs(cell.left - expectedAnchors[i]) <= tolerance) {
+                    matchedIndex = i
+                    break
+                }
+            }
+            if (matchedIndex != -1) {
+                matchedCount++
+                anchorCursor = matchedIndex + 1
+            } else {
+                unmatchedLefts.add(cell.left)
+            }
+        }
+        if (matchedCount < 2) return false
+        if (unmatchedLefts.isEmpty()) return true
+        // Allow adding a newly discovered column anchor only when every existing anchor was matched.
+        if (matchedCount == expectedAnchors.size) {
+            expectedAnchors.addAll(unmatchedLefts)
+            expectedAnchors.sort()
+            return true
+        }
+        return false
     }
 
     private fun sharedColumns(rows: List<Line>, tolerance: Int): List<List<Cell>>? {
@@ -187,24 +234,35 @@ object OcrLayout {
         val hits = preliminary.flatMapIndexed { row, cells ->
             cells.map { cell -> row to cell.left }
         }
-        val stableAnchors = clusterHits(hits, tolerance)
+        val clusters = clusterHits(hits, tolerance)
+        val multiRowAnchors = clusters
             .filter { cluster -> cluster.map { it.first }.distinct().size >= 2 }
             .map { cluster -> cluster.map { it.second }.average().toInt() }
-            .sorted()
-        if (stableAnchors.size < 2) return null
+        if (multiRowAnchors.size < 2) return null
+        val singleRowExtraAnchors = clusters
+            .filter { cluster -> cluster.map { it.first }.distinct().size == 1 }
+            .map { cluster -> cluster.map { it.second }.average().toInt() }
+            .filter { candidate -> multiRowAnchors.none { kotlin.math.abs(it - candidate) <= tolerance } }
+        val stableAnchors = (multiRowAnchors + singleRowExtraAnchors).sorted()
         val joined = rows.map { line -> assignColumns(line.words, stableAnchors, tolerance) }
         val first = joined.first().map { it.left }
         if (first.size < 2) return null
         var count = 1
         while (count < joined.size && joined[count].map { it.left } == first) {
-            val nextIsPhrase = joined[count].all { ' ' in it.text }
-            val tableAlreadyHasAShortCell = joined.take(count).any { row -> row.any { ' ' !in it.text } }
+            val nonEmptyNext = joined[count].filter { it.text.isNotBlank() }
+            val nextIsPhrase = nonEmptyNext.isNotEmpty() && nonEmptyNext.all { ' ' in it.text }
+            val tableAlreadyHasAShortCell = joined.take(count).any { row ->
+                row.any { it.text.isNotBlank() && ' ' !in it.text }
+            }
             if (nextIsPhrase && tableAlreadyHasAShortCell) break
             count++
         }
         if (count < 2) return null
         val span = joined.take(count)
-        val everyCellIsAPhrase = span.all { row -> row.all { ' ' in it.text } }
+        val everyCellIsAPhrase = span.all { row ->
+            val nonEmpty = row.filter { it.text.isNotBlank() }
+            nonEmpty.isNotEmpty() && nonEmpty.all { ' ' in it.text }
+        }
         // Two aligned phrase rows are often one sentence with a wide gap.
         // Three or more rows that share those columns are a table, even when
         // every cell contains more than one word.
@@ -241,6 +299,7 @@ object OcrLayout {
 
     private fun columnBreakThreshold(gaps: List<Int>, charWidth: Double): Double {
         if (gaps.isEmpty()) return Double.POSITIVE_INFINITY
+        val minGutter = max(charWidth * 2.5, 24.0)
         if (gaps.size == 1) {
             val threshold = max(charWidth * 1.5, 24.0)
             return if (gaps.first().toDouble() >= threshold) threshold else Double.POSITIVE_INFINITY
@@ -248,6 +307,9 @@ object OcrLayout {
         val sorted = gaps.sorted()
         val lower = sorted.take((sorted.size + 1) / 2)
         val typical = lower[lower.size / 2].toDouble().coerceAtLeast(1.0)
+        if (typical >= minGutter) {
+            return minGutter
+        }
         val threshold = max(typical * 1.75, typical + charWidth * 0.5)
         if (sorted.last().toDouble() < threshold) return Double.POSITIVE_INFINITY
         return threshold
@@ -268,15 +330,18 @@ object OcrLayout {
     }
 
     private fun assignColumns(words: List<Word>, anchors: List<Int>, tolerance: Int): List<Cell> {
-        val slack = (tolerance / 4).coerceAtLeast(8)
+        val slack = (tolerance / 3).coerceAtLeast(8)
         val buckets = anchors.associateWith { mutableListOf<Word>() }
         words.forEach { word ->
             val anchor = anchors.lastOrNull { it <= word.left + slack } ?: anchors.first()
             buckets.getValue(anchor) += word
         }
-        return anchors.mapNotNull { anchor ->
+        return anchors.map { anchor ->
             val group = buckets.getValue(anchor)
-            if (group.isEmpty()) null else Cell(group.joinToString(" ") { it.text }, anchor)
+            Cell(
+                text = if (group.isEmpty()) "" else group.joinToString(" ") { it.text },
+                left = anchor
+            )
         }
     }
 

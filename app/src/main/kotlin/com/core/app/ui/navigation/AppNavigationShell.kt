@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,7 +70,9 @@ import android.os.Build
 import androidx.compose.ui.platform.LocalContext
 import com.core.app.update.InAppUpdateManager
 import com.core.app.update.UpdateStatus
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -230,24 +233,14 @@ fun AppNavigationShell(
         }
     }
 
-    // Intercept back gesture: close navigation drawer if open
-    BackHandler(enabled = drawerState.isOpen) {
-        coroutineScope.launch { drawerState.close() }
-    }
-
-    // Intercept back gesture: if in settings subgroup, return to main settings menu
-    BackHandler(enabled = !drawerState.isOpen && showSettings && activeSettingsSubgroup != null) {
-        activeSettingsSubgroup = null
-    }
-
-    // Intercept back gesture: if in settings main menu, return to Home
-    BackHandler(enabled = !drawerState.isOpen && showSettings && activeSettingsSubgroup == null) {
-        showSettings = false
-    }
-
-    // Intercept back gesture: return to Home tab if on another child tab
-    BackHandler(enabled = !drawerState.isOpen && !showSettings && currentTab != AppTab.HOME) {
-        currentTab = AppTab.HOME
+    // Single prioritized back gesture handler to avoid nested BackHandler conflicts
+    BackHandler(enabled = drawerState.isOpen || showSettings || currentTab != AppTab.HOME) {
+        when {
+            drawerState.isOpen -> coroutineScope.launch { drawerState.close() }
+            showSettings && activeSettingsSubgroup != null -> activeSettingsSubgroup = null
+            showSettings -> showSettings = false
+            currentTab != AppTab.HOME -> currentTab = AppTab.HOME
+        }
     }
 
     // About Us Dialog
@@ -271,6 +264,7 @@ fun AppNavigationShell(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = showSettings || currentTab != AppTab.READER,
         drawerContent = {
             ModalDrawerSheet(modifier = Modifier.width(310.dp)) {
                 Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp)) {
@@ -403,7 +397,9 @@ fun AppNavigationShell(
                                     }
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -702,7 +698,9 @@ private fun DrawerActionButton(
         ),
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .padding(horizontal = 16.dp)
+            .semantics(mergeDescendants = true) {}
     ) {
         Row(
             modifier = Modifier

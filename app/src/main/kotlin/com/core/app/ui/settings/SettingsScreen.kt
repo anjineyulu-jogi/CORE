@@ -12,11 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -66,7 +67,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -184,7 +188,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = currentSubgroup != null) {
+    BackHandler(enabled = activeSubgroup == null && internalSubgroup != null) {
         navigateUp()
     }
 
@@ -381,7 +385,7 @@ private fun SubgroupCardButton(
             Spacer(modifier = Modifier.width(8.dp))
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = "Open ${subgroup.title}",
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
@@ -446,33 +450,63 @@ private fun HapticsSettingsContent(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
+        SettingsToggleRow(
+            title = "Boundary Haptics",
+            subtitle = "Vibrates when you enter or leave a table, and when you pass a main heading.",
+            checked = hapticsEnabled,
+            onCheckedChange = onHapticsToggle,
+            leadingIcon = Icons.Default.Vibration,
+            modifier = Modifier.padding(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .then(modifier)
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+            modifier = Modifier.weight(1f)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.Vibration, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            if (leadingIcon != null) {
+                Icon(leadingIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text("Boundary Haptics", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Vibrates when you enter or leave a table, and when you pass a main heading.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
-            Switch(
-                checked = hapticsEnabled,
-                onCheckedChange = onHapticsToggle
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            modifier = Modifier.clearAndSetSemantics {}
+        )
     }
 }
 
@@ -1046,6 +1080,7 @@ private fun SpeechNeuralVoicePicker(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpeechStructureSection(
     ttsAnnounceHeadings: Boolean,
@@ -1055,45 +1090,23 @@ private fun SpeechStructureSection(
     tableLinearizationMode: String,
     onTableLinearizationModeChange: (String) -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Announce Headings during Speech", fontWeight = FontWeight.SemiBold)
-            Text(
-                text = "Speaks 'Heading Level X' before reading document headers",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = ttsAnnounceHeadings,
-            onCheckedChange = onTtsAnnounceHeadingsChange
-        )
-    }
+    SettingsToggleRow(
+        title = "Announce Headings during Speech",
+        subtitle = "Speaks 'Heading Level X' before reading document headers",
+        checked = ttsAnnounceHeadings,
+        onCheckedChange = onTtsAnnounceHeadingsChange,
+        modifier = Modifier.padding(vertical = 4.dp)
+    )
 
     Spacer(modifier = Modifier.height(12.dp))
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Announce Page Breaks during Speech", fontWeight = FontWeight.SemiBold)
-            Text(
-                text = "Speaks 'Page X of Y' when crossing page boundaries",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = ttsAnnouncePageBreaks,
-            onCheckedChange = onTtsAnnouncePageBreaksChange
-        )
-    }
+    SettingsToggleRow(
+        title = "Announce Page Breaks during Speech",
+        subtitle = "Speaks 'Page X of Y' when crossing page boundaries",
+        checked = ttsAnnouncePageBreaks,
+        onCheckedChange = onTtsAnnouncePageBreaksChange,
+        modifier = Modifier.padding(vertical = 4.dp)
+    )
 
     Spacer(modifier = Modifier.height(12.dp))
 
@@ -1105,15 +1118,24 @@ private fun SpeechStructureSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             listOf("ROW_WISE" to "Row-wise", "COLUMN_WISE" to "Column-wise", "OFF" to "Off").forEach { (mode, label) ->
                 FilterChip(
                     selected = tableLinearizationMode == mode,
                     onClick = { onTableLinearizationModeChange(mode) },
-                    label = { Text(label) }
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    label = {
+                        Text(
+                            text = label,
+                            maxLines = 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
             }
         }
@@ -1129,13 +1151,13 @@ private fun SpeechEngineChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        modifier = Modifier.requiredWidthIn(min = 148.dp),
+        modifier = Modifier.heightIn(min = 48.dp),
         label = {
             Text(
                 text = label,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip
+                maxLines = 2,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis
             )
         }
     )

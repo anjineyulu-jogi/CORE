@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -38,12 +39,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.core.viewer.tts.TtsUiState
@@ -106,20 +107,23 @@ fun TtsBottomBar(
                         " (${ttsState.processedPages}/$totalPages ready)"
                     } else ""
                     Surface(
+                        onClick = onPageBadgeClick,
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
-                            .clickable { onPageBadgeClick() }
-                            .semantics {
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clearAndSetSemantics {
                                 role = Role.Button
-                                contentDescription = "Page $currentPage of $totalPages$bufferSuffix, double tap to choose page"
+                                contentDescription = "Page $currentPage of $totalPages$bufferSuffix"
+                                onClick(label = "Choose page") {
+                                    onPageBadgeClick()
+                                    true
+                                }
                             }
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 text = "$currentPage / $totalPages$bufferSuffix",
@@ -139,6 +143,7 @@ fun TtsBottomBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .padding(horizontal = 6.dp)
                             .clearAndSetSemantics {
                                 contentDescription = ttsState.bufferingProgressText ?: "Processing audio..."
@@ -157,7 +162,8 @@ fun TtsBottomBar(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (ttsState.isBuffering) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -166,21 +172,24 @@ fun TtsBottomBar(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val rateFormatted = "%.2f".format(ttsState.rate).trimEnd('0').trimEnd('.') + "x"
                     Surface(
+                        onClick = onCycleRateClick,
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
-                            .clickable { onCycleRateClick() }
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("tts_speed")
-                            .semantics {
+                            .clearAndSetSemantics {
                                 role = Role.Button
-                                contentDescription = "Speech rate: $rateFormatted, double tap to change"
+                                contentDescription = "Speech rate: $rateFormatted"
+                                onClick(label = "Change speech rate") {
+                                    onCycleRateClick()
+                                    true
+                                }
                             }
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 text = rateFormatted,
@@ -196,16 +205,16 @@ fun TtsBottomBar(
                         FilledTonalIconButton(
                             onClick = onCloseTtsClick,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .testTag("tts_close")
-                                .semantics {
+                                .semantics(mergeDescendants = true) {
                                     contentDescription = "Turn off speech"
                                 }
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -213,13 +222,17 @@ fun TtsBottomBar(
             }
 
             // Row 2: Transport Controls (Center-aligned, standard >=48dp touch targets)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
                 // 1. Previous Page
                 if (totalPages > 1) {
                     FilledTonalIconButton(
@@ -228,7 +241,7 @@ fun TtsBottomBar(
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("tts_prev_page")
-                            .semantics {
+                            .semantics(mergeDescendants = true) {
                                 contentDescription = if (currentPage > 1) "Previous page, page ${currentPage - 1}" else "At first page"
                             }
                     ) {
@@ -254,7 +267,7 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_rewind")
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
                             contentDescription = "Rewind $seekStep section"
                         }
                 ) {
@@ -279,10 +292,10 @@ fun TtsBottomBar(
                         .testTag("tts_play_pause")
                         .then(
                             if (playPauseFocusRequester != null) {
-                                Modifier.focusRequester(playPauseFocusRequester).focusable()
+                                Modifier.focusRequester(playPauseFocusRequester)
                             } else Modifier
                         )
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
                             contentDescription = when {
                                 ttsState.isBuffering -> "Buffering speech. ${ttsState.bufferingProgressText ?: "Processing"}"
                                 ttsState.isSpeaking -> "Pause speech"
@@ -292,7 +305,9 @@ fun TtsBottomBar(
                 ) {
                     if (ttsState.isBuffering) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clearAndSetSemantics {},
                             color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.5.dp
                         )
@@ -319,7 +334,7 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_fast_forward")
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
                             contentDescription = "Fast forward $seekStep section"
                         }
                 ) {
@@ -339,7 +354,7 @@ fun TtsBottomBar(
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("tts_next_page")
-                            .semantics {
+                            .semantics(mergeDescendants = true) {
                                 contentDescription = if (currentPage < totalPages) "Next page, page ${currentPage + 1}" else "At last page"
                             }
                     ) {
@@ -359,7 +374,7 @@ fun TtsBottomBar(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tts_stop")
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
                             contentDescription = "Stop speech"
                         }
                 ) {
@@ -368,6 +383,7 @@ fun TtsBottomBar(
                         contentDescription = null,
                         modifier = Modifier.size(22.dp)
                     )
+                }
                 }
             }
         }

@@ -104,6 +104,7 @@ class AndroidTtsController(
     private var isPreviewingSample: Boolean = false
     private var isDocumentPlaying: Boolean = false
     private var isSeeking: Boolean = false
+    private var isPausing: Boolean = false
     private var currentUtteranceId: String? = null
     @Volatile
     private var cachedVoicesByName: Map<String, Voice> = emptyMap()
@@ -154,11 +155,14 @@ class AndroidTtsController(
                         return
                     }
                     isSeeking = false
+                    isPausing = false
                     scope.launch(Dispatchers.Main) {
                         if (utteranceId == "sample_preview") {
                             _state.value = _state.value.copy(isSpeaking = true, isPaused = false)
                         } else if (openDocument.acceptsUtterance(utteranceId)) {
-                            val nodeIdx = utteranceId?.substringAfterLast("_")?.toIntOrNull()
+                            val unitIdx = utteranceId?.let { openDocument.unitIndexFromUtterance(it) }
+                            val nodeIdx = unitIdx?.let { readableUnits.getOrNull(it)?.first }
+                                ?: nodeIndexFromUtterance(utteranceId)
                                 ?: readableUnits.getOrNull(activeUnitIndex)?.first
                                 ?: activeUnitIndex
                             _state.value = _state.value.copy(
@@ -194,7 +198,8 @@ class AndroidTtsController(
                         if (utteranceId == "sample_preview") {
                             isPreviewingSample = false
                         }
-                        if (!isSeeking) {
+                        if (!isSeeking && !isPausing) {
+                            isDocumentPlaying = false
                             _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
                         }
                     }
@@ -358,6 +363,7 @@ class AndroidTtsController(
         }
         isDocumentPlaying = true
         isPreviewingSample = false
+        isPausing = false
         bindReadableUnits(nodes)
 
         if (readableUnits.isEmpty()) {
@@ -400,7 +406,11 @@ class AndroidTtsController(
     override fun pause() {
         isDocumentPlaying = false
         if (_state.value.isSpeaking) {
-            textToSpeech?.stop()
+            isPausing = true
+            isSeeking = false
+            try {
+                textToSpeech?.stop()
+            } catch (_: Exception) {}
             _state.value = _state.value.copy(isSpeaking = false, isPaused = true, isBuffering = false)
         }
     }
@@ -408,6 +418,7 @@ class AndroidTtsController(
     override fun resume() {
         isDocumentPlaying = true
         isPreviewingSample = false
+        isPausing = false
         if (_state.value.isPaused && activeUnitIndex in readableUnits.indices) {
             speakCurrentUnit()
         } else if (readableUnits.isNotEmpty()) {
@@ -420,6 +431,7 @@ class AndroidTtsController(
         isDocumentPlaying = false
         isPreviewingSample = false
         isSeeking = false
+        isPausing = false
         currentUtteranceId = null
         queuedThrough = -1
         try {
@@ -440,7 +452,12 @@ class AndroidTtsController(
 
     override fun previousUnit() {
         if (readableUnits.isEmpty()) return
-        textToSpeech?.stop()
+        isSeeking = true
+        isPausing = false
+        queuedThrough = -1
+        try {
+            textToSpeech?.stop()
+        } catch (_: Exception) {}
         activeUnitIndex = (activeUnitIndex - 1).coerceAtLeast(0)
         speakCurrentUnit()
     }
@@ -517,6 +534,8 @@ class AndroidTtsController(
         if (!isInitialized) return
         isDocumentPlaying = false
         isPreviewingSample = true
+        isPausing = false
+        isSeeking = false
         try {
             textToSpeech?.stop()
         } catch (_: Exception) {}
@@ -560,9 +579,16 @@ class AndroidTtsController(
         if (queueMode == TextToSpeech.QUEUE_ADD && activeUnitIndex <= queuedThrough) return
 
         val (nodeIdx, text) = readableUnits[activeUnitIndex]
-        val utteranceId = openDocument.utteranceId(activeUnitIndex, nodeIdx)
+        val chunks = splitUtteranceChunks(text, maxSpeechInputLimit())
+        if (chunks.isEmpty()) {
+            _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
+            return
+        }
+
+        val baseUtteranceId = openDocument.utteranceId(activeUnitIndex, nodeIdx)
+        val firstChunkId = chunkUtteranceId(baseUtteranceId, 0, chunks.size)
         if (queueMode == TextToSpeech.QUEUE_FLUSH) {
-            currentUtteranceId = utteranceId
+            currentUtteranceId = firstChunkId
             queuedThrough = activeUnitIndex
         }
 
@@ -570,18 +596,25 @@ class AndroidTtsController(
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
 
-        val result = textToSpeech?.speak(
-            text,
-            queueMode,
-            params,
-            utteranceId
-        )
-        if (result == TextToSpeech.SUCCESS && queueMode == TextToSpeech.QUEUE_ADD) {
-            queuedThrough = activeUnitIndex
+        var firstResult: Int? = null
+        chunks.forEachIndexed { chunkIndex, chunkText ->
+            val chunkId = chunkUtteranceId(baseUtteranceId, chunkIndex, chunks.size)
+            val chunkQueueMode = if (chunkIndex == 0) queueMode else TextToSpeech.QUEUE_ADD
+            val result = textToSpeech?.speak(
+                chunkText,
+                chunkQueueMode,
+                params,
+                chunkId
+            )
+            if (chunkIndex == 0) {
+                firstResult = result
+            }
         }
 
-        if (result == TextToSpeech.SUCCESS) {
-            if (queueMode == TextToSpeech.QUEUE_FLUSH) {
+        if (firstResult == TextToSpeech.SUCCESS) {
+            if (queueMode == TextToSpeech.QUEUE_ADD) {
+                queuedThrough = activeUnitIndex
+            } else {
                 _state.value = _state.value.copy(
                     isSpeaking = true,
                     isPaused = false,
@@ -598,7 +631,7 @@ class AndroidTtsController(
                 }
             }
         } else {
-            Log.w(TAG, "speak() call returned error code: $result")
+            Log.w(TAG, "speak() call returned error code: $firstResult")
             _state.value = _state.value.copy(isSpeaking = false, isPaused = false)
         }
     }
@@ -606,6 +639,17 @@ class AndroidTtsController(
     private fun continueQueuedUnit(finishedUtteranceId: String) {
         val finishedUnit = openDocument.unitIndexFromUtterance(finishedUtteranceId) ?: return
         if (finishedUnit < activeUnitIndex) return
+        val (chunkIndex, totalChunks) = chunkInfoFromUtterance(finishedUtteranceId)
+        if (chunkIndex < totalChunks - 1) {
+            // More chunks of this same unit are still queued; keep active node highlight synced.
+            val nodeIdx = readableUnits.getOrNull(finishedUnit)?.first ?: return
+            _state.value = _state.value.copy(
+                isSpeaking = true,
+                isPaused = false,
+                currentReadingIndex = nodeIdx
+            )
+            return
+        }
         if (finishedUnit < readableUnits.lastIndex) {
             activeUnitIndex = finishedUnit + 1
             _state.value = _state.value.copy(
@@ -621,6 +665,7 @@ class AndroidTtsController(
                 activeUnitIndex = saved
             }
         } else {
+            isDocumentPlaying = false
             _state.value = _state.value.copy(
                 isSpeaking = false,
                 isPaused = false,
@@ -632,7 +677,11 @@ class AndroidTtsController(
     private fun advanceToNextUnit(autoPlay: Boolean) {
         if (readableUnits.isEmpty()) return
         queuedThrough = -1
-        textToSpeech?.stop()
+        isSeeking = autoPlay
+        isPausing = !autoPlay
+        try {
+            textToSpeech?.stop()
+        } catch (_: Exception) {}
 
         if (activeUnitIndex < readableUnits.size - 1) {
             activeUnitIndex++
@@ -647,6 +696,9 @@ class AndroidTtsController(
             }
         } else {
             // Reached end of document
+            isSeeking = false
+            isPausing = false
+            isDocumentPlaying = false
             _state.value = _state.value.copy(
                 isSpeaking = false,
                 isPaused = false,
@@ -716,6 +768,84 @@ class AndroidTtsController(
 
     companion object {
         private const val TAG = "AndroidTtsController"
+        const val MAX_UTTERANCE_CHARS = 3500
+
+        fun maxSpeechInputLimit(): Int {
+            val platformLimit = try {
+                TextToSpeech.getMaxSpeechInputLength()
+            } catch (_: Throwable) {
+                MAX_UTTERANCE_CHARS
+            }
+            return if (platformLimit > 0) minOf(platformLimit, MAX_UTTERANCE_CHARS) else MAX_UTTERANCE_CHARS
+        }
+
+        fun splitUtteranceChunks(text: String, maxChars: Int = MAX_UTTERANCE_CHARS): List<String> {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            val limit = maxChars.coerceAtLeast(1)
+            if (trimmed.length <= limit) return listOf(trimmed)
+
+            val chunks = mutableListOf<String>()
+            var start = 0
+            while (start < trimmed.length) {
+                while (start < trimmed.length && trimmed[start].isWhitespace()) start++
+                if (start >= trimmed.length) break
+                val remaining = trimmed.length - start
+                if (remaining <= limit) {
+                    chunks.add(trimmed.substring(start).trim())
+                    break
+                }
+                val windowEnd = start + limit
+                val splitEnd = findCleanSplitIndex(trimmed, start, windowEnd)
+                val chunk = trimmed.substring(start, splitEnd).trim()
+                if (chunk.isNotEmpty()) {
+                    chunks.add(chunk)
+                }
+                start = splitEnd
+            }
+            return chunks
+        }
+
+        private fun findCleanSplitIndex(text: String, start: Int, windowEnd: Int): Int {
+            for (i in (windowEnd - 1) downTo (start + 1)) {
+                val c = text[i]
+                if (c == '\n') {
+                    return i + 1
+                }
+                if ((c == '.' || c == '!' || c == '?') && i + 1 < text.length && text[i + 1].isWhitespace()) {
+                    return i + 1
+                }
+            }
+            for (i in (windowEnd - 1) downTo (start + 1)) {
+                if (text[i].isWhitespace()) {
+                    return i
+                }
+            }
+            return windowEnd
+        }
+
+        internal fun chunkUtteranceId(baseUtteranceId: String, chunkIndex: Int, totalChunks: Int): String {
+            return if (totalChunks <= 1) baseUtteranceId else "${baseUtteranceId}_c_${chunkIndex}_$totalChunks"
+        }
+
+        internal fun chunkInfoFromUtterance(utteranceId: String?): Pair<Int, Int> {
+            if (utteranceId == null) return 0 to 1
+            val marker = "_c_"
+            val idx = utteranceId.lastIndexOf(marker)
+            if (idx == -1) return 0 to 1
+            val parts = utteranceId.substring(idx + marker.length).split('_')
+            val chunkIndex = parts.getOrNull(0)?.toIntOrNull() ?: return 0 to 1
+            val totalChunks = parts.getOrNull(1)?.toIntOrNull() ?: return 0 to 1
+            return chunkIndex to totalChunks.coerceAtLeast(1)
+        }
+
+        internal fun nodeIndexFromUtterance(utteranceId: String?): Int? {
+            if (utteranceId == null || !utteranceId.startsWith(OpenDocumentSpeech.UTTERANCE_PREFIX)) return null
+            return utteranceId.removePrefix(OpenDocumentSpeech.UTTERANCE_PREFIX)
+                .split('_')
+                .getOrNull(2)
+                ?.toIntOrNull()
+        }
 
         fun buildReadableUnits(
             nodes: List<DocumentNode>,

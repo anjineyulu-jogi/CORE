@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,9 +33,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.viewer.DocumentUiState
@@ -109,7 +112,7 @@ fun HomeScreen(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .heightIn(min = 64.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.FileOpen,
@@ -132,7 +135,7 @@ fun HomeScreen(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .heightIn(min = 52.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.FolderOpen,
@@ -162,7 +165,13 @@ fun HomeScreen(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onResumeReadingClick() }
+                    .heightIn(min = 64.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Continue reading ${uiState.meta.name}",
+                        onClick = onResumeReadingClick
+                    )
+                    .semantics(mergeDescendants = true) {}
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -182,7 +191,8 @@ fun HomeScreen(
                             text = uiState.meta.name,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Tap to continue reading",
@@ -192,7 +202,7 @@ fun HomeScreen(
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Resume Reading",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }

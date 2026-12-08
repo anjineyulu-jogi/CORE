@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,7 +78,10 @@ fun BookmarksScreen(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(24.dp))
-                Button(onClick = onOpenReaderClick) {
+                Button(
+                    onClick = onOpenReaderClick,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Go to Document Reader")
                 }
             }
@@ -93,7 +97,9 @@ fun BookmarksScreen(
                     text = "Saved Bookmarks (${bookmarks.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    modifier = Modifier
+                        .padding(bottom = 12.dp)
+                        .semantics { heading() }
                 )
             }
 
@@ -119,16 +125,10 @@ private fun BookmarkCard(
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accessibilityDescriptor = "Bookmark: ${bookmark.documentName}, position ${bookmark.nodeIndex + 1}. Snippet: ${bookmark.snippet}"
-
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                contentDescription = accessibilityDescriptor
-            }
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -136,7 +136,10 @@ private fun BookmarkCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = Icons.Default.Bookmark,
                         contentDescription = null,
@@ -149,13 +152,18 @@ private fun BookmarkCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                IconButton(onClick = onDeleteClick) {
+                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
-                        contentDescription = "Remove bookmark",
+                        contentDescription = "Remove bookmark for ${bookmark.documentName}",
                         tint = MaterialTheme.colorScheme.error
                     )
                 }
@@ -179,7 +187,9 @@ private fun BookmarkCard(
             Spacer(modifier = Modifier.height(12.dp))
             Button(
                 onClick = onJumpClick,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
             ) {
                 Text("Jump to Section")
                 Spacer(modifier = Modifier.width(6.dp))

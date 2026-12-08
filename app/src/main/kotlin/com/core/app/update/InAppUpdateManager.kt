@@ -128,28 +128,42 @@ class InAppUpdateManager(
         }
     }
 
+    private fun requestFirebaseAppDistributionUpdateTask(): com.google.android.gms.tasks.Task<*>? {
+        val clazz = Class.forName("com.google.firebase.appdistribution.FirebaseAppDistribution")
+        val getInstance = clazz.getMethod("getInstance")
+        val instance = getInstance.invoke(null) ?: return null
+        val updateMethod = clazz.getMethod("updateIfNewReleaseAvailable")
+        return updateMethod.invoke(instance) as? com.google.android.gms.tasks.Task<*>
+    }
+
     fun checkFirebaseAppDistributionUpdates() {
         try {
-            val appDistribution = com.google.firebase.appdistribution.FirebaseAppDistribution.getInstance()
-            appDistribution.updateIfNewReleaseAvailable()
+            requestFirebaseAppDistributionUpdateTask()
         } catch (_: Exception) {
-            // Gracefully handled if not run within App Distribution test environment
+            // Gracefully handled in release builds or outside App Distribution test environment
+        } catch (_: LinkageError) {
+            // Gracefully handled when Firebase App Distribution is absent from release builds
         }
     }
 
     /**
-     * Checks Firebase App Distribution for newer releases.
+     * Checks Firebase App Distribution for newer releases when bundled (debug builds).
      * If an update is available, displays the native Firebase update dialog.
-     * If not signed in or standalone, redirects to the Firebase App Tester app or web portal.
+     * If not signed in, standalone, or in release builds, redirects to the Firebase App Tester app or web portal.
      */
     fun triggerFirebaseAppDistributionUpdate(activity: Activity) {
         try {
-            val appDistribution = com.google.firebase.appdistribution.FirebaseAppDistribution.getInstance()
-            appDistribution.updateIfNewReleaseAvailable()
-                .addOnFailureListener {
+            val task = requestFirebaseAppDistributionUpdateTask()
+            if (task != null) {
+                task.addOnFailureListener {
                     openFirebaseAppTesterOrDownloadPage(activity)
                 }
+            } else {
+                openFirebaseAppTesterOrDownloadPage(activity)
+            }
         } catch (_: Exception) {
+            openFirebaseAppTesterOrDownloadPage(activity)
+        } catch (_: LinkageError) {
             openFirebaseAppTesterOrDownloadPage(activity)
         }
     }

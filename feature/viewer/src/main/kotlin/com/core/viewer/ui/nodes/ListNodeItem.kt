@@ -8,16 +8,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.model.DocumentNode
-import com.core.viewer.ui.util.buildStyledDocumentText
 
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -57,11 +59,16 @@ fun ListNodeItem(
         else -> "▪"
     }
     val prefix = if (node.isOrdered) "${node.itemIndex}. " else "$bullet "
-    val annotatedText = buildStyledDocumentText(
+    val uriHandler = LocalUriHandler.current
+    val annotatedText = buildDocumentTextWithInlineLinks(
         text = node.text,
         spans = node.spans,
+        links = node.links,
         query = searchQuery
     )
+    val linkActions = remember(annotatedText, uriHandler) {
+        buildInlineLinkCustomActions(annotatedText, uriHandler)
+    }
 
     val accessibilityDesc = buildString {
         if (node.isOrdered) append("Item ${node.itemIndex}") else append("Bullet")
@@ -75,8 +82,11 @@ fun ListNodeItem(
             .fillMaxWidth()
             .readingCursorHighlight(isActiveCursor = isActiveCursor, onFocused = onFocused)
             .padding(start = indentDp, end = 16.dp, top = (4f * fontScale).dp, bottom = (4f * fontScale).dp)
-            .clearAndSetSemantics {
+            .semantics(mergeDescendants = true) {
                 contentDescription = accessibilityDesc
+                if (linkActions.isNotEmpty()) {
+                    customActions = linkActions
+                }
             }
     ) {
         Text(
@@ -84,7 +94,8 @@ fun ListNodeItem(
             fontSize = scaledSize,
             lineHeight = scaledLineHeight,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clearAndSetSemantics {}
         )
         Spacer(modifier = Modifier.width(4.dp))
         Text(

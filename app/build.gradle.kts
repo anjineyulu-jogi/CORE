@@ -130,8 +130,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.play.app.update)
     implementation(libs.mlkit.text.recognition)
-    implementation("com.google.firebase:firebase-appdistribution-api-ktx:16.0.0-beta14")
-    implementation("com.google.firebase:firebase-appdistribution:16.0.0-beta14")
+    debugImplementation("com.google.firebase:firebase-appdistribution-api-ktx:16.0.0-beta14")
+    debugImplementation("com.google.firebase:firebase-appdistribution:16.0.0-beta14")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

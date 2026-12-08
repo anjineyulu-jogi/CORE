@@ -2,10 +2,15 @@ package com.core.app.data
 
 import android.content.Context
 import com.core.viewer.BookmarkItem
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,18 +22,48 @@ import java.util.UUID
  * Persists to library_bookmarks.json in the app's sandboxed storage directory
  * so saved reading positions survive app termination, device reboot, and process death.
  */
-class BookmarkRepository(private val storageDir: File) {
-    constructor(context: Context) : this(context.filesDir)
+class BookmarkRepository(
+    private val storageDir: File,
+    eagerLoad: Boolean = true
+) {
+    constructor(context: Context) : this(
+        storageDir = context.filesDir,
+        eagerLoad = false
+    )
 
     private val bookmarksFile = File(storageDir, "library_bookmarks.json")
+    private val mutex = Mutex()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var isLoaded = false
+
     private val _bookmarks = MutableStateFlow<List<BookmarkItem>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkItem>> = _bookmarks.asStateFlow()
 
     init {
-        loadBookmarks()
+        if (eagerLoad) {
+            loadBookmarksLocked()
+            isLoaded = true
+        } else {
+            ioScope.launch { ensureLoaded() }
+        }
     }
 
-    private fun loadBookmarks() {
+    suspend fun ensureLoaded() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedLocked()
+        }
+    }
+
+    private fun ensureLoadedLocked() {
+        if (!isLoaded) {
+            loadBookmarksLocked()
+            isLoaded = true
+        }
+    }
+
+    private fun loadBookmarksLocked() {
         if (!bookmarksFile.exists()) {
             _bookmarks.value = emptyList()
             return
@@ -66,52 +101,83 @@ class BookmarkRepository(private val storageDir: File) {
         pageNumber: Int = 1,
         pageNodeOffset: Int = -1
     ): BookmarkItem = withContext(Dispatchers.IO) {
-        val current = _bookmarks.value.toMutableList()
-        // Deduplicate: If an exact bookmark already exists for the same document and position, update it
-        val existingIndex = current.indexOfFirst {
-            (it.documentId == documentId || it.documentName.equals(documentName, ignoreCase = true)) &&
-                (
-                    (pageNodeOffset >= 0 && it.pageNodeOffset >= 0 && it.pageNumber == pageNumber && it.pageNodeOffset == pageNodeOffset) ||
-                        it.nodeIndex == nodeIndex
-                    )
-        }
+        mutex.withLock {
+            ensureLoadedLocked()
+            val current = _bookmarks.value.toMutableList()
+            // Deduplicate: If an exact bookmark already exists for the same document and position, update it
+            val existingIndex = current.indexOfFirst {
+                (it.documentId == documentId || it.documentName.equals(documentName, ignoreCase = true)) &&
+                    (
+                        (pageNodeOffset >= 0 && it.pageNodeOffset >= 0 && it.pageNumber == pageNumber && it.pageNodeOffset == pageNodeOffset) ||
+                            it.nodeIndex == nodeIndex
+                        )
+            }
 
-        val item = BookmarkItem(
-            id = if (existingIndex != -1) current[existingIndex].id else UUID.randomUUID().toString(),
-            documentId = documentId,
-            documentName = documentName,
-            nodeIndex = nodeIndex,
-            snippet = snippet,
-            timestamp = System.currentTimeMillis(),
-            pageNumber = pageNumber.coerceAtLeast(1),
-            pageNodeOffset = pageNodeOffset
-        )
+            val item = BookmarkItem(
+                id = if (existingIndex != -1) current[existingIndex].id else UUID.randomUUID().toString(),
+                documentId = documentId,
+                documentName = documentName,
+                nodeIndex = nodeIndex,
+                snippet = snippet,
+                timestamp = System.currentTimeMillis(),
+                pageNumber = pageNumber.coerceAtLeast(1),
+                pageNodeOffset = pageNodeOffset
+            )
 
-        if (existingIndex != -1) {
-            current.removeAt(existingIndex)
+            if (existingIndex != -1) {
+                current.removeAt(existingIndex)
+            }
+            current.add(0, item)
+            saveBookmarksLocked(current)
+            item
         }
-        current.add(0, item)
-        saveBookmarks(current)
-        item
     }
 
     suspend fun removeBookmark(id: String) = withContext(Dispatchers.IO) {
-        val updated = _bookmarks.value.filterNot { it.id == id }
-        saveBookmarks(updated)
+        mutex.withLock {
+            ensureLoadedLocked()
+            val updated = _bookmarks.value.filterNot { it.id == id }
+            saveBookmarksLocked(updated)
+        }
+    }
+
+    suspend fun removeBookmarksForDocument(
+        documentId: String,
+        fallbackDocumentName: String? = null
+    ) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedLocked()
+            val updated = _bookmarks.value.filterNot { bookmark ->
+                bookmark.documentId == documentId ||
+                    (bookmark.documentId.isBlank() &&
+                        !fallbackDocumentName.isNullOrBlank() &&
+                        bookmark.documentName.equals(fallbackDocumentName, ignoreCase = true))
+            }
+            if (updated.size != _bookmarks.value.size) {
+                saveBookmarksLocked(updated)
+            }
+        }
     }
 
     suspend fun getBookmarksForDocument(documentId: String): List<BookmarkItem> = withContext(Dispatchers.IO) {
-        _bookmarks.value.filter { it.documentId == documentId }
+        mutex.withLock {
+            ensureLoadedLocked()
+            _bookmarks.value.filter { it.documentId == documentId }
+        }
     }
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
-        saveBookmarks(emptyList())
+        mutex.withLock {
+            ensureLoadedLocked()
+            saveBookmarksLocked(emptyList())
+        }
     }
 
-    private fun saveBookmarks(list: List<BookmarkItem>) {
+    private fun saveBookmarksLocked(list: List<BookmarkItem>) {
         val sorted = list.sortedByDescending { it.timestamp }
         _bookmarks.value = sorted
         try {
+            bookmarksFile.parentFile?.mkdirs()
             val array = JSONArray()
             sorted.forEach { item ->
                 val obj = JSONObject().apply {
@@ -126,7 +192,16 @@ class BookmarkRepository(private val storageDir: File) {
                 }
                 array.put(obj)
             }
-            bookmarksFile.writeText(array.toString(2))
+            val payload = array.toString(2)
+            val tmpFile = File(storageDir, "library_bookmarks.json.tmp")
+            tmpFile.writeText(payload)
+            if (bookmarksFile.exists() && !bookmarksFile.delete()) {
+                bookmarksFile.writeText(payload)
+                tmpFile.delete()
+            } else if (!tmpFile.renameTo(bookmarksFile)) {
+                bookmarksFile.writeText(payload)
+                tmpFile.delete()
+            }
         } catch (_: Exception) {}
     }
 }

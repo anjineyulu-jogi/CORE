@@ -2,7 +2,6 @@ package com.core.viewer.tts
 
 import android.content.Context
 import android.os.Build
-import android.os.SystemClock
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -244,6 +243,40 @@ class SherpaNeuralTtsController(
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile private var pausedByTransientFocusLoss = false
+    @Volatile private var isDucked = false
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocusLoss = false
+                isDucked = false
+                stop()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (isPlaying || _state.value.isSpeaking || _state.value.isBuffering) {
+                    pausedByTransientFocusLoss = true
+                    pauseInternal(byFocusLoss = true)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                isDucked = true
+                setAudioTrackVolume(0.2f)
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (isDucked) {
+                    isDucked = false
+                    setAudioTrackVolume(1.0f)
+                }
+                if (pausedByTransientFocusLoss) {
+                    pausedByTransientFocusLoss = false
+                    if (isPaused && !released) {
+                        resume()
+                    }
+                }
+            }
+        }
+    }
 
     data class NeuralSpeechUnit(
         val unitIndex: Int,
@@ -283,18 +316,14 @@ class SherpaNeuralTtsController(
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build()
                         )
-                        .setOnAudioFocusChangeListener { focusChange ->
-                            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-                                stop()
-                            }
-                        }
+                        .setOnAudioFocusChangeListener(audioFocusChangeListener)
                         .build()
                 }
                 audioFocusRequest?.let { audioManager?.requestAudioFocus(it) }
             } else {
                 @Suppress("DEPRECATION")
                 audioManager?.requestAudioFocus(
-                    null,
+                    audioFocusChangeListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )
@@ -305,12 +334,14 @@ class SherpaNeuralTtsController(
     }
 
     private fun abandonAudioFocus() {
+        isDucked = false
+        setAudioTrackVolume(1.0f)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
             } else {
                 @Suppress("DEPRECATION")
-                audioManager?.abandonAudioFocus(null)
+                audioManager?.abandonAudioFocus(audioFocusChangeListener)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to abandon audio focus", e)
@@ -350,6 +381,11 @@ class SherpaNeuralTtsController(
         }
 
         isInitializing = true
+        _state.value = _state.value.copy(
+            isBuffering = true,
+            errorMessage = null,
+            bufferingProgressText = "Preparing neural voice..."
+        )
         scope.launch(Dispatchers.Default) {
             if (released) {
                 isInitializing = false
@@ -399,9 +435,6 @@ class SherpaNeuralTtsController(
                             ?: throw IllegalStateException("Kokoro voices.bin not found")
                         val englishLexicon = modelManager.findLexiconFile(spec)
                         val lexiconPath = englishLexicon?.absolutePath ?: modelManager.findLexiconPath(spec)
-                        // #region agent log
-                        Log.i("CORE_A11Y_DBG", "kokoro lexicon=${englishLexicon?.name ?: "all"} dict=off")
-                        // #endregion
                         OfflineTtsModelConfig(
                             kokoro = OfflineTtsKokoroModelConfig(
                                 model = modelFile.absolutePath,
@@ -411,7 +444,7 @@ class SherpaNeuralTtsController(
                                 dictDir = "",
                                 lexicon = lexiconPath,
                                 lang = "en-us",
-                                lengthScale = 1.0f / _state.value.rate
+                                lengthScale = 1.0f
                             ),
                             numThreads = 2,
                             debug = false,
@@ -424,7 +457,7 @@ class SherpaNeuralTtsController(
                                 model = modelFile.absolutePath,
                                 tokens = tokensFile.absolutePath,
                                 dataDir = dataDir?.absolutePath ?: "",
-                                lengthScale = 1.0f / _state.value.rate
+                                lengthScale = 1.0f
                             ),
                             numThreads = 2,
                             debug = false,
@@ -445,15 +478,11 @@ class SherpaNeuralTtsController(
                         offlineTts = created
                         isInitialized = true
                         if (released) return@withLock
-                        val warmupStarted = SystemClock.elapsedRealtime()
                         created.generate(
                             text = "This is a short sentence used to prepare the voice before reading.",
                             sid = spec.speakerId,
                             speed = 1.0f
                         )
-                        // #region agent log
-                        Log.i("CORE_A11Y_DBG", "neural warmup ms=${SystemClock.elapsedRealtime() - warmupStarted}")
-                        // #endregion
                         engineReady = true
                     }
                 }
@@ -464,6 +493,8 @@ class SherpaNeuralTtsController(
                 withContext(Dispatchers.Main) {
                     _state.value = _state.value.copy(
                         isAvailable = true,
+                        isBuffering = false,
+                        bufferingProgressText = null,
                         errorMessage = null,
                         selectedVoiceName = spec.id,
                         availableVoices = listOf(
@@ -577,7 +608,17 @@ class SherpaNeuralTtsController(
     }
 
     override fun pause() {
-        if (isPlaying || _state.value.isBuffering) {
+        pauseInternal(byFocusLoss = false)
+    }
+
+    private fun pauseInternal(byFocusLoss: Boolean) {
+        if (!byFocusLoss) {
+            pausedByTransientFocusLoss = false
+        }
+        if (isPlaying || _state.value.isSpeaking || _state.value.isBuffering) {
+            synchronized(documentLock) {
+                playbackGeneration++
+            }
             synthesisJob?.cancel()
             synthesisJob = null
             playbackJob?.cancel()
@@ -595,6 +636,7 @@ class SherpaNeuralTtsController(
     }
 
     override fun resume() {
+        pausedByTransientFocusLoss = false
         if (isPaused && activeUnitIndex in speechUnits.indices) {
             startPipelinedPlayback(activeUnitIndex)
         } else if (speechUnits.isNotEmpty()) {
@@ -604,6 +646,11 @@ class SherpaNeuralTtsController(
     }
 
     override fun stop() {
+        pausedByTransientFocusLoss = false
+        pendingPlayStartIndex = null
+        synchronized(documentLock) {
+            playbackGeneration++
+        }
         synthesisJob?.cancel()
         synthesisJob = null
         playbackJob?.cancel()
@@ -623,20 +670,46 @@ class SherpaNeuralTtsController(
     }
 
     override fun nextUnit() {
+        if (speechUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
         if (speechUnits.isEmpty()) return
         if (activeUnitIndex < speechUnits.size - 1) {
             activeUnitIndex++
-            startPipelinedPlayback(activeUnitIndex)
+            if (isPlaying || _state.value.isSpeaking || _state.value.isBuffering) {
+                startPipelinedPlayback(activeUnitIndex)
+            } else {
+                val targetUnit = speechUnits.getOrNull(activeUnitIndex)
+                if (targetUnit != null) {
+                    _state.value = _state.value.copy(
+                        isSpeaking = false,
+                        currentReadingIndex = targetUnit.nodeIndex
+                    )
+                }
+            }
         } else {
             stop()
         }
     }
 
     override fun previousUnit() {
+        if (speechUnits.isEmpty() && currentNodes.isNotEmpty()) {
+            populateReadableUnits(currentNodes)
+        }
         if (speechUnits.isEmpty()) return
         if (activeUnitIndex > 0) {
             activeUnitIndex--
-            startPipelinedPlayback(activeUnitIndex)
+            if (isPlaying || _state.value.isSpeaking || _state.value.isBuffering) {
+                startPipelinedPlayback(activeUnitIndex)
+            } else {
+                val targetUnit = speechUnits.getOrNull(activeUnitIndex)
+                if (targetUnit != null) {
+                    _state.value = _state.value.copy(
+                        isSpeaking = false,
+                        currentReadingIndex = targetUnit.nodeIndex
+                    )
+                }
+            }
         }
     }
 
@@ -698,8 +771,17 @@ class SherpaNeuralTtsController(
 
     override fun setRate(rate: Float) {
         val clampedRate = rate.coerceIn(0.75f, 2.0f)
+        if (_state.value.rate == clampedRate) return
+        val wasActive = isPlaying || _state.value.isSpeaking || _state.value.isBuffering
+        val resumeUnit = activeUnitIndex.coerceAtLeast(0)
+        synchronized(documentLock) {
+            playbackGeneration++
+            audioQueues.clear()
+        }
         _state.value = _state.value.copy(rate = clampedRate)
-        audioQueues.clear()
+        if (wasActive && resumeUnit in speechUnits.indices) {
+            startPipelinedPlayback(resumeUnit)
+        }
     }
 
     override fun setPitch(pitch: Float) {
@@ -932,12 +1014,15 @@ class SherpaNeuralTtsController(
         synthesisJob?.cancel()
         playbackJob?.cancel()
         stopAudioTrack()
+        val token = synchronized(documentLock) {
+            playbackGeneration++
+            playbackGeneration
+        }
         isPlaying = true
         isPaused = false
         activeUnitIndex = startUnitIndex
         requestAudioFocus()
 
-        val token = playbackGeneration
         val currentUnit = speechUnitAt(startUnitIndex, token)
         if (currentUnit == null) {
             stop()
@@ -962,8 +1047,8 @@ class SherpaNeuralTtsController(
     }
 
 
-    private fun generateUnitAudio(unit: NeuralSpeechUnit, token: Long) {
-        if (token != playbackGeneration) return
+    private suspend fun generateUnitAudio(unit: NeuralSpeechUnit, token: Long) {
+        if (!currentCoroutineContext().isActive || token != playbackGeneration || released) return
         val queue = NeuralChunkQueue()
         val inserted = synchronized(documentLock) {
             if (token != playbackGeneration || audioQueues.containsKey(unit.unitIndex)) {
@@ -979,42 +1064,35 @@ class SherpaNeuralTtsController(
             finishGeneratedQueue(unit, queue, token)
             return
         }
-        synchronized(nativeLock) {
-            val tts = offlineTts
-            if (tts == null || token != playbackGeneration) {
-                finishGeneratedQueue(unit, queue, token)
-                return
-            }
-            try {
-                val chunks = splitIntoSynthesisChunks(cleanText)
-                for (chunk in chunks) {
-                    if (token != playbackGeneration) break
-                    val startedAt = SystemClock.elapsedRealtime()
-                    val gen = tts.generate(
-                        text = chunk,
-                        sid = currentModelSpec.speakerId,
-                        speed = _state.value.rate
-                    )
-                    if (token != playbackGeneration) break
-                    val elapsedMs = SystemClock.elapsedRealtime() - startedAt
-                    val audioMs = if (gen.sampleRate > 0) gen.samples.size * 1000L / gen.sampleRate else 0L
-                    // #region agent log
-                    Log.i(
-                        "CORE_A11Y_DBG",
-                        "neural chunk chars=${chunk.length} samples=${gen.samples.size} rate=${gen.sampleRate} synthMs=$elapsedMs audioMs=$audioMs"
-                    )
-                    // #endregion
-                    synchronized(documentLock) {
-                        if (token == playbackGeneration && audioQueues[unit.unitIndex] === queue) {
-                            queue.publish(gen.samples, gen.sampleRate)
-                        }
+        try {
+            val chunks = splitIntoSynthesisChunks(cleanText)
+            for (chunk in chunks) {
+                if (!currentCoroutineContext().isActive || token != playbackGeneration || released) break
+                val gen = synchronized(nativeLock) {
+                    val tts = offlineTts
+                    if (tts == null || token != playbackGeneration || released) {
+                        null
+                    } else {
+                        tts.generate(
+                            text = chunk,
+                            sid = currentModelSpec.speakerId,
+                            speed = _state.value.rate
+                        )
                     }
                 }
-            } catch (t: Throwable) {
-                Log.e(TAG, "Synthesis failed for unit ${unit.unitIndex}", t)
-            } finally {
-                finishGeneratedQueue(unit, queue, token)
+                if (gen == null || !currentCoroutineContext().isActive || token != playbackGeneration || released) break
+                synchronized(documentLock) {
+                    if (token == playbackGeneration && audioQueues[unit.unitIndex] === queue) {
+                        queue.publish(gen.samples, gen.sampleRate)
+                    }
+                }
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e(TAG, "Synthesis failed for unit ${unit.unitIndex}", t)
+        } finally {
+            finishGeneratedQueue(unit, queue, token)
         }
     }
 
@@ -1211,6 +1289,7 @@ class SherpaNeuralTtsController(
             }
 
             try {
+                track.setVolume(if (isDucked) 0.2f else 1.0f)
                 track.play()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start AudioTrack", e)
@@ -1221,6 +1300,14 @@ class SherpaNeuralTtsController(
             activeAudioTrack = track
             currentSampleRate = sampleRate
             return track
+        }
+    }
+
+    private fun setAudioTrackVolume(volume: Float) {
+        synchronized(audioTrackLock) {
+            try {
+                activeAudioTrack?.setVolume(volume)
+            } catch (_: Exception) {}
         }
     }
 

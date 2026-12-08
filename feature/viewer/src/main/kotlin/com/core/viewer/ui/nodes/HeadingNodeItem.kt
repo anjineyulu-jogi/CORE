@@ -20,13 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import com.core.model.DocumentNode
 import com.core.model.TextAlignment
-import com.core.viewer.ui.util.buildStyledDocumentText
 
 /**
  * Renders a document heading with dynamic font scaling, styled spans, and in-document search highlight.
@@ -48,6 +48,7 @@ fun HeadingNodeItem(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val uriHandler = LocalUriHandler.current
     var wasFocused by remember(node.readingOrder) { mutableStateOf(false) }
 
     val (baseSize, fontWeight, topPadding, bottomPadding) = when (node.level) {
@@ -70,13 +71,14 @@ fun HeadingNodeItem(
     val finalWeight = if (node.isBold) FontWeight.Bold else fontWeight
     val finalStyle = if (node.isItalic) FontStyle.Italic else FontStyle.Normal
 
-    val annotatedText = buildStyledDocumentText(
+    val annotatedText = buildDocumentTextWithInlineLinks(
         text = node.text,
         spans = node.spans,
+        links = node.links,
         query = searchQuery
     )
 
-    val a11yActions = remember(onReadFromHere, onCopyText, onShareText) {
+    val a11yActions = remember(onReadFromHere, onCopyText, onShareText, annotatedText, uriHandler) {
         buildList {
             if (onReadFromHere != null) {
                 add(CustomAccessibilityAction("Read from here") {
@@ -96,6 +98,7 @@ fun HeadingNodeItem(
                     true
                 })
             }
+            addAll(buildInlineLinkCustomActions(annotatedText, uriHandler))
         }
     }
 
@@ -122,7 +125,7 @@ fun HeadingNodeItem(
             .readingCursorHighlight(isActiveCursor = isActiveCursor, onFocused = onFocused)
             .padding(horizontal = 16.dp)
             .padding(top = topPadding * fontScale, bottom = bottomPadding * fontScale)
-            .clearAndSetSemantics {
+            .semantics {
                 heading()
                 contentDescription = "Heading level ${node.level}: ${node.text}"
                 if (a11yActions.isNotEmpty()) {
