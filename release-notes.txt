@@ -1,4 +1,23 @@
-CORE v1.0.34-beta
+CORE v1.0.35-beta
 
-Reading
-- Excel and CSV no longer add empty rows or columns that are not in the file. A blank that sits between two values stays.
+What's New (4-Phase Reading & Accessibility Upgrade)
+
+Phase 1 - Faster, Accurate Document Opening
+- Large PDFs, Word documents, Excel workbooks, CSV files, web pages, and long text manuals now load page by page smoothly without freezing.
+- Multi-sheet Excel workbooks show the active sheet accurately, merged Word tables keep every row intact, and empty trailing columns no longer bloat tables.
+- Leaving a loading document cancels cleanly without slowing down your phone.
+
+Phase 2 - Smart Reading Sync & Exact Bookmarks
+- Scrolling updates the page and sheet indicator to match what is currently on screen.
+- "Go to Page" and saved bookmarks return to the exact spot you saved, even when jumping from another document.
+- Rotating your screen or switching tabs keeps your reading position and adds a handy "Follow speech" button when reading aloud moves off screen.
+
+Phase 3 - True 2D Tables (Visual & TalkBack Match)
+- Tables now appear as real side-by-side rows and columns with smooth horizontal scrolling, so visual layout and TalkBack swipe order match 1:1.
+- Cell Inspection opens quickly on large tables, follows your active row automatically, and announces headers and cell coordinates clearly.
+- Switch any table between Grid View, Row View, and Column View from the reader banner.
+
+Phase 4 - Improved Voice Reading, Scanning (OCR) & Everyday Ease
+- Built-in System, Kokoro, and Piper voices handle long paragraphs, pause/next navigation, speed changes, and audio interruptions smoothly.
+- CSV files are now directly selectable in your phone's file picker, photo/PDF text scanning handles rotated and large pictures reliably, and removing a file from Library frees its saved space.
+- Larger 48dp buttons, clearer links, unified settings switches, and clean text wrapping up to 1.8x zoom make every screen easier with TalkBack or magnification.
